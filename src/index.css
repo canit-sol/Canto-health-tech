@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-canto-white text-canto-primary font-sans antialiased;
+    color: #193638;
+    background-color: #FFFFFF;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Custom subtle scrollbar */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #F7FAF9;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #D1DEDC;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #0D817C;
+  }
+}
+
+/* Glass & subtle styling */
+.canto-card {
+  background-color: #FFFFFF;
+  border: 1px solid #E5ECEB;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.canto-card:hover {
+  border-color: #CCDCDA;
+}
+
+.canto-input {
+  background-color: #FFFFFF;
+  border: 1px solid #E5ECEB;
+  color: #193638;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.canto-input:focus {
+  outline: none;
+  border-color: #0D817C;
+  box-shadow: 0 0 0 3px rgba(13, 129, 124, 0.12);
+}

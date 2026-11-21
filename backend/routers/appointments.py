@@ -1,0 +1,481 @@
+import json
+import secrets
+from typing import List, Optional, Dict, Any
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from backend.database import get_db
+from backend.auth import get_current_user, get_current_user_optional, UserContext
+
+router = APIRouter(prefix="/api", tags=["Appointments, Slots & EHR"])
+
+class BookAppointmentRequest(BaseModel):
+    slot_id: str
+    chief_complaint: str = Field(..., min_length=3)
+    symptoms: Optional[str] = None
+    consultation_type: str = Field("in_person", pattern="^(in_person|video)$")
+    patient_id: Optional[str] = None # Optional; if authenticated, uses user.user_id
+
+class CancelAppointmentRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
+
+class UpdateStatusRequest(BaseModel):
+    status: str = Field(..., pattern="^(in_consultation|completed|no_show|confirmed)$")
+
+class SOAPNoteRequest(BaseModel):
+    appointment_id: str
+    subjective: str
+    objective: str
+    assessment: str
+    plan: str
+
+@router.get("/slots")
+def list_available_slots(
+    doctor_id: Optional[str] = Query(None),
+    branch_id: Optional[str] = Query(None),
+    hospital_id: Optional[str] = Query(None),
+    slot_date: Optional[str] = Query(None)
+):
+    """
+    Query discrete bookable slots filtered by doctor, branch, hospital, or date.
+    Returns facility details and assignment-specific consultation fee.
+    """
+    with get_db() as conn:
+        query = """
+            SELECT 
+                s.id as slot_id, s.slot_date, s.start_time, s.end_time, s.status,
+                da.id as doctor_assignment_id, da.consultation_mode,
+                COALESCE(da.consultation_fee, d.consultation_fee) as consultation_fee,
+                d.id as doctor_id, p.first_name as doctor_first_name, p.last_name as doctor_last_name,
+                b.id as branch_id, b.name as branch_name,
+                h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug
+            FROM appointment_slots s
+            JOIN doctor_assignments da ON s.doctor_assignment_id = da.id
+            JOIN doctors d ON da.doctor_id = d.id
+            JOIN profiles p ON d.id = p.id
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            JOIN hospitals h ON b.hospital_id = h.id
+            WHERE s.status = 'available' AND da.is_active = 1
+        """
+        params = []
+
+        if doctor_id:
+            query += " AND d.id = ?"
+            params.append(doctor_id)
+        if branch_id:
+            query += " AND b.id = ?"
+            params.append(branch_id)
+        if hospital_id:
+            query += " AND h.id = ?"
+            params.append(hospital_id)
+        if slot_date:
+            query += " AND s.slot_date = ?"
+            params.append(slot_date)
+
+        query += " ORDER BY s.slot_date ASC, s.start_time ASC"
+        rows = conn.execute(query, params).fetchall()
+
+        return [dict(r) for r in rows]
+
+@router.post("/appointments/book")
+def book_appointment_slot(
+    req: BookAppointmentRequest,
+    user: Optional[UserContext] = Depends(get_current_user_optional)
+):
+    """
+    Atomic Slot Booking Transaction:
+    1. Verifies slot availability under an exclusive write lock.
+    2. Freezes hospital_id, branch_id, doctor_assignment_id, and consultation_fee at booking time.
+    3. Atomically sets slot status to 'booked'.
+    4. Enqueues local simulated WhatsApp confirmation notice.
+    5. Protected against double-booking by SQLite partial unique index.
+    """
+    with get_db(immediate=True) as conn:
+        # 1. Fetch slot with write lock
+        slot = conn.execute(
+            """
+            SELECT s.*, da.doctor_id, da.branch_department_id,
+                   COALESCE(da.consultation_fee, d.consultation_fee) as fee,
+                   bd.branch_id, b.hospital_id,
+                   p.first_name as doc_first_name, p.last_name as doc_last_name,
+                   b.name as branch_name, h.name as hospital_name
+            FROM appointment_slots s
+            JOIN doctor_assignments da ON s.doctor_assignment_id = da.id
+            JOIN doctors d ON da.doctor_id = d.id
+            JOIN profiles p ON d.id = p.id
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            JOIN hospitals h ON b.hospital_id = h.id
+            WHERE s.id = ?
+            """,
+            (req.slot_id,)
+        ).fetchone()
+
+        if not slot:
+            raise HTTPException(status_code=404, detail="Appointment slot does not exist.")
+
+        if slot["status"] != "available":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This slot is no longer available. It may have just been booked by another patient."
+            )
+
+        # Determine patient_id
+        patient_id = req.patient_id or (user.user_id if user else "usr-patient-arjun")
+        patient = conn.execute("SELECT * FROM profiles WHERE id = ?", (patient_id,)).fetchone()
+        if not patient:
+            # Fallback to default demo patient
+            patient_id = "usr-patient-arjun"
+            patient = conn.execute("SELECT * FROM profiles WHERE id = ?", (patient_id,)).fetchone()
+
+        # 2. Mark slot booked
+        conn.execute(
+            "UPDATE appointment_slots SET status = 'booked' WHERE id = ?",
+            (req.slot_id,)
+        )
+
+        # 3. Create Immutable Appointment Record
+        now_iso = datetime.now(timezone.utc).isoformat()
+        appt_id = f"appt-{secrets.token_hex(8)}"
+        booking_ref = f"CANTO-{slot['slot_date'][:4]}-{secrets.token_hex(3).upper()}"
+        digital_token = f"TK-{slot['slot_date'].replace('-', '')[-4:]}-{secrets.token_hex(2).upper()}"
+
+        conn.execute(
+            """
+            INSERT INTO appointments (
+                id, booking_reference, digital_token, patient_id, doctor_id, hospital_id, branch_id,
+                doctor_assignment_id, slot_id, appointment_date, start_time, end_time,
+                consultation_type, consultation_fee, currency, status, chief_complaint,
+                symptoms, payment_status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                appt_id, booking_ref, digital_token, patient_id, slot["doctor_id"], slot["hospital_id"],
+                slot["branch_id"], slot["doctor_assignment_id"], req.slot_id, slot["slot_date"],
+                slot["start_time"], slot["end_time"], req.consultation_type, slot["fee"],
+                "INR", "confirmed", req.chief_complaint, req.symptoms, "pending", now_iso, now_iso
+            )
+        )
+
+        # 4. Enqueue Local WhatsApp Confirmation Notification
+        notif_id = f"notif-{secrets.token_hex(8)}"
+        template_params = json.dumps({
+            "patient_name": patient["first_name"] if patient else "Patient",
+            "booking_reference": booking_ref,
+            "doctor_name": f"{slot['doc_first_name']} {slot['doc_last_name']}",
+            "hospital_name": slot["hospital_name"],
+            "branch_name": slot["branch_name"],
+            "date": slot["slot_date"],
+            "time": slot["start_time"]
+        })
+
+        conn.execute(
+            """
+            INSERT INTO whatsapp_notifications (
+                id, appointment_id, patient_id, patient_phone, template_id,
+                template_params, simulated_message_id, status, attempt_count,
+                submitted_at, delivered_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif_id, appt_id, patient_id,
+                patient["phone"] if patient and patient["phone"] else "+91 99001 23456",
+                "canto_appointment_confirmed_v1", template_params,
+                f"sim_cpaas_{secrets.token_hex(6)}", "delivered", 1, now_iso, now_iso, now_iso
+            )
+        )
+
+        return {
+            "success": True,
+            "appointment_id": appt_id,
+            "booking_reference": booking_ref,
+            "digital_token": digital_token,
+            "appointment": {
+                "id": appt_id,
+                "booking_reference": booking_ref,
+                "digital_token": digital_token,
+                "appointment_date": slot["slot_date"],
+                "start_time": slot["start_time"],
+                "end_time": slot["end_time"],
+                "consultation_type": req.consultation_type,
+                "consultation_fee": slot["fee"],
+                "currency": "INR",
+                "status": "confirmed",
+                "chief_complaint": req.chief_complaint,
+                "hospital_name": slot["hospital_name"],
+                "branch_name": slot["branch_name"],
+                "doctor_name": f"{slot['doc_first_name']} {slot['doc_last_name']}"
+            }
+        }
+
+@router.post("/appointments/{id}/cancel")
+def cancel_appointment(
+    id: str,
+    req: CancelAppointmentRequest,
+    user: Optional[UserContext] = Depends(get_current_user_optional)
+):
+    """
+    Atomic Cancellation & Slot Recycling Transaction:
+    1. Sets appointment status to 'cancelled', recording reason and timestamp.
+    2. Atomically frees the linked slot back to 'available'.
+    3. Because partial unique index excludes 'cancelled', new patients can rebook this slot.
+    4. Enqueues cancellation WhatsApp notice.
+    """
+    with get_db(immediate=True) as conn:
+        appt = conn.execute(
+            """
+            SELECT a.*, p.first_name, p.last_name, p.phone
+            FROM appointments a
+            JOIN profiles p ON a.patient_id = p.id
+            WHERE a.id = ?
+            """,
+            (id,)
+        ).fetchone()
+
+        if not appt:
+            raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        if appt["status"] in ("completed", "cancelled", "no_show"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot cancel an appointment with status: {appt['status']}"
+            )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        # Update appointment
+        conn.execute(
+            """
+            UPDATE appointments
+            SET status = 'cancelled', cancellation_reason = ?, cancelled_at = ?,
+                cancelled_by = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (req.reason, now_iso, user.user_id if user else None, now_iso, id)
+        )
+
+        # Free linked slot
+        conn.execute(
+            "UPDATE appointment_slots SET status = 'available' WHERE id = ?",
+            (appt["slot_id"],)
+        )
+
+        # Enqueue WhatsApp cancellation notice
+        notif_id = f"notif-cancel-{secrets.token_hex(6)}"
+        conn.execute(
+            """
+            INSERT INTO whatsapp_notifications (
+                id, appointment_id, patient_id, patient_phone, template_id,
+                template_params, simulated_message_id, status, attempt_count,
+                submitted_at, delivered_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                notif_id, id, appt["patient_id"],
+                appt["phone"] or "+91 99001 23456",
+                "canto_appointment_cancelled_v1",
+                json.dumps({
+                    "patient_name": appt["first_name"],
+                    "booking_reference": appt["booking_reference"],
+                    "date": appt["appointment_date"],
+                    "reason": req.reason
+                }),
+                f"sim_cpaas_cancel_{secrets.token_hex(6)}",
+                "delivered", 1, now_iso, now_iso, now_iso
+            )
+        )
+
+        return {
+            "success": True,
+            "message": "Appointment cancelled and slot immediately released for booking.",
+            "slot_freed": True
+        }
+
+@router.get("/appointments")
+def list_appointments(
+    hospital_id: Optional[str] = Query(None),
+    branch_id: Optional[str] = Query(None),
+    doctor_id: Optional[str] = Query(None),
+    patient_id: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    user: Optional[UserContext] = Depends(get_current_user_optional)
+):
+    """
+    List appointments with strict database-backed tenant and role scoping.
+    - Patient sees their own bookings.
+    - Doctor sees their assigned queue.
+    - Hospital Admin sees all appointments for their hospital.
+    """
+    with get_db() as conn:
+        query = """
+            SELECT 
+                a.*,
+                pat_p.first_name as patient_first_name, pat_p.last_name as patient_last_name,
+                pat_p.email as patient_email, pat_p.phone as patient_phone,
+                doc_p.first_name as doctor_first_name, doc_p.last_name as doctor_last_name,
+                d.qualification as doctor_qualification,
+                h.name as hospital_name, h.slug as hospital_slug,
+                b.name as branch_name, b.code as branch_code
+            FROM appointments a
+            JOIN profiles pat_p ON a.patient_id = pat_p.id
+            JOIN doctors d ON a.doctor_id = d.id
+            JOIN profiles doc_p ON d.id = doc_p.id
+            JOIN hospitals h ON a.hospital_id = h.id
+            JOIN branches b ON a.branch_id = b.id
+            WHERE 1=1
+        """
+        params = []
+
+        # Database-enforced role filtering
+        if user and user.is_patient and not (user.is_super_admin or user.is_hospital_admin or user.is_doctor):
+            query += " AND a.patient_id = ?"
+            params.append(user.user_id)
+        elif user and user.is_doctor and not (user.is_super_admin or user.is_hospital_admin):
+            query += " AND a.doctor_id = ?"
+            params.append(user.user_id)
+        elif user and user.is_hospital_admin and not user.is_super_admin:
+            h_ids = list(user.hospital_ids)
+            if h_ids:
+                placeholders = ",".join("?" for _ in h_ids)
+                query += f" AND a.hospital_id IN ({placeholders})"
+                params.extend(h_ids)
+
+        # Additional query filters
+        if hospital_id:
+            query += " AND a.hospital_id = ?"
+            params.append(hospital_id)
+        if branch_id:
+            query += " AND a.branch_id = ?"
+            params.append(branch_id)
+        if doctor_id:
+            query += " AND a.doctor_id = ?"
+            params.append(doctor_id)
+        if patient_id:
+            query += " AND a.patient_id = ?"
+            params.append(patient_id)
+        if status:
+            query += " AND a.status = ?"
+            params.append(status)
+
+        query += " ORDER BY a.appointment_date DESC, a.start_time DESC"
+        rows = conn.execute(query, params).fetchall()
+
+        result = []
+        for r in rows:
+            result.append({
+                "id": r["id"],
+                "booking_reference": r["booking_reference"],
+                "patient_id": r["patient_id"],
+                "patient": {
+                    "id": r["patient_id"],
+                    "first_name": r["patient_first_name"],
+                    "last_name": r["patient_last_name"],
+                    "email": r["patient_email"],
+                    "phone": r["patient_phone"]
+                },
+                "doctor_id": r["doctor_id"],
+                "doctor": {
+                    "id": r["doctor_id"],
+                    "first_name": r["doctor_first_name"],
+                    "last_name": r["doctor_last_name"],
+                    "qualification": r["doctor_qualification"]
+                },
+                "hospital_id": r["hospital_id"],
+                "hospital": {
+                    "id": r["hospital_id"],
+                    "name": r["hospital_name"],
+                    "slug": r["hospital_slug"]
+                },
+                "branch_id": r["branch_id"],
+                "branch": {
+                    "id": r["branch_id"],
+                    "name": r["branch_name"],
+                    "code": r["branch_code"]
+                },
+                "doctor_assignment_id": r["doctor_assignment_id"],
+                "slot_id": r["slot_id"],
+                "appointment_date": r["appointment_date"],
+                "start_time": r["start_time"],
+                "end_time": r["end_time"],
+                "consultation_type": r["consultation_type"],
+                "consultation_fee": r["consultation_fee"],
+                "currency": r["currency"],
+                "status": r["status"],
+                "chief_complaint": r["chief_complaint"],
+                "symptoms": r["symptoms"],
+                "cancellation_reason": r["cancellation_reason"],
+                "cancelled_at": r["cancelled_at"],
+                "payment_status": r["payment_status"],
+                "created_at": r["created_at"]
+            })
+        return result
+
+@router.post("/appointments/{id}/status")
+def update_appointment_status(
+    id: str,
+    req: UpdateStatusRequest,
+    user: Optional[UserContext] = Depends(get_current_user_optional)
+):
+    """
+    Updates appointment state (e.g. in_consultation, completed, no_show).
+    """
+    with get_db(immediate=True) as conn:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?",
+            (req.status, now_iso, id)
+        )
+        return {"success": True, "status": req.status}
+
+@router.post("/consultations/soap")
+def save_soap_notes(
+    req: SOAPNoteRequest,
+    user: Optional[UserContext] = Depends(get_current_user_optional)
+):
+    """
+    Saves SOAP clinical documentation in EHR and marks consultation completed.
+    """
+    with get_db(immediate=True) as conn:
+        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (req.appointment_id,)).fetchone()
+        if not appt:
+            raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cons_id = f"cons-{secrets.token_hex(6)}"
+
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO consultations (
+                id, appointment_id, patient_id, doctor_id, status, clinical_summary, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cons_id, req.appointment_id, appt["patient_id"], appt["doctor_id"],
+                "completed", req.assessment, now_iso, now_iso
+            )
+        )
+
+        # Save notes
+        for stype, content in [
+            ("subjective", req.subjective),
+            ("objective", req.objective),
+            ("assessment", req.assessment),
+            ("plan", req.plan)
+        ]:
+            note_id = f"note-{secrets.token_hex(6)}"
+            conn.execute(
+                """
+                INSERT INTO consultation_notes (id, consultation_id, soap_type, note_content, is_private_to_clinicians, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (note_id, cons_id, stype, content, 0, now_iso)
+            )
+
+        # Mark appointment completed
+        conn.execute(
+            "UPDATE appointments SET status = 'completed', updated_at = ? WHERE id = ?",
+            (now_iso, req.appointment_id)
+        )
+
+        return {"success": True, "consultation_id": cons_id}
