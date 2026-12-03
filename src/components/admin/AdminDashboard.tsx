@@ -41,6 +41,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Backend-persisted hospital list & workspace details
   const [backendHospitals, setBackendHospitals] = useState<(Hospital & { branch_count?: number; doctor_count?: number })[]>([]);
+  const [backendAppointments, setBackendAppointments] = useState<any[]>([]);
   const [isLoadingHospitals, setIsLoadingHospitals] = useState<boolean>(true);
   const [workspaceBranches, setWorkspaceBranches] = useState<Branch[]>([]);
   const [workspaceDoctors, setWorkspaceDoctors] = useState<any[]>([]);
@@ -51,7 +52,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const allHospitals = backendHospitals.length > 0 || !isLoadingHospitals ? backendHospitals : localHospitals;
   const allBranches = cantoDB.getBranches();
   const allDoctors = cantoDB.getDoctors();
-  const allAppointments = cantoDB.getAppointments();
+  const localAppointments = cantoDB.getAppointments();
+  const allAppointments = backendAppointments.length > 0 || !isLoadingHospitals ? backendAppointments : localAppointments;
   const allNotifications = cantoDB.getWhatsAppNotifications();
 
   // Navigation Scope: 'platform' (main console level) or 'hospital' (inside an opened workspace)
@@ -251,9 +253,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     setIsLoadingHospitals(true);
     try {
-      const res = await fetch(apiUrl('/api/hospitals'), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const headers = { Authorization: `Bearer ${token}` };
+      const [res, apptsRes] = await Promise.all([
+        fetch(apiUrl('/api/hospitals'), { headers }),
+        fetch(apiUrl('/api/appointments'), { headers }),
+      ]);
+      if (apptsRes.ok) {
+        const apptData = await apptsRes.json();
+        const mappedAppts = (Array.isArray(apptData) ? apptData : []).map((a: any) => ({
+          ...a,
+          branch_name: a.branch?.name || a.branch_name || '',
+          patient: {
+            ...(a.patient || {}),
+            profile: a.patient?.profile || {
+              first_name: a.patient?.first_name || 'Patient',
+              last_name: a.patient?.last_name || '',
+              phone: a.patient?.phone || '',
+              email: a.patient?.email || '',
+            },
+          },
+          doctor: {
+            ...(a.doctor || {}),
+            profile: a.doctor?.profile || {
+              first_name: a.doctor?.first_name || 'Doctor',
+              last_name: a.doctor?.last_name || '',
+            },
+          },
+        }));
+        setBackendAppointments(mappedAppts);
+      }
       if (res.ok) {
         const data = await res.json();
         const mapped = (Array.isArray(data) ? data : []).map((h: any) => ({
@@ -435,8 +463,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const hospitalAppointments = useMemo(() => {
     if (!currentHospital?.id) return [];
     const branchIds = new Set(hospitalBranches.map(b => b.id));
-    if (branchIds.size === 0) return [];
-    return allAppointments.filter(a => a.branch_id && branchIds.has(a.branch_id));
+    return allAppointments.filter((a: any) =>
+      a.hospital_id === currentHospital.id || (a.branch_id && branchIds.has(a.branch_id))
+    );
   }, [allAppointments, hospitalBranches, currentHospital?.id]);
 
   // Status metrics for current hospital workspace
@@ -2132,7 +2161,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <span className="text-slate-400">({a.consultation_type})</span>
                         </div>
                         <p className="text-slate-800 font-medium mt-0.5">
-                          Patient: {a.patient?.profile?.first_name || 'Patient'} {a.patient?.profile?.last_name || ''} &bull; Doctor: {a.doctor?.profile?.first_name || 'Doctor'} {a.doctor?.profile?.last_name || ''}
+                          Patient: {a.patient?.profile?.first_name || 'Patient'} {a.patient?.profile?.last_name || ''} &bull; Doctor: {a.doctor?.profile?.first_name || 'Doctor'} {a.doctor?.profile?.last_name || ''} &bull; Branch: {a.branch?.name || a.branch_name || '—'}
                         </p>
                         <p className="text-slate-400 text-[11px]">
                           Slot: {a.appointment_date} at {a.start_time} - {a.end_time} &bull; {a.chief_complaint}

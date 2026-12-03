@@ -205,32 +205,51 @@ export const HospitalAdminDashboard: React.FC = () => {
         ...(hospPayload.hospital || {}),
         ...(profPayload.hospital || {}),
       };
-      const mappedAppointments = (Array.isArray(apptPayload) ? apptPayload : []).map((a: any) => ({
-        ...a,
-        patient: {
-          id: a.patient?.id || a.patient_id,
-          name: `${a.patient?.first_name || ''} ${a.patient?.last_name || ''}`.trim() || 'Patient',
-          phone: a.patient?.phone || '',
-          email: a.patient?.email || '',
-        },
-        doctor: {
-          id: a.doctor_id,
-          name: `Dr. ${a.doctor?.first_name || ''} ${a.doctor?.last_name || ''}`.trim(),
-          speciality: a.doctor?.qualification || '',
-        },
-        branch: a.branch || { name: 'Branch' },
-      }));
+      const mappedAppointments = (Array.isArray(apptPayload) ? apptPayload : []).map((a: any) => {
+        const resolvedBranchName = a.branch?.name || a.branch_name || '';
+        const resolvedSpec = a.doctor?.speciality || a.speciality_name || 'General Medicine';
+        return {
+          ...a,
+          branch_name: resolvedBranchName,
+          patient: {
+            id: a.patient?.id || a.patient_id,
+            name: `${a.patient?.first_name || ''} ${a.patient?.last_name || ''}`.trim() || 'Patient',
+            phone: a.patient?.phone || '',
+            email: a.patient?.email || '',
+          },
+          doctor: {
+            id: a.doctor_id,
+            name: `Dr. ${a.doctor?.first_name || ''} ${a.doctor?.last_name || ''}`.trim(),
+            speciality: resolvedSpec,
+          },
+          branch: a.branch || { id: a.branch_id, name: resolvedBranchName || 'Branch' },
+        };
+      });
 
-      const mappedDoctors = (Array.isArray(hospPayload.doctors) ? hospPayload.doctors : []).map((d: any) => ({
-        ...d,
-        name:
-          d.name ||
-          `Dr. ${d.profile?.first_name || d.first_name || ''} ${d.profile?.last_name || d.last_name || ''}`.trim(),
-        avatar_url: d.avatar_url || d.profile?.avatar_url,
-        email: d.email || d.profile?.email,
-        phone: d.phone || d.profile?.phone,
-        speciality_name: d.speciality_name || d.specialities?.[0]?.name || 'General Medicine',
-      }));
+      const mappedDoctors = (Array.isArray(hospPayload.doctors) ? hospPayload.doctors : []).map((d: any) => {
+        const rawAssigns: any[] = Array.isArray(d.assignments) ? d.assignments : [];
+        const docBranches = Array.isArray(d.branches) && d.branches.length > 0
+          ? d.branches
+          : rawAssigns.map((as: any) => ({
+              id: as.branch_id,
+              branch_id: as.branch_id,
+              name: as.branch_name,
+              branch_name: as.branch_name,
+              assignment_id: as.id,
+              consultation_fee: as.consultation_fee,
+            }));
+        return {
+          ...d,
+          name:
+            d.name ||
+            `Dr. ${d.profile?.first_name || d.first_name || ''} ${d.profile?.last_name || d.last_name || ''}`.trim(),
+          avatar_url: d.avatar_url || d.profile?.avatar_url,
+          email: d.email || d.profile?.email,
+          phone: d.phone || d.profile?.phone,
+          speciality_name: d.speciality_name || d.specialities?.[0]?.name || 'General Medicine',
+          branches: docBranches,
+        };
+      });
 
       setDashboardData({
         hospital: mergedHospital,
@@ -283,16 +302,30 @@ export const HospitalAdminDashboard: React.FC = () => {
     if (!session?.token) return;
 
     try {
-      const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/appointments/${apptId}/status`), {
-        method: 'PUT',
+      const isCatalystNumeric = /^\d+$/.test(String(apptId));
+      const endpoint = isCatalystNumeric
+        ? apiUrl(`/api/catalyst/hospital-admin/appointments/${apptId}/status`)
+        : newStatus === 'cancelled'
+        ? apiUrl(`/api/appointments/${apptId}/cancel`)
+        : apiUrl(`/api/appointments/${apptId}/status`);
+      const method = isCatalystNumeric ? 'PUT' : 'POST';
+
+      const res = await fetch(endpoint, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.token}`,
         },
-        body: JSON.stringify({
-          status: newStatus,
-          reason: newStatus === 'cancelled' ? 'Cancelled by Hospital Administrator' : undefined,
-        }),
+        body: JSON.stringify(
+          isCatalystNumeric
+            ? {
+                status: newStatus,
+                reason: newStatus === 'cancelled' ? 'Cancelled by Hospital Administrator' : undefined,
+              }
+            : newStatus === 'cancelled'
+            ? { reason: 'Cancelled by Hospital Administrator' }
+            : { status: newStatus }
+        ),
       });
 
       if (!res.ok) {
@@ -489,7 +522,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       `"${a.patient?.gender || 'N/A'}"`,
       `"${a.doctor?.name || 'Dr. Consultant'}"`,
       `"${a.doctor?.speciality || 'General Medicine'}"`,
-      `"${a.branch_name || 'Main Branch'}"`,
+      `"${a.branch?.name || a.branch_name || '—'}"`,
       `"${a.appointment_date || ''}"`,
       `"${a.start_time || ''}"`,
       `"${a.status || 'booked'}"`,
@@ -1177,7 +1210,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       // Branch filter
       if (apptBranchFilter !== 'all') {
         const bId = String(a.branch_id || '');
-        const bName = (a.branch_name || '').toLowerCase();
+        const bName = (a.branch?.name || a.branch_name || '').toLowerCase();
         if (bId !== apptBranchFilter && !bName.includes(apptBranchFilter.toLowerCase())) {
           return false;
         }
@@ -1649,7 +1682,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                             <span className="text-[11px] text-[#667A7B]">{a.doctor?.speciality || 'General Medicine'}</span>
                           </td>
                           <td className="py-3 px-4 text-[#667A7B]">
-                            {a.branch_name || 'Main Branch'}
+                            {a.branch?.name || a.branch_name || '—'}
                           </td>
                           <td className="py-3 px-4 text-[#667A7B]">
                             {a.appointment_date} &bull; {a.start_time}
@@ -1852,7 +1885,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const pPhone = a.patient?.phone || a.patient_phone || '+91 98000 00000';
                         const docName = a.doctor?.name || 'Dr. Consultant';
                         const dept = a.doctor?.speciality || 'General Medicine';
-                        const branch = a.branch_name || 'Main Branch';
+                        const branch = a.branch?.name || a.branch_name || '—';
                         const fee = a.consultation_fee || 1000;
                         const status = (a.status || 'booked').toLowerCase();
 
@@ -2095,10 +2128,10 @@ export const HospitalAdminDashboard: React.FC = () => {
                   const docInitials = name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'DR';
                   
                   // Branches assigned
-                  const assignedBranches: any[] = doc.branches || [];
-                  const branchNames = assignedBranches.length > 0 
-                    ? assignedBranches.map((b: any) => b.branch_name || b.name)
-                    : [currentHospital.name || 'Main Branch'];
+                  const assignedBranches: any[] = doc.branches || doc.assignments || [];
+                  const branchNames = assignedBranches.length > 0
+                    ? assignedBranches.map((b: any) => b.branch_name || b.name).filter(Boolean)
+                    : [currentHospital.name || '—'];
                   
                   // Working days
                   const days = doc.practice_days || ['Mon', 'Wed', 'Fri'];

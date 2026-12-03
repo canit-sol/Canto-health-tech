@@ -119,7 +119,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
             return {
               id: assign.branch_id || assign.id,
               assignment_id: assign.id,
-              name: assign.branch_name || 'Main Branch',
+              name: assign.branch_name || 'Branch',
               hospitalName: assign.hospital_name || 'Hospital',
               hospitalSlug: assign.hospital_slug || '',
               city: '',
@@ -613,7 +613,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                         </Badge>
                       </div>
                       <div className="text-xs text-canto-secondary mt-0.5">
-                        Token: #{(appt as any).queue_number || 1} &bull; Time: {(appt as any).appointment_time || (appt as any).start_time || appt.appointment_date} &bull; Reason: {appt.chief_complaint || 'General Checkup'}
+                        Token: #{(appt as any).queue_number || 1} &bull; Time: {(appt as any).appointment_time || (appt as any).start_time || appt.appointment_date}
+                        {appt.branch?.name ? <> &bull; {appt.branch.name}</> : null} &bull; Reason: {appt.chief_complaint || 'General Checkup'}
                       </div>
                     </div>
                   </div>
@@ -938,6 +939,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                     </span>
                     <span className="text-canto-secondary ml-2">
                       &bull; {a.appointment_date} at {(a as any).appointment_time || (a as any).start_time || 'OPD Slot'}
+                      {a.branch?.name ? ` • ${a.branch.name}` : ''}
                     </span>
                   </div>
                   <Badge variant={a.status === 'completed' ? 'completed' : 'neutral'} size="sm">

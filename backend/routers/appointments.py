@@ -415,13 +415,15 @@ def list_appointments(
                 doc_p.first_name as doctor_first_name, doc_p.last_name as doctor_last_name,
                 d.qualification as doctor_qualification,
                 h.name as hospital_name, h.slug as hospital_slug,
-                b.name as branch_name, b.code as branch_code
+                b.name as branch_name, b.code as branch_code,
+                sp.name as speciality_name
             FROM appointments a
             LEFT JOIN profiles pat_p ON a.patient_id = pat_p.id AND a.patient_id != ''
             JOIN doctors d ON a.doctor_id = d.id
             JOIN profiles doc_p ON d.id = doc_p.id
             JOIN hospitals h ON a.hospital_id = h.id
             JOIN branches b ON a.branch_id = b.id
+            LEFT JOIN specialities sp ON a.speciality_id = sp.id
             WHERE 1=1
         """
         params = []
@@ -478,8 +480,10 @@ def list_appointments(
                     "id": r["doctor_id"],
                     "first_name": r["doctor_first_name"],
                     "last_name": r["doctor_last_name"],
-                    "qualification": r["doctor_qualification"]
+                    "qualification": r["doctor_qualification"],
+                    "speciality": r["speciality_name"]
                 },
+                "speciality_name": r["speciality_name"],
                 "hospital_id": r["hospital_id"],
                 "hospital": {
                     "id": r["hospital_id"],
@@ -487,6 +491,7 @@ def list_appointments(
                     "slug": r["hospital_slug"]
                 },
                 "branch_id": r["branch_id"],
+                "branch_name": r["branch_name"],
                 "branch": {
                     "id": r["branch_id"],
                     "name": r["branch_name"],

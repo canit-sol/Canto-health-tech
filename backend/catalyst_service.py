@@ -1647,7 +1647,7 @@ class CatalystHealthService:
                 for b_id in doc["branch_ids"]:
                     assigned_branches.append({
                         "branch_id": b_id,
-                        "branch_name": branch_name_map.get(b_id, "Main Branch"),
+                        "branch_name": branch_name_map.get(b_id, "Branch"),
                         "consultation_fee": meta.get("assignment", {}).get("consultation_fee", doc.get("consultation_fee", 800)),
                         "designation": doc.get("designation", "Consultant Specialist")
                     })
@@ -1717,7 +1717,11 @@ class CatalystHealthService:
                 "qualification": doc_res.get("qualification", "MBBS, MD") if doc_res else "MBBS",
                 "speciality": doc_res.get("speciality_name", "General Medicine") if doc_res else "General Medicine"
             }
-            enriched_appt["branch_name"] = branch_res.get("branch_name", "Main Branch") if branch_res else "Main Branch"
+            enriched_appt["branch_name"] = (
+                (branch_res.get("branch_name") or branch_res.get("name"))
+                if branch_res
+                else branch_name_map.get(appt.get("branch_id"), "Branch")
+            )
             enriched_appt["branch_type"] = "Multi-Speciality & Critical Care"
             
             # Default sheets and whatsapp statuses if not set
