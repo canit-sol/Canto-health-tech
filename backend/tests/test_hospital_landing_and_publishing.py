@@ -637,3 +637,21 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         self.assertEqual(self.client.get("/api/catalyst/public/flow/resolve/checklist-new/book").json()["type"], "hospital_book")
         self.assertEqual(self.client.get("/api/catalyst/public/flow/resolve/checklist-new/dr-meera-new").json()["type"], "doctor")
         self.assertEqual(self.client.get("/api/catalyst/public/flow/resolve/checklist-new/dr-meera-new/book").json()["type"], "doctor_book")
+
+    def test_05_retired_public_routes_return_404_or_reserved(self):
+        """Old directory/public routes are no longer served on backend."""
+        for old_path in (
+            "/directory",
+            "/hospital/checklist-new",
+            "/hospitals/checklist-new",
+            "/hospital/checklist-new/doctors",
+            "/doctors/dr-meera-new",
+            "/book/date",
+        ):
+            r = self.client.get(old_path)
+            self.assertEqual(r.status_code, 404, f"Expected 404 for {old_path}, got {r.status_code}")
+
+        for retired_prefix in ("directory", "hospital", "hospitals", "doctors", "book"):
+            r_res = self.client.get(f"/api/catalyst/public/flow/resolve/{retired_prefix}")
+            self.assertEqual(r_res.status_code, 200)
+            self.assertEqual(r_res.json().get("type"), "reserved")

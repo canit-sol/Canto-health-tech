@@ -94,7 +94,8 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     pathname === '/admin/appointments' ||
     pathname === '/admin/doctors' ||
     pathname === '/admin/branches' ||
-    pathname === '/admin/departments'
+    pathname === '/admin/departments' ||
+    pathname === '/admin/profile'
   ) {
     const subSection = pathname.startsWith('/admin/') ? pathname.replace('/admin/', '') : (queryParams.get('tab') || 'overview');
     return { 
