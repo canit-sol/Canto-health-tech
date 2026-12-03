@@ -226,30 +226,63 @@ export const HospitalAdminDashboard: React.FC = () => {
         };
       });
 
-      const mappedDoctors = (Array.isArray(hospPayload.doctors) ? hospPayload.doctors : []).map((d: any) => {
-        const rawAssigns: any[] = Array.isArray(d.assignments) ? d.assignments : [];
-        const docBranches = Array.isArray(d.branches) && d.branches.length > 0
-          ? d.branches
-          : rawAssigns.map((as: any) => ({
-              id: as.branch_id,
-              branch_id: as.branch_id,
-              name: as.branch_name,
-              branch_name: as.branch_name,
-              assignment_id: as.id,
-              consultation_fee: as.consultation_fee,
-            }));
-        return {
-          ...d,
-          name:
-            d.name ||
-            `Dr. ${d.profile?.first_name || d.first_name || ''} ${d.profile?.last_name || d.last_name || ''}`.trim(),
-          avatar_url: d.avatar_url || d.profile?.avatar_url,
-          email: d.email || d.profile?.email,
-          phone: d.phone || d.profile?.phone,
-          speciality_name: d.speciality_name || d.specialities?.[0]?.name || 'General Medicine',
-          branches: docBranches,
-        };
-      });
+      const DAY_LABELS: Record<number, string> = {
+        0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat',
+      };
+      const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const mappedDoctors = await Promise.all(
+        (Array.isArray(hospPayload.doctors) ? hospPayload.doctors : []).map(async (d: any) => {
+          const rawAssigns: any[] = Array.isArray(d.assignments) ? d.assignments : [];
+          const docBranches = Array.isArray(d.branches) && d.branches.length > 0
+            ? d.branches
+            : rawAssigns.map((as: any) => ({
+                id: as.branch_id,
+                branch_id: as.branch_id,
+                name: as.branch_name,
+                branch_name: as.branch_name,
+                assignment_id: as.id,
+                consultation_fee: as.consultation_fee,
+              }));
+          let scheduleRules: any[] = [];
+          const primaryAssignId = rawAssigns[0]?.id;
+          if (primaryAssignId) {
+            try {
+              const sRes = await fetch(apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(primaryAssignId))}`), { headers });
+              if (sRes.ok) {
+                const sJson = await sRes.json();
+                scheduleRules = Array.isArray(sJson.rules) ? sJson.rules : [];
+              }
+            } catch {
+              // ignore schedule fetch failure on card summary
+            }
+          }
+          const activeRules = scheduleRules.filter((r: any) => r.is_active !== 0);
+          const uniqueDays = Array.from(
+            new Set(activeRules.map((r: any) => DAY_LABELS[Number(r.day_of_week)]).filter(Boolean))
+          ).sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
+          const mRule = activeRules.find((r: any) => r.session_type === 'morning') || activeRules[0];
+          const eRule = activeRules.find((r: any) => r.session_type === 'evening');
+          const timingParts: string[] = [];
+          if (mRule?.start_time && mRule?.end_time) timingParts.push(`${mRule.start_time} - ${mRule.end_time}`);
+          if (eRule?.start_time && eRule?.end_time) timingParts.push(`${eRule.start_time} - ${eRule.end_time}`);
+          return {
+            ...d,
+            name:
+              d.name ||
+              `Dr. ${d.profile?.first_name || d.first_name || ''} ${d.profile?.last_name || d.last_name || ''}`.trim(),
+            avatar_url: d.avatar_url || d.profile?.avatar_url,
+            email: d.email || d.profile?.email,
+            phone: d.phone || d.profile?.phone,
+            speciality_name: d.speciality_name || d.specialities?.[0]?.name || 'General Medicine',
+            consultation_fee: rawAssigns[0]?.consultation_fee ?? d.consultation_fee ?? 1000,
+            branches: docBranches,
+            schedule_rules: scheduleRules,
+            practice_days: uniqueDays.length > 0 ? uniqueDays : (d.practice_days || []),
+            slot_timing: timingParts.length > 0 ? timingParts.join(' & ') : (d.slot_timing || 'Not configured'),
+            slot_duration: mRule?.slot_duration_minutes || d.slot_duration || 20,
+          };
+        })
+      );
 
       setDashboardData({
         hospital: mergedHospital,
@@ -863,24 +896,180 @@ export const HospitalAdminDashboard: React.FC = () => {
     }
   };
 
-  // Edit Doctor Schedule Handler (Preserves confirmed appointments, multi-session support)
+  // Open Manage Schedule Modal prefilled from doctor's SQLite or Catalyst schedule
+  const openEditScheduleModal = (doc: any) => {
+    const DAY_LABELS: Record<number, string> = {
+      0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat',
+    };
+    const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const firstAssign = (doc.assignments || [])[0];
+    const firstBranch = (doc.branches || [])[0];
+    setEditingScheduleDoctor(doc);
+    setEditScheduleBranchId(firstAssign?.branch_id || firstBranch?.branch_id || firstBranch?.id || '');
+    setEditFee(Number(firstAssign?.consultation_fee ?? doc.consultation_fee ?? 1000));
+
+    const rules: any[] = Array.isArray(doc.schedule_rules) ? doc.schedule_rules : [];
+    const activeRules = rules.filter((r: any) => r.is_active !== 0);
+    const activeDays = Array.from(
+      new Set(activeRules.map((r: any) => DAY_LABELS[Number(r.day_of_week)]).filter(Boolean))
+    ).sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
+    setEditDays(activeDays.length > 0 ? activeDays : (doc.practice_days?.length ? doc.practice_days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']));
+
+    const mRule = activeRules.find((r: any) => r.session_type === 'morning') || activeRules[0];
+    const eRule = activeRules.find((r: any) => r.session_type === 'evening');
+    setEditMorningStart(mRule?.start_time || '09:00');
+    setEditMorningEnd(mRule?.end_time || '17:00');
+    if (eRule) {
+      setEditHasEvening(true);
+      setEditEveningStart(eRule.start_time || '16:00');
+      setEditEveningEnd(eRule.end_time || '20:00');
+    } else {
+      setEditHasEvening(false);
+    }
+    setEditSlotDuration(Number(mRule?.slot_duration_minutes || doc.slot_duration || 20));
+  };
+
+  // Edit Doctor Schedule Handler (Preserves booked appointments, multi-session support)
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!session?.token || !editingScheduleDoctor) return;
 
     setIsSubmittingSchedule(true);
     const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) return;
+    if (!hospId) {
+      setIsSubmittingSchedule(false);
+      return;
+    }
+    const isCatalystNumeric = /^\d+$/.test(String(hospId));
     const docId = editingScheduleDoctor.ROWID || editingScheduleDoctor.id;
 
-    const sessions = [
-      { name: 'Morning', start_time: editMorningStart, end_time: editMorningEnd }
-    ];
-    if (editHasEvening) {
-      sessions.push({ name: 'Evening', start_time: editEveningStart, end_time: editEveningEnd });
-    }
-
     try {
+      if (!isCatalystNumeric) {
+        const assigns: any[] = Array.isArray(editingScheduleDoctor.assignments)
+          ? editingScheduleDoctor.assignments
+          : [];
+        const targetAssign =
+          assigns.find((a: any) => String(a.branch_id) === String(editScheduleBranchId)) || assigns[0];
+        if (!targetAssign?.id) {
+          throw new Error('No active branch assignment found for this doctor.');
+        }
+
+        const headers = {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.token}`,
+        };
+
+        const existingRes = await fetch(
+          apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetAssign.id))}`),
+          { headers }
+        );
+        const existingJson = existingRes.ok ? await existingRes.json() : { rules: [] };
+        const existingRules: any[] = Array.isArray(existingJson.rules) ? existingJson.rules : [];
+
+        const DAY_TO_DOW: Record<string, number> = {
+          Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+        };
+        const selectedDows = new Set(
+          editDays.map((d) => DAY_TO_DOW[d]).filter((n) => n !== undefined)
+        );
+
+        // Deactivate rules no longer in selected days or disabled evening session
+        for (const r of existingRules) {
+          const dowMatch = selectedDows.has(Number(r.day_of_week));
+          const sessKeep =
+            r.session_type === 'morning' || (r.session_type === 'evening' && editHasEvening);
+          if (!dowMatch || !sessKeep) {
+            const deactRes = await fetch(apiUrl('/api/schedules/rules'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                id: r.id,
+                doctor_assignment_id: targetAssign.id,
+                day_of_week: Number(r.day_of_week),
+                session_type: r.session_type,
+                start_time: r.start_time,
+                end_time: r.end_time,
+                slot_duration_minutes: Number(r.slot_duration_minutes || editSlotDuration),
+                is_active: false,
+              }),
+            });
+            if (!deactRes.ok) {
+              const err = await deactRes.json().catch(() => ({}));
+              throw new Error(err.detail || 'Failed to update existing schedule rule.');
+            }
+          }
+        }
+
+        // Upsert active rules for each selected weekday
+        for (const dow of selectedDows) {
+          const mRes = await fetch(apiUrl('/api/schedules/rules'), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              doctor_assignment_id: targetAssign.id,
+              day_of_week: dow,
+              session_type: 'morning',
+              start_time: editMorningStart,
+              end_time: editMorningEnd,
+              slot_duration_minutes: Number(editSlotDuration),
+              is_active: true,
+            }),
+          });
+          if (!mRes.ok) {
+            const err = await mRes.json().catch(() => ({}));
+            throw new Error(err.detail || 'Failed to save morning schedule.');
+          }
+
+          if (editHasEvening) {
+            const eRes = await fetch(apiUrl('/api/schedules/rules'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                doctor_assignment_id: targetAssign.id,
+                day_of_week: dow,
+                session_type: 'evening',
+                start_time: editEveningStart,
+                end_time: editEveningEnd,
+                slot_duration_minutes: Number(editSlotDuration),
+                is_active: true,
+              }),
+            });
+            if (!eRes.ok) {
+              const err = await eRes.json().catch(() => ({}));
+              throw new Error(err.detail || 'Failed to save evening schedule.');
+            }
+          }
+        }
+
+        if (Number(editFee) !== Number(targetAssign.consultation_fee ?? 0)) {
+          const feeRes = await fetch(apiUrl(`/api/assignments/${encodeURIComponent(String(targetAssign.id))}`), {
+            method: 'PATCH',
+            headers,
+            body: JSON.stringify({ consultation_fee: Number(editFee) }),
+          });
+          if (!feeRes.ok) {
+            const err = await feeRes.json().catch(() => ({}));
+            throw new Error(err.detail || 'Failed to update consultation fee.');
+          }
+        }
+
+        showToast({
+          type: 'success',
+          title: 'Schedule Updated',
+          message: `Practice schedule and fee updated. Booked appointments remain safe.`,
+        });
+        setEditingScheduleDoctor(null);
+        fetchDashboardData();
+        return;
+      }
+
+      const sessions = [
+        { name: 'Morning', start_time: editMorningStart, end_time: editMorningEnd }
+      ];
+      if (editHasEvening) {
+        sessions.push({ name: 'Evening', start_time: editEveningStart, end_time: editEveningEnd });
+      }
+
       const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/doctors/${docId}/schedule?hospital_id=${hospId}`), {
         method: 'PUT',
         headers: {
@@ -2309,8 +2498,13 @@ export const HospitalAdminDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedEditorDoctorTab('affiliations');
-                              setSelectedEditorDoctor(doc);
+                              const isCatalystNumeric = /^\d+$/.test(String(currentHospital?.id || ''));
+                              if (isCatalystNumeric) {
+                                setSelectedEditorDoctorTab('affiliations');
+                                setSelectedEditorDoctor(doc);
+                              } else {
+                                openEditScheduleModal(doc);
+                              }
                             }}
                             className="flex-1 py-1.5 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shadow-xs"
                           >
