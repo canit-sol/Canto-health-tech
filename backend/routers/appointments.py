@@ -407,11 +407,11 @@ def list_appointments(
         query = """
             SELECT 
                 a.*,
-                COALESCE(a.patient_name, pat_p.first_name || ' ' || pat_p.last_name, 'Patient') as patient_full_name,
-                COALESCE(pat_p.first_name, a.patient_name) as patient_first_name,
-                COALESCE(pat_p.last_name, '') as patient_last_name,
-                COALESCE(a.patient_email, pat_p.email) as patient_email,
-                COALESCE(a.patient_phone, pat_p.phone) as patient_phone,
+                COALESCE(a.patient_name, pat_p.first_name || ' ' || pat_p.last_name, 'Patient') as resolved_patient_full_name,
+                COALESCE(NULLIF(a.patient_first_name, ''), pat_p.first_name, a.patient_name) as resolved_patient_first_name,
+                COALESCE(NULLIF(a.patient_last_name, ''), pat_p.last_name, '') as resolved_patient_last_name,
+                COALESCE(NULLIF(a.patient_email, ''), pat_p.email, '') as resolved_patient_email,
+                COALESCE(NULLIF(a.patient_phone, ''), pat_p.phone, '') as resolved_patient_phone,
                 doc_p.first_name as doctor_first_name, doc_p.last_name as doctor_last_name,
                 d.qualification as doctor_qualification,
                 h.name as hospital_name, h.slug as hospital_slug,
@@ -468,12 +468,14 @@ def list_appointments(
                 "id": r["id"],
                 "booking_reference": r["booking_reference"],
                 "patient_id": r["patient_id"],
+                "patient_name": r["resolved_patient_full_name"],
+                "patient_phone": r["resolved_patient_phone"],
                 "patient": {
                     "id": r["patient_id"],
-                    "first_name": r["patient_first_name"],
-                    "last_name": r["patient_last_name"],
-                    "email": r["patient_email"],
-                    "phone": r["patient_phone"]
+                    "first_name": r["resolved_patient_first_name"],
+                    "last_name": r["resolved_patient_last_name"],
+                    "email": r["resolved_patient_email"],
+                    "phone": r["resolved_patient_phone"]
                 },
                 "doctor_id": r["doctor_id"],
                 "doctor": {
