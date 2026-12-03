@@ -127,7 +127,7 @@ class TestDefaultDenyAndDoctorIsolation(unittest.TestCase):
                 ) VALUES (
                     'appt-dd-a1', 'CANTO-DD-A1', 'TK-01', '', 'doc-dd-a1', 'hosp-dd-a', 'br-dd-a',
                     'da-dd-a1', 'slot-dd-a1', '2026-12-07', '09:00', '09:20',
-                    'in_person', 900.0, 'INR', 'confirmed', 'Checkup',
+                    'in_person', 900.0, 'INR', 'booked', 'Checkup',
                     'Patient A', '+91 98111 00001', ?, ?
                 )
                 """,
@@ -143,7 +143,7 @@ class TestDefaultDenyAndDoctorIsolation(unittest.TestCase):
                 ) VALUES (
                     'appt-dd-b1', 'CANTO-DD-B1', 'TK-02', '', 'doc-dd-b1', 'hosp-dd-b', 'br-dd-b',
                     'da-dd-b1', 'slot-dd-b1', '2026-12-08', '10:00', '10:20',
-                    'in_person', 1100.0, 'INR', 'confirmed', 'Consult',
+                    'in_person', 1100.0, 'INR', 'booked', 'Consult',
                     'Patient B', '+91 98111 00002', ?, ?
                 )
                 """,

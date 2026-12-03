@@ -117,7 +117,7 @@ export const DoctorWorkspace: React.FC = () => {
           end_time: a.end_time,
           consultation_type: a.consultation_type || 'in_person',
           consultation_fee: Number(a.consultation_fee || 0),
-          status: a.status || 'confirmed',
+          status: a.status || 'booked',
           chief_complaint: a.chief_complaint || '',
           symptoms: a.symptoms || '',
           payment_status: a.payment_status || 'pending',

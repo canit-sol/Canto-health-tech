@@ -414,7 +414,7 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "consultation_type", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "in_person"},
             {"name": "consultation_fee", "type": "Double", "is_mandatory": True},
             {"name": "currency", "type": "Var Char", "max_length": 3, "is_mandatory": True, "default": "INR"},
-            {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "confirmed"},
+            {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "booked"},
             {"name": "reason", "type": "Var Char", "max_length": 255, "is_mandatory": True},
             {"name": "symptoms", "type": "Text", "is_mandatory": False},
             {"name": "cancellation_reason", "type": "Text", "is_mandatory": False},

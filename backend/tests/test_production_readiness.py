@@ -250,7 +250,7 @@ class TestProductionReadiness(unittest.TestCase):
                     'appt-b1', 'CANTO-MANIPAL-01', 'TK-01', '', 'doc-b1',
                     'hosp-b', 'br-b1', 'da-b1', 'slot-b1',
                     '2026-12-07', '09:00', '09:20', 'in_person',
-                    1200.0, 'INR', 'confirmed', 'Chest pain check',
+                    1200.0, 'INR', 'booked', 'Chest pain check',
                     'Anand Verma', '+91 94444 33333', 'Referred by GP', ?, ?
                 )
             """, (now_iso, now_iso))

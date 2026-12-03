@@ -2,15 +2,26 @@ export type RoleType = 'patient' | 'doctor' | 'hospital_admin' | 'super_admin';
 
 export interface Hospital {
   id: string;
+  ROWID?: number | string;
   name: string;
-  legal_name: string;
-  license_number: string;
+  slug?: string;
+  legal_name?: string;
+  license_number?: string;
+  description?: string;
+  logo_url?: string;
+  address?: string;
+  city?: string;
   contact_email: string;
   contact_phone: string;
+  admin_name?: string;
+  admin_email?: string;
+  booking_url?: string;
   timezone: string;
+  status?: 'active' | 'onboarding' | 'archived';
   is_active: boolean;
   is_demo: boolean;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface Branch {
@@ -110,6 +121,10 @@ export interface DoctorAssignment {
   id: string;
   doctor_id: string;
   branch_department_id: string;
+  hospital_id?: string;
+  branch_id?: string;
+  consultation_fee?: number;
+  booking_url?: string;
   consultation_mode: 'in_person' | 'video' | 'both';
   start_date: string;
   end_date?: string;
@@ -177,7 +192,7 @@ export interface Appointment {
   start_time: string;
   end_time: string;
   consultation_type: 'in_person' | 'video';
-  status: 'requested' | 'confirmed' | 'in_consultation' | 'completed' | 'cancelled' | 'no_show';
+  status: 'requested' | 'booked' | 'in_consultation' | 'completed' | 'cancelled' | 'no_show';
   chief_complaint: string;
   symptoms?: string;
   cancellation_reason?: string;
@@ -245,4 +260,34 @@ export interface Consultation {
   clinical_summary?: string;
   notes?: ConsultationNote[];
   prescription?: Prescription;
+}
+
+export interface HospitalAdminUser {
+  id?: string;
+  user_rowid?: number;
+  email: string;
+  name: string;
+  phone?: string;
+}
+
+export interface HospitalAdminSession {
+  token: string;
+  user: HospitalAdminUser;
+  hospital: Hospital;
+  role: 'primary_admin' | 'staff' | 'branch_admin' | 'super_admin';
+  branch_id?: string | number | null;
+  permissions: string[];
+  is_superadmin_access?: boolean;
+  auditor_email?: string;
+}
+
+export interface HospitalInviteDetails {
+  valid: boolean;
+  token: string;
+  admin_name: string;
+  admin_email: string;
+  hospital_name: string;
+  hospital_slug: string;
+  role: string;
+  expires_at?: string;
 }

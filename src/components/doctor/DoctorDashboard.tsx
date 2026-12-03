@@ -220,7 +220,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const todayAppointments = appointments.filter(a => a.appointment_date === todayStr);
 
   const completedCount = todayAppointments.filter(a => a.status === 'completed').length;
-  const inQueueCount = todayAppointments.filter(a => ['requested', 'confirmed'].includes(a.status)).length;
+  const inQueueCount = todayAppointments.filter(a => ['requested', 'booked'].includes(a.status)).length;
   const inConsultationCount = todayAppointments.filter(a => a.status === 'in_consultation').length;
 
   const handleStartConsultation = (appt: Appointment) => {
@@ -605,7 +605,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                           variant={
                             appt.status === 'completed' ? 'completed' :
                             appt.status === 'in_consultation' ? 'in_consultation' :
-                            appt.status === 'confirmed' ? 'confirmed' : 'neutral'
+                            appt.status === 'booked' ? 'booked' : 'neutral'
                           }
                           size="sm"
                         >
@@ -619,7 +619,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {appt.status === 'confirmed' && (
+                    {appt.status === 'booked' && (
                       <Button
                         variant="primary"
                         size="sm"

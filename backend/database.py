@@ -286,6 +286,92 @@ def init_db():
         if "speciality_id" not in a_cols:
             conn.execute("ALTER TABLE appointments ADD COLUMN speciality_id TEXT REFERENCES specialities(id);")
 
+        # 7b. Rebuild appointments table if CHECK constraint still uses 'confirmed' instead of 'booked'
+        appt_tbl_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='appointments'").fetchone()
+        if appt_tbl_row and "'booked'" not in (appt_tbl_row["sql"] or ""):
+            existing_appt_cols = [r["name"] for r in conn.execute("PRAGMA table_info(appointments);").fetchall()]
+            target_appt_cols = [
+                "id", "booking_reference", "digital_token", "patient_id", "doctor_id",
+                "hospital_id", "branch_id", "doctor_assignment_id", "slot_id",
+                "appointment_date", "start_time", "end_time", "consultation_type",
+                "consultation_fee", "currency", "status", "chief_complaint", "symptoms",
+                "cancellation_reason", "cancelled_at", "cancelled_by", "payment_status",
+                "patient_name", "patient_first_name", "patient_last_name",
+                "patient_age", "patient_gender", "patient_phone", "patient_notes",
+                "patient_email", "patient_city", "patient_pin_code",
+                "whatsapp_consent", "whatsapp_consent_at", "booking_for_self",
+                "speciality_id", "created_at", "updated_at",
+            ]
+            shared_cols = [c for c in target_appt_cols if c in existing_appt_cols]
+            select_exprs = [
+                "CASE WHEN status = 'confirmed' THEN 'booked' ELSE status END AS status" if c == "status" else c
+                for c in shared_cols
+            ]
+
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.execute("""
+                CREATE TABLE appointments_new (
+                    id TEXT PRIMARY KEY,
+                    booking_reference TEXT NOT NULL UNIQUE,
+                    digital_token TEXT,
+                    patient_id TEXT,
+                    doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE RESTRICT,
+                    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE RESTRICT,
+                    branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
+                    doctor_assignment_id TEXT NOT NULL REFERENCES doctor_assignments(id) ON DELETE RESTRICT,
+                    slot_id TEXT,
+                    appointment_date TEXT NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT NOT NULL,
+                    consultation_type TEXT NOT NULL DEFAULT 'in_person',
+                    consultation_fee REAL NOT NULL,
+                    currency TEXT NOT NULL DEFAULT 'INR',
+                    status TEXT NOT NULL DEFAULT 'booked' CHECK (
+                        status IN ('requested', 'booked', 'in_consultation', 'completed', 'cancelled', 'no_show')
+                    ),
+                    chief_complaint TEXT NOT NULL,
+                    symptoms TEXT,
+                    cancellation_reason TEXT,
+                    cancelled_at TEXT,
+                    cancelled_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
+                    payment_status TEXT NOT NULL DEFAULT 'pending',
+                    patient_name TEXT,
+                    patient_first_name TEXT,
+                    patient_last_name TEXT,
+                    patient_age INTEGER,
+                    patient_gender TEXT CHECK (patient_gender IS NULL OR patient_gender IN ('Male', 'Female', 'Other')),
+                    patient_phone TEXT,
+                    patient_notes TEXT,
+                    patient_email TEXT,
+                    patient_city TEXT,
+                    patient_pin_code TEXT,
+                    whatsapp_consent INTEGER NOT NULL DEFAULT 0,
+                    whatsapp_consent_at TEXT,
+                    booking_for_self INTEGER NOT NULL DEFAULT 1,
+                    speciality_id TEXT REFERENCES specialities(id),
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+            """)
+            conn.execute(
+                f"INSERT INTO appointments_new ({', '.join(shared_cols)}) SELECT {', '.join(select_exprs)} FROM appointments;"
+            )
+            conn.execute("DROP TABLE appointments;")
+            conn.execute("ALTER TABLE appointments_new RENAME TO appointments;")
+            conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_active_slot
+                ON appointments(slot_id)
+                WHERE slot_id IS NOT NULL AND status IN ('requested', 'booked', 'in_consultation', 'completed');
+            """)
+            conn.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_assignment_slot
+                ON appointments(doctor_assignment_id, appointment_date, start_time)
+                WHERE status IN ('requested', 'booked', 'in_consultation', 'completed');
+            """)
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+        conn.execute("UPDATE appointments SET status = 'booked' WHERE status = 'confirmed';")
+
         # 8. Double booking protection partial unique index
         conn.execute("""
             CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_no_double_booking 

@@ -1282,7 +1282,7 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
                     appt_id, booking_ref, digital_token, "", doctor_id,
                     h["id"], b["id"], assignment_id, f"slot-{uuid.uuid4().hex[:8]}",
                     req.appointment_date, req.start_time, req.end_time, "in_person",
-                    fee, "INR", "confirmed", validated["reason"] or "Clinical consultation",
+                    fee, "INR", "booked", validated["reason"] or "Clinical consultation",
                     validated["full_name"], validated["first_name"], validated["last_name"],
                     validated["age"], validated["gender"], validated["phone"], validated["reason"],
                     validated["email"], validated["city"], validated["pin_code"],
@@ -1377,6 +1377,6 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
             "whatsapp_consent": validated["whatsapp_consent"],
             "whatsapp_sent": whatsapp_sent,
             "patient_phone": validated["phone"],
-            "status": "confirmed",
-            "message": "Your in-person consultation appointment is confirmed."
+            "status": "booked",
+            "message": "Your in-person consultation appointment is booked."
         }

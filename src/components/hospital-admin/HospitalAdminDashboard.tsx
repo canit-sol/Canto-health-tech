@@ -492,7 +492,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       `"${a.branch_name || 'Main Branch'}"`,
       `"${a.appointment_date || ''}"`,
       `"${a.start_time || ''}"`,
-      `"${a.status || 'confirmed'}"`,
+      `"${a.status || 'booked'}"`,
       `"${a.sheets_sync_status || 'pending'}"`,
       `"${a.whatsapp_status || 'queued'}"`
     ]);
@@ -873,7 +873,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       showToast({
         type: 'success',
         title: 'Schedule Updated',
-        message: `Practice schedule and fee updated. Confirmed appointments remain safe.`,
+        message: `Practice schedule and fee updated. Booked appointments remain safe.`,
       });
 
       setEditingScheduleDoctor(null);
@@ -1194,7 +1194,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
       // Status filter
       if (apptStatusFilter !== 'all') {
-        if ((a.status || 'confirmed').toLowerCase() !== apptStatusFilter.toLowerCase()) {
+        if ((a.status || 'booked').toLowerCase() !== apptStatusFilter.toLowerCase()) {
           return false;
         }
       }
@@ -1515,15 +1515,15 @@ export const HospitalAdminDashboard: React.FC = () => {
               <div className="p-5 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
                 <div className="flex items-center justify-between text-[#667A7B]">
                   <span className="text-[11px] font-bold uppercase tracking-wider block">
-                    Confirmed Visits
+                    Booked Visits
                   </span>
                   <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                 </div>
                 <span className="text-2xl font-bold text-[#193638] mt-2 block">
-                  {appointments.filter(a => (a.status || 'confirmed').toLowerCase() === 'confirmed').length}
+                  {appointments.filter(a => (a.status || 'booked').toLowerCase() === 'booked').length}
                 </span>
                 <span className="text-xs text-emerald-700 font-semibold mt-1 block">
-                  Active confirmed slots
+                  Active booked slots
                 </span>
               </div>
 
@@ -1662,7 +1662,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 ? 'bg-red-50 text-red-700 border border-red-200'
                                 : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             }`}>
-                              {a.status || 'confirmed'}
+                              {a.status || 'booked'}
                             </span>
                           </td>
                         </tr>
@@ -1780,9 +1780,10 @@ export const HospitalAdminDashboard: React.FC = () => {
                     className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
                   >
                     <option value="all">All Statuses</option>
-                    <option value="confirmed">Confirmed</option>
+                    <option value="booked">Booked</option>
                     <option value="completed">Completed</option>
                     <option value="cancelled">Cancelled</option>
+                    <option value="no_show">No Show</option>
                   </select>
                 </div>
 
@@ -1853,7 +1854,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const dept = a.doctor?.speciality || 'General Medicine';
                         const branch = a.branch_name || 'Main Branch';
                         const fee = a.consultation_fee || 1000;
-                        const status = (a.status || 'confirmed').toLowerCase();
+                        const status = (a.status || 'booked').toLowerCase();
 
                         return (
                           <tr key={a.ROWID || a.id} className="hover:bg-[#F8FAFA] transition-colors">
@@ -1912,9 +1913,10 @@ export const HospitalAdminDashboard: React.FC = () => {
                                     : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                                 }`}
                               >
-                                <option value="confirmed">Confirmed</option>
+                                <option value="booked">Booked</option>
                                 <option value="completed">Completed</option>
                                 <option value="cancelled">Cancelled</option>
+                                <option value="no_show">No Show</option>
                               </select>
                             </td>
 
@@ -2956,7 +2958,7 @@ export const HospitalAdminDashboard: React.FC = () => {
           <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-xs text-emerald-900">
             <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <div>
-              <span className="font-bold">Confirmed Appointment Safety:</span>
+              <span className="font-bold">Booked Appointment Safety:</span>
               <p className="text-[11px] text-emerald-800 mt-0.5">
                 Existing patient bookings are permanently protected and will not be overwritten, rescheduled, or cancelled by schedule modifications.
               </p>

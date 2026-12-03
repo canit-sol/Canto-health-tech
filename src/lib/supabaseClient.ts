@@ -5,8 +5,8 @@ import {
   Consultation, ConsultationNote, Prescription, DoctorSocialLinks 
 } from '../types/database';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const supabaseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || '';
+const supabaseAnonKey = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || '';
 
 export const supabase = (supabaseUrl && supabaseAnonKey) 
   ? createClient(supabaseUrl, supabaseAnonKey) 
@@ -41,406 +41,28 @@ export const initialSpecialities: Speciality[] = [
   { id: 'spec-8', name: 'Internal Medicine', slug: 'internal-med', description: 'Annual health screens, metabolic & primary health', icon_name: 'ShieldCheck', is_active: true },
 ];
 
-export const initialHospitals: Hospital[] = [
-  {
-    id: 'hosp-1',
-    name: 'CANTO Central Health',
-    legal_name: 'Canto Health Technologies Private Limited',
-    license_number: 'REG-KA-2026-9812',
-    contact_email: 'care@cantohealth.io',
-    contact_phone: '+91 80 4912 0000',
-    timezone: 'Asia/Kolkata',
-    is_active: true,
-    is_demo: true,
-    created_at: new Date().toISOString(),
-  }
-];
-
-export const initialBranches: Branch[] = [
-  {
-    id: 'branch-1',
-    hospital_id: 'hosp-1',
-    name: 'Indiranagar Care Hub',
-    code: 'CANTO-BLR-01',
-    address_line1: '100 Feet Road, HAL 2nd Stage, Indiranagar',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    postal_code: '560038',
-    timezone: 'Asia/Kolkata',
-    phone: '+91 80 4912 0101',
-    email: 'indiranagar@cantohealth.io',
-    is_active: true,
-    is_demo: true,
-  },
-  {
-    id: 'branch-2',
-    hospital_id: 'hosp-1',
-    name: 'Koramangala Wellness Center',
-    code: 'CANTO-BLR-02',
-    address_line1: '80 Feet Road, 4th Block, Koramangala',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    postal_code: '560034',
-    timezone: 'Asia/Kolkata',
-    phone: '+91 80 4912 0102',
-    email: 'koramangala@cantohealth.io',
-    is_active: true,
-    is_demo: true,
-  },
-  {
-    id: 'branch-3',
-    hospital_id: 'hosp-1',
-    name: 'HSR Innovation Clinic',
-    code: 'CANTO-BLR-03',
-    address_line1: 'Sector 3, 27th Main Road, HSR Layout',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    postal_code: '560102',
-    timezone: 'Asia/Kolkata',
-    phone: '+91 80 4912 0103',
-    email: 'hsr@cantohealth.io',
-    is_active: true,
-    is_demo: true,
-  }
-];
-
-export const initialDoctors: Doctor[] = [
-  {
-    id: 'doc-1',
-    profile: {
-      id: 'doc-1',
-      email: 'dr.ananya.sharma@cantohealth.io',
-      first_name: 'Dr. Ananya',
-      last_name: 'Sharma',
-      phone: '+91 98450 11223',
-      avatar_url: 'https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&q=80&w=260&h=260',
-      created_at: new Date().toISOString()
-    },
-    medical_license_number: 'KMC-78412-2017',
-    qualification: 'MBBS, MD (Dermatology), DNB',
-    experience_years: 9,
-    bio: 'Dr. Ananya Sharma is a Lead Consultant in Clinical and Aesthetic Dermatology with over 9 years of dedicated practice. Her primary clinical focus lies in evidence-based management of adolescent and adult acne, barrier repair therapies for sensitive Indian skin types, and gentle dermatological procedures.\n\nShe has designed tailored skincare protocols that prioritize long-term skin health over aggressive interventions. Dr. Sharma regularly conducts clinical workshops on non-invasive laser treatments, chemical peeling techniques, and pediatric dermatoses across leading national medical conferences.\n\nWith a strong focus on patient education, she believes in empowering individuals to understand their skin physiology and maintain long-term skin health with sustainable routines.',
-    consultation_fee: 900,
-    is_verified: true,
-    is_demo: false,
-    specialities: [initialSpecialities[1]],
-    registration_number: 'KMC-78412-2017',
-    registration_council: 'Karnataka Medical Council',
-    registration_year: 2017,
-    registration_verified: true, // Only doctor with verified registration
-    qualifications_detail: [
-      { degree: 'MBBS', institution: 'Bangalore Medical College & Research Institute', year: 2014, type: 'degree' },
-      { degree: 'MD (Dermatology, Venereology & Leprosy)', institution: 'King Edward Memorial Hospital, Mumbai', year: 2017, type: 'degree' },
-      { degree: 'DNB (Dermatology)', institution: 'National Board of Examinations, New Delhi', year: 2018, type: 'degree' },
-      { degree: 'Fellowship in Aesthetic Dermatology', institution: 'National Skin Centre, Singapore', year: 2019, type: 'fellowship' },
-    ],
-    awards: [
-      'IADVL National Gold Medal for Young Dermatologists (2020)',
-      'State Excellence in Clinical Dermatology Award (2022)'
-    ],
-    memberships: [
-      'Life Member, Indian Association of Dermatologists, Venereologists and Leprologists (IADVL)',
-      'Fellow, American Academy of Dermatology (FAAD)'
-    ],
-    show_social_public: true,
-    social_links: {
-      instagram: 'https://www.instagram.com/drananyasharma',
-      instagram_post: 'https://www.instagram.com/p/C-SkinCareTips123/',
-      youtube: 'https://www.youtube.com/@drananyaskin',
-      youtube_video: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-      linkedin: 'https://www.linkedin.com/in/drananyasharma',
-      linkedin_embed: 'https://www.linkedin.com/embed/feed/update/urn:li:share:71234567890',
-      facebook: 'https://www.facebook.com/drananyasharmaclinic',
-      website: 'https://drananya.com'
-    }
-  },
-  {
-    id: 'doc-2',
-    profile: {
-      id: 'doc-2',
-      email: 'dr.rohit.menon@cantohealth.io',
-      first_name: 'Dr. Rohit',
-      last_name: 'Menon',
-      phone: '+91 98450 22334',
-      avatar_url: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=260&h=260',
-      created_at: new Date().toISOString()
-    },
-    medical_license_number: 'KMC-65921-2015',
-    qualification: 'MBBS, MD (General Medicine), DM (Cardiology)',
-    experience_years: 12,
-    bio: 'Interventional and preventive cardiologist focusing on early arterial stiffness screening, dyslipidemia in young professionals, coronary artery evaluations, and heart rate variability monitoring.',
-    consultation_fee: 1200,
-    is_verified: true,
-    is_demo: false,
-    specialities: [initialSpecialities[0]],
-    registration_number: 'KMC-65921-2015',
-    registration_council: 'Karnataka Medical Council',
-    registration_year: 2015,
-    registration_verified: false,
-    qualifications_detail: [
-      { degree: 'MBBS', institution: 'Kasturba Medical College, Manipal', year: 2010, type: 'degree' },
-      { degree: 'MD (General Medicine)', institution: 'Madras Medical College, Chennai', year: 2013, type: 'degree' },
-      { degree: 'DM (Cardiology)', institution: 'Sri Jayadeva Institute of Cardiovascular Sciences, Bengaluru', year: 2016, type: 'degree' },
-    ],
-    awards: [
-      'Young Cardiologist Fellowship Award (2018)'
-    ],
-    memberships: [
-      'Cardiological Society of India (CSI)',
-      'European Society of Cardiology (ESC)'
-    ],
-    show_social_public: true,
-    social_links: {
-      linkedin: 'https://www.linkedin.com/in/drrohitmenon',
-      x: 'https://x.com/drrohitcardio',
-      youtube_video: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
-    }
-  },
-  {
-    id: 'doc-3',
-    profile: {
-      id: 'doc-3',
-      email: 'dr.zara.khan@cantohealth.io',
-      first_name: 'Dr. Zara',
-      last_name: 'Khan',
-      phone: '+91 98450 33445',
-      avatar_url: 'https://images.unsplash.com/photo-1594824813571-638f02638520?auto=format&fit=crop&q=80&w=260&h=260',
-      created_at: new Date().toISOString()
-    },
-    medical_license_number: 'KMC-81203-2019',
-    qualification: 'MBBS, MD (Psychiatry), Fellowship Child & Adolescent',
-    experience_years: 7,
-    bio: 'Youth-focused psychiatrist experienced in digital burnout, ADHD assessments, anxiety disorders, and evidence-based compassionate clinical psychotherapy.',
-    consultation_fee: 1500,
-    is_verified: true,
-    is_demo: false,
-    specialities: [initialSpecialities[5]],
-    registration_number: 'KMC-81203-2019',
-    registration_council: 'Karnataka Medical Council',
-    registration_year: 2019,
-    registration_verified: false,
-    qualifications_detail: [
-      { degree: 'MBBS', institution: 'St. Johns Medical College, Bengaluru', year: 2015, type: 'degree' },
-      { degree: 'MD (Psychiatry)', institution: 'NIMHANS, Bengaluru', year: 2019, type: 'degree' },
-      { degree: 'Fellowship in Child & Adolescent Psychiatry', institution: 'NIMHANS, Bengaluru', year: 2021, type: 'fellowship' },
-    ],
-    show_social_public: false, // Hidden social media section
-  },
-  {
-    id: 'doc-4',
-    profile: {
-      id: 'doc-4',
-      email: 'dr.vikram.patil@cantohealth.io',
-      first_name: 'Dr. Vikram',
-      last_name: 'Patil',
-      phone: '+91 98450 44556',
-      avatar_url: 'https://images.unsplash.com/photo-1537368910025-700350fe46c7?auto=format&fit=crop&q=80&w=260&h=260',
-      created_at: new Date().toISOString()
-    },
-    medical_license_number: 'KMC-54019-2012',
-    qualification: 'MBBS, MS (Orthopedics), MCh Sports Medicine',
-    experience_years: 14,
-    bio: 'Consultant orthopedic and arthroscopic surgeon catering to modern runners, desk ergonomics, repetitive strain injuries, and knee preservation.',
-    consultation_fee: 1000,
-    is_verified: true,
-    is_demo: false,
-    specialities: [initialSpecialities[3]],
-    // Explicitly missing registration details to test "Registration details not provided"
-    registration_number: null,
-    registration_council: null,
-    registration_year: null,
-    registration_verified: false,
-    qualifications_detail: [
-      { degree: 'MBBS', institution: 'Mysore Medical College', year: 2008, type: 'degree' },
-      { degree: 'MS (Orthopedics)', institution: 'Sawai Man Singh Medical College, Jaipur', year: 2012, type: 'degree' },
-      { degree: 'MCh (Sports Medicine)', institution: 'University of Dundee, UK', year: 2015, type: 'training' },
-    ],
-    show_social_public: true,
-    social_links: {
-      linkedin: 'https://www.linkedin.com/in/drvikrampatil'
-    }
-  }
-];
-
-export const initialAssignments: DoctorAssignment[] = [
-  { id: 'assign-1', doctor_id: 'doc-1', branch_department_id: 'bd-1', consultation_mode: 'both', start_date: '2026-01-01', is_active: true },
-  { id: 'assign-2', doctor_id: 'doc-2', branch_department_id: 'bd-2', consultation_mode: 'both', start_date: '2026-01-01', is_active: true },
-  { id: 'assign-3', doctor_id: 'doc-3', branch_department_id: 'bd-3', consultation_mode: 'both', start_date: '2026-01-01', is_active: true },
-  { id: 'assign-4', doctor_id: 'doc-4', branch_department_id: 'bd-4', consultation_mode: 'in_person', start_date: '2026-01-01', is_active: true },
-];
-
+export const initialHospitals: Hospital[] = [];
+export const initialBranches: Branch[] = [];
+export const initialDoctors: Doctor[] = [];
+export const initialAssignments: DoctorAssignment[] = [];
 export const initialPatient: Patient = {
-  id: 'pat-1',
+  id: 'pat-guest',
   profile: {
-    id: 'pat-1',
-    email: 'arjun.mehta@cantohealth.io',
-    first_name: 'Arjun',
-    last_name: 'Mehta',
-    phone: '+91 99001 23456',
-    avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&q=80&w=260&h=260',
+    id: 'pat-guest',
+    email: '',
+    first_name: '',
+    last_name: '',
+    phone: '',
     created_at: new Date().toISOString()
   },
-  date_of_birth: '2001-05-14',
-  gender: 'male',
-  blood_group: 'O+',
-  allergies: 'Penicillin, Shellfish',
-  medical_history_summary: 'Occasional seasonal allergic rhinitis, active runner',
-  is_demo: true,
+  date_of_birth: '',
+  gender: 'other',
+  is_demo: false,
 };
-
-// Generate realistic slots for today and next 5 days
-function generateSeedSlots(): AppointmentSlot[] {
-  const slots: AppointmentSlot[] = [];
-  const today = new Date();
-
-  initialAssignments.forEach((assignment) => {
-    for (let dayOffset = 0; dayOffset < 5; dayOffset++) {
-      const d = new Date(today);
-      d.setDate(today.getDate() + dayOffset);
-      const dateStr = d.toISOString().split('T')[0];
-
-      // Morning session: 09:30, 10:15, 11:00, 11:45
-      const morningTimes = ['09:30', '10:15', '11:00', '11:45'];
-      morningTimes.forEach((time, idx) => {
-        const [h, m] = time.split(':').map(Number);
-        const endH = m + 30 >= 60 ? h + 1 : h;
-        const endM = (m + 30) % 60;
-        const endTimeStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
-        
-        slots.push({
-          id: `slot-${assignment.id}-${dateStr}-${idx}`,
-          doctor_assignment_id: assignment.id,
-          slot_date: dateStr,
-          start_time: time,
-          end_time: endTimeStr,
-          start_timestamp_utc: new Date(`${dateStr}T${time}:00+05:30`).toISOString(),
-          end_timestamp_utc: new Date(`${dateStr}T${endTimeStr}:00+05:30`).toISOString(),
-          status: 'available',
-        });
-      });
-
-      // Evening session: 16:00, 16:45, 17:30, 18:15
-      const eveningTimes = ['16:00', '16:45', '17:30', '18:15'];
-      eveningTimes.forEach((time, idx) => {
-        const [h, m] = time.split(':').map(Number);
-        const endH = m + 30 >= 60 ? h + 1 : h;
-        const endM = (m + 30) % 60;
-        const endTimeStr = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`;
-        
-        slots.push({
-          id: `slot-${assignment.id}-${dateStr}-eve-${idx}`,
-          doctor_assignment_id: assignment.id,
-          slot_date: dateStr,
-          start_time: time,
-          end_time: endTimeStr,
-          start_timestamp_utc: new Date(`${dateStr}T${time}:00+05:30`).toISOString(),
-          end_timestamp_utc: new Date(`${dateStr}T${endTimeStr}:00+05:30`).toISOString(),
-          status: 'available',
-        });
-      });
-    }
-  });
-
-  return slots;
-}
-
-// Initial Appointments
-const initialSlotsData = generateSeedSlots();
-
-// Reserve first slot for an existing demo appointment
-const seedApptSlot = initialSlotsData[1];
-seedApptSlot.status = 'booked';
-
-export const initialAppointments: Appointment[] = [
-  {
-    id: 'appt-demo-1',
-    booking_reference: 'CANTO-2026-X8F9',
-    patient_id: initialPatient.id,
-    patient: initialPatient,
-    doctor_id: initialDoctors[0].id,
-    doctor: initialDoctors[0],
-    branch_id: initialBranches[0].id,
-    branch: initialBranches[0],
-    slot_id: seedApptSlot.id,
-    appointment_date: seedApptSlot.slot_date,
-    start_time: seedApptSlot.start_time,
-    end_time: seedApptSlot.end_time,
-    consultation_type: 'in_person',
-    status: 'confirmed',
-    chief_complaint: 'Persistent hormonal acne flare-up and localized hyperpigmentation',
-    symptoms: 'Mild irritation on cheeks, exacerbated by friction and humidity',
-    payment_status: 'paid',
-    is_demo: true,
-    created_at: new Date().toISOString()
-  }
-];
-
-export const initialWhatsAppNotifications: WhatsAppNotification[] = [
-  {
-    id: 'notif-1',
-    appointment_id: 'appt-demo-1',
-    patient_id: initialPatient.id,
-    patient_phone: initialPatient.profile.phone || '+91 99001 23456',
-    template_id: 'canto_appointment_confirmed_v1',
-    template_params: {
-      patient_name: initialPatient.profile.first_name,
-      booking_reference: 'CANTO-2026-X8F9',
-      date: seedApptSlot.slot_date,
-      time: seedApptSlot.start_time
-    },
-    zoho_message_id: 'zoho_cpaas_msg_9812401',
-    status: 'delivered',
-    attempt_count: 1,
-    submitted_at: new Date(Date.now() - 3600000).toISOString(),
-    delivered_at: new Date(Date.now() - 3500000).toISOString(),
-    created_at: new Date(Date.now() - 3600000).toISOString()
-  }
-];
-
-export const initialConsultations: Consultation[] = [
-  {
-    id: 'cons-1',
-    appointment_id: 'appt-demo-1',
-    patient_id: initialPatient.id,
-    doctor_id: initialDoctors[0].id,
-    status: 'in_progress',
-    clinical_summary: 'Initial dermatological review for adult acne vulgaris. Skin barrier compromised.',
-    notes: [
-      {
-        id: 'note-1',
-        consultation_id: 'cons-1',
-        soap_type: 'subjective',
-        note_content: 'Patient reports 3-month history of inflammatory papules on lower cheeks.',
-        is_private_to_clinicians: false,
-        created_at: new Date().toISOString()
-      },
-      {
-        id: 'note-2',
-        consultation_id: 'cons-1',
-        soap_type: 'objective',
-        note_content: 'Grade II inflammatory papules with minimal post-inflammatory erythema.',
-        is_private_to_clinicians: false,
-        created_at: new Date().toISOString()
-      },
-      {
-        id: 'note-3',
-        consultation_id: 'cons-1',
-        soap_type: 'assessment',
-        note_content: 'Acne vulgaris grade 2 with mild barrier disruption.',
-        is_private_to_clinicians: false,
-        created_at: new Date().toISOString()
-      },
-      {
-        id: 'note-4',
-        consultation_id: 'cons-1',
-        soap_type: 'plan',
-        note_content: 'Gentle ceramide cleanser + Adapalene 0.1% gel alternate nights.',
-        is_private_to_clinicians: false,
-        created_at: new Date().toISOString()
-      }
-    ]
-  }
-];
+export const initialSlotsData: AppointmentSlot[] = [];
+export const initialAppointments: Appointment[] = [];
+export const initialWhatsAppNotifications: WhatsAppNotification[] = [];
+export const initialConsultations: Consultation[] = [];
 
 // ============================================================================
 // SINGLETON DATABASE ENGINE (CLIENT-SIDE RELATIONAL STORE)
@@ -458,6 +80,8 @@ class CantoDatabaseEngine {
   private consultations: Consultation[] = [...initialConsultations];
   private currentPatient: Patient = { ...initialPatient };
 
+  constructor() {}
+
   // Queries
   getHospitals() { return this.hospitals; }
   getBranches() { return this.branches; }
@@ -466,11 +90,15 @@ class CantoDatabaseEngine {
   getPatient() { return this.currentPatient; }
   getAssignments() { return this.assignments; }
   
-  getSlotsForDoctor(doctorId: string, dateStr?: string) {
-    const assignment = this.assignments.find(a => a.doctor_id === doctorId && a.is_active);
-    if (!assignment) return [];
+  getSlotsForDoctor(doctorId: string, dateStr?: string, assignmentId?: string) {
+    const docAssignmentIds = new Set(
+      this.assignments
+        .filter(a => a.doctor_id === doctorId && a.is_active && (!assignmentId || a.id === assignmentId))
+        .map(a => a.id)
+    );
+    if (docAssignmentIds.size === 0) return [];
     return this.slots.filter(s => 
-      s.doctor_assignment_id === assignment.id &&
+      docAssignmentIds.has(s.doctor_assignment_id) &&
       (!dateStr || s.slot_date === dateStr)
     );
   }
@@ -531,7 +159,7 @@ class CantoDatabaseEngine {
       start_time: slot.start_time,
       end_time: slot.end_time,
       consultation_type: params.consultationType,
-      status: 'confirmed',
+      status: 'booked',
       chief_complaint: params.chiefComplaint,
       symptoms: params.symptoms,
       payment_status: 'pending',
@@ -720,7 +348,7 @@ class CantoDatabaseEngine {
   addBranch(branchData: Partial<Branch>) {
     const newBranch: Branch = {
       id: `branch-${Date.now()}`,
-      hospital_id: 'hosp-1',
+      hospital_id: branchData.hospital_id || 'hosp-1',
       name: branchData.name || 'New Wellness Hub',
       code: branchData.code || `CANTO-BLR-${Math.floor(10 + Math.random() * 90)}`,
       address_line1: branchData.address_line1 || 'Outer Ring Road',
@@ -731,11 +359,302 @@ class CantoDatabaseEngine {
       phone: branchData.phone || '+91 80 4912 0199',
       email: branchData.email || 'branch@cantohealth.io',
       is_active: true,
-      is_demo: true
+      is_demo: false
     };
     this.branches.push(newBranch);
     notifyListeners();
+    return newBranch;
   }
+
+  // Developer / Superadmin Action: Onboard New Hospital
+  addHospital(data: {
+    name: string;
+    slug?: string;
+    legal_name?: string;
+    description?: string;
+    logo_url?: string;
+    address?: string;
+    city?: string;
+    contact_email: string;
+    contact_phone: string;
+    admin_name?: string;
+    admin_email?: string;
+    initialBranchName?: string;
+    initialBranchCode?: string;
+    initialBranchAddress?: string;
+    initialBranchPhone?: string;
+  }): Hospital {
+    const rawSlug = (data.slug || generateHospitalSlug(data.name)).toLowerCase().trim();
+    let finalSlug = rawSlug;
+    let counter = 1;
+    while (this.hospitals.some(h => (h.slug || generateHospitalSlug(h.name)).toLowerCase() === finalSlug)) {
+      finalSlug = `${rawSlug}-${counter}`;
+      counter++;
+    }
+
+    const hospId = `hosp-${Date.now()}`;
+    const newHospital: Hospital = {
+      id: hospId,
+      name: data.name,
+      slug: finalSlug,
+      legal_name: data.legal_name || `${data.name} Healthcare Private Limited`,
+      license_number: `REG-KA-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+      description: data.description || 'Comprehensive clinical care and multispeciality outpatient consultations.',
+      logo_url: data.logo_url || '/CANTO.png',
+      address: data.address || 'Central Medical Centre',
+      city: data.city || 'Bengaluru',
+      contact_email: data.contact_email,
+      contact_phone: data.contact_phone,
+      admin_name: data.admin_name || 'Hospital Admin',
+      admin_email: data.admin_email || data.contact_email,
+      booking_url: `/hospital/${finalSlug}`,
+      timezone: 'Asia/Kolkata',
+      status: 'active',
+      is_active: true,
+      is_demo: false,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString()
+    };
+    this.hospitals.push(newHospital);
+
+    // Initial branch creation
+    const branchId = `branch-${Date.now()}`;
+    const branchName = data.initialBranchName || `${data.name} Main Center`;
+    const newBranch: Branch = {
+      id: branchId,
+      hospital_id: hospId,
+      name: branchName,
+      code: data.initialBranchCode || `${finalSlug.toUpperCase().slice(0, 5)}-01`,
+      address_line1: data.initialBranchAddress || data.address || 'Main Branch Road',
+      city: data.city || 'Bengaluru',
+      state: 'Karnataka',
+      postal_code: '560001',
+      timezone: 'Asia/Kolkata',
+      phone: data.initialBranchPhone || data.contact_phone,
+      email: data.contact_email,
+      is_active: true,
+      is_demo: false
+    };
+    this.branches.push(newBranch);
+
+    // Automatically assign initial doctor roster to this hospital with hospital-specific nested URLs
+    this.doctors.slice(0, 2).forEach((doc) => {
+      const docSlug = generateDoctorSlug(doc);
+      this.assignments.push({
+        id: `assign-${doc.id}-${hospId}`,
+        doctor_id: doc.id,
+        hospital_id: hospId,
+        branch_id: branchId,
+        branch_department_id: 'bd-1',
+        consultation_fee: doc.consultation_fee,
+        booking_url: `/hospital/${finalSlug}/${docSlug}`,
+        consultation_mode: 'both',
+        start_date: new Date().toISOString().split('T')[0],
+        is_active: true
+      });
+    });
+
+    notifyListeners();
+    return newHospital;
+  }
+
+  // Developer / Superadmin Action: Update Hospital Details
+  updateHospital(id: string, updates: Partial<Hospital>): Hospital {
+    const idx = this.hospitals.findIndex(h => h.id === id);
+    if (idx === -1) {
+      throw new Error(`Hospital with ID ${id} not found.`);
+    }
+    const updated: Hospital = {
+      ...this.hospitals[idx],
+      ...updates,
+      updated_at: new Date().toISOString()
+    };
+    this.hospitals[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
+
+  // Developer / Superadmin Action: Archive Hospital (Soft-Archive)
+  archiveHospital(id: string): Hospital {
+    const idx = this.hospitals.findIndex(h => h.id === id);
+    if (idx === -1) {
+      throw new Error(`Hospital with ID ${id} not found.`);
+    }
+    if (id === 'hosp-1') {
+      throw new Error('CANTO Central Health is the default platform tenant and cannot be archived.');
+    }
+    this.hospitals[idx] = {
+      ...this.hospitals[idx],
+      status: 'archived',
+      is_active: false,
+      updated_at: new Date().toISOString()
+    };
+    notifyListeners();
+    return this.hospitals[idx];
+  }
+
+  // Developer / Superadmin Action: Unarchive Hospital
+  unarchiveHospital(id: string): Hospital {
+    const idx = this.hospitals.findIndex(h => h.id === id);
+    if (idx === -1) {
+      throw new Error(`Hospital with ID ${id} not found.`);
+    }
+    this.hospitals[idx] = {
+      ...this.hospitals[idx],
+      status: 'active',
+      is_active: true,
+      updated_at: new Date().toISOString()
+    };
+    notifyListeners();
+    return this.hospitals[idx];
+  }
+
+  getHospitalBySlug(slug: string): Hospital | undefined {
+    const clean = slug.toLowerCase().trim();
+    if (!clean) return undefined;
+
+    return this.hospitals.find(h => {
+      const hSlug = (h.slug || generateHospitalSlug(h.name)).toLowerCase();
+      return (
+        hSlug === clean ||
+        h.id.toLowerCase() === clean ||
+        hSlug.replace(/-health$|-institute$|-center$|-clinic$|-hub$/, '') === clean.replace(/-health$|-institute$|-center$|-clinic$|-hub$/, '')
+      );
+    });
+  }
+
+  getHospitalDoctors(hospitalIdOrSlug: string): { doctor: Doctor; fee: number; booking_url: string; branchNames: string[] }[] {
+    const hospital = this.getHospitalBySlug(hospitalIdOrSlug);
+    if (!hospital) return [];
+
+    const hospBranches = this.branches.filter(b => b.hospital_id === hospital.id);
+    const hospBranchIds = new Set(hospBranches.map(b => b.id));
+
+    // Find assignments for this hospital
+    const directAssignments = this.assignments.filter(a => a.hospital_id === hospital.id || hospBranchIds.has(a.branch_id || ''));
+    
+    // If none assigned yet, return empty list
+    if (directAssignments.length === 0) {
+      return [];
+    }
+
+    const result: { doctor: Doctor; fee: number; booking_url: string; branchNames: string[] }[] = [];
+    const seenDoctors = new Set<string>();
+
+    for (const assign of directAssignments) {
+      if (seenDoctors.has(assign.doctor_id)) continue;
+      const doc = this.doctors.find(d => d.id === assign.doctor_id);
+      if (doc) {
+        seenDoctors.add(doc.id);
+        const hSlug = hospital.slug || generateHospitalSlug(hospital.name);
+        result.push({
+          doctor: doc,
+          fee: assign.consultation_fee || doc.consultation_fee,
+          booking_url: assign.booking_url || `/hospital/${hSlug}/${generateDoctorSlug(doc)}`,
+          branchNames: hospBranches.map(b => b.name)
+        });
+      }
+    }
+
+    return result;
+  }
+
+  getDoctorByHospitalAndSlug(hospitalSlug: string, doctorSlug: string): {
+    hospital: Hospital;
+    doctor: Doctor;
+    assignment: DoctorAssignment;
+    branches: Branch[];
+    booking_url: string;
+  } | null {
+    const hospital = this.getHospitalBySlug(hospitalSlug);
+    if (!hospital) return null;
+
+    const cleanDocSlug = doctorSlug.toLowerCase().trim();
+    const normalizedDocSlug = cleanDocSlug.replace(/^dr-/, '');
+    const doctor = this.doctors.find(d => {
+      const dSlug = generateDoctorSlug(d).toLowerCase();
+      const normDSlug = dSlug.replace(/^dr-/, '');
+      const rawFullNameSlug = `${d.profile.first_name} ${d.profile.last_name}`.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const normRawSlug = rawFullNameSlug.replace(/^dr-/, '');
+      return (
+        dSlug === cleanDocSlug ||
+        normDSlug === normalizedDocSlug ||
+        rawFullNameSlug === cleanDocSlug ||
+        normRawSlug === normalizedDocSlug ||
+        d.id.toLowerCase() === cleanDocSlug
+      );
+    });
+    if (!doctor) return null;
+
+    const hospBranches = this.branches.filter(b => b.hospital_id === hospital.id);
+    const activeBranches = hospBranches.length > 0 ? hospBranches : [this.branches[0]];
+    const hSlug = hospital.slug || generateHospitalSlug(hospital.name);
+    const dSlug = generateDoctorSlug(doctor);
+
+    let assignment = this.assignments.find(a => a.doctor_id === doctor.id && (a.hospital_id === hospital.id || !a.hospital_id));
+    if (!assignment) {
+      assignment = {
+        id: `assign-${doctor.id}-${hospital.id}`,
+        doctor_id: doctor.id,
+        hospital_id: hospital.id,
+        branch_id: activeBranches[0].id,
+        branch_department_id: 'bd-1',
+        consultation_fee: doctor.consultation_fee,
+        consultation_mode: 'both',
+        booking_url: `/hospital/${hSlug}/${dSlug}`,
+        start_date: new Date().toISOString().split('T')[0],
+        is_active: true
+      };
+      this.assignments.push(assignment);
+    }
+
+    return {
+      hospital,
+      doctor,
+      assignment,
+      branches: activeBranches,
+      booking_url: `/hospital/${hSlug}/${dSlug}`
+    };
+  }
+
+  assignDoctorToHospital(params: {
+    doctorId: string;
+    hospitalId: string;
+    branchId: string;
+    consultation_fee?: number;
+    consultation_mode?: 'in_person' | 'video' | 'both';
+  }): DoctorAssignment {
+    const hospital = this.hospitals.find(h => h.id === params.hospitalId) || this.hospitals[0];
+    const doctor = this.doctors.find(d => d.id === params.doctorId) || this.doctors[0];
+    const hSlug = hospital.slug || generateHospitalSlug(hospital.name);
+    const dSlug = generateDoctorSlug(doctor);
+
+    const assignment: DoctorAssignment = {
+      id: `assign-${params.doctorId}-${params.hospitalId}-${Date.now()}`,
+      doctor_id: params.doctorId,
+      hospital_id: params.hospitalId,
+      branch_id: params.branchId,
+      branch_department_id: 'bd-1',
+      consultation_fee: params.consultation_fee || doctor.consultation_fee,
+      consultation_mode: params.consultation_mode || 'both',
+      booking_url: `/hospital/${hSlug}/${dSlug}`,
+      start_date: new Date().toISOString().split('T')[0],
+      is_active: true
+    };
+
+    this.assignments.push(assignment);
+    notifyListeners();
+    return assignment;
+  }
+}
+
+export function generateHospitalSlug(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+}
+
+export function generateDoctorSlug(doctor: Doctor): string {
+  const name = `${doctor.profile.first_name} ${doctor.profile.last_name}`;
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
 export const cantoDB = new CantoDatabaseEngine();

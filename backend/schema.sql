@@ -253,8 +253,8 @@ CREATE TABLE IF NOT EXISTS appointments (
     consultation_type TEXT NOT NULL DEFAULT 'in_person',
     consultation_fee REAL NOT NULL, -- frozen at moment of booking
     currency TEXT NOT NULL DEFAULT 'INR',
-    status TEXT NOT NULL DEFAULT 'confirmed' CHECK (
-        status IN ('requested', 'confirmed', 'in_consultation', 'completed', 'cancelled', 'no_show')
+    status TEXT NOT NULL DEFAULT 'booked' CHECK (
+        status IN ('requested', 'booked', 'in_consultation', 'completed', 'cancelled', 'no_show')
     ),
     chief_complaint TEXT NOT NULL,
     symptoms TEXT,
@@ -283,11 +283,11 @@ CREATE TABLE IF NOT EXISTS appointments (
 -- Partial Unique Index (Prevents double bookings while allowing rebooking of cancelled slots)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_active_slot 
 ON appointments(slot_id) 
-WHERE slot_id IS NOT NULL AND status IN ('requested', 'confirmed', 'in_consultation', 'completed');
+WHERE slot_id IS NOT NULL AND status IN ('requested', 'booked', 'in_consultation', 'completed');
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_assignment_slot 
 ON appointments(doctor_assignment_id, appointment_date, start_time) 
-WHERE status IN ('requested', 'confirmed', 'in_consultation', 'completed');
+WHERE status IN ('requested', 'booked', 'in_consultation', 'completed');
 
 -- 17. WHATSAPP_NOTIFICATIONS (Local Simulated Outbox)
 CREATE TABLE IF NOT EXISTS whatsapp_notifications (

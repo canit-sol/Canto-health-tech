@@ -864,7 +864,7 @@ class CatalystHealthService:
                 "consultation_type": consultation_type,
                 "consultation_fee": fee,
                 "currency": "INR",
-                "status": "confirmed",
+                "status": "booked",
                 "reason": chief_complaint,
                 "symptoms": symptoms or "",
                 "payment_status": "pending",
@@ -879,7 +879,7 @@ class CatalystHealthService:
                     "id": f"ash-{uuid.uuid4().hex[:12]}",
                     "appointment_id": str(appt_rowid),
                     "old_status": "reserved",
-                    "new_status": "confirmed",
+                    "new_status": "booked",
                     "changed_by": str(patient_id_val),
                     "changed_at": now_str
                 })
@@ -989,7 +989,7 @@ class CatalystHealthService:
             self.client.table("appointment_status_history").insert_row({
                 "id": f"ash-{uuid.uuid4().hex[:12]}",
                 "appointment_id": str(appt_rowid),
-                "old_status": "confirmed",
+                "old_status": appt.get("status", "booked"),
                 "new_status": "cancelled",
                 "changed_by": str(user_identifier),
                 "changed_at": now_str
@@ -1726,7 +1726,7 @@ class CatalystHealthService:
             if "sheets_retry_count" not in enriched_appt:
                 enriched_appt["sheets_retry_count"] = 0
             if "whatsapp_status" not in enriched_appt or not enriched_appt["whatsapp_status"]:
-                enriched_appt["whatsapp_status"] = "sent" if enriched_appt.get("status") == "confirmed" else "queued"
+                enriched_appt["whatsapp_status"] = "sent" if enriched_appt.get("status") == "booked" else "queued"
                 
             # SOAP Clinical Notes
             enriched_appt["soap_notes"] = {
@@ -1840,7 +1840,7 @@ class CatalystHealthService:
         if not admin_ctx.can_access_hospital(appt.get("hospital_id", 0)):
             raise HTTPException(status_code=403, detail="Cross-hospital modification forbidden: You do not have permission for this hospital's appointments.")
 
-        old_status = appt.get("status", "confirmed")
+        old_status = appt.get("status", "booked")
         now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
         if new_status == "cancelled":

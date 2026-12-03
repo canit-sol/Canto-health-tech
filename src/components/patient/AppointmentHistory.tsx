@@ -71,7 +71,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
       ) : (
         <div className="space-y-4">
           {appointments.map((appt) => {
-            const isCancellable = ['requested', 'confirmed'].includes(appt.status);
+            const isCancellable = ['requested', 'booked'].includes(appt.status);
             return (
               <div
                 key={appt.id}
@@ -87,7 +87,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
                       <h3 className="text-base font-bold text-canto-primary">
                         {appt.doctor?.profile.first_name} {appt.doctor?.profile.last_name}
                       </h3>
-                      <Badge variant={appt.status === 'confirmed' ? 'confirmed' : appt.status === 'completed' ? 'completed' : 'cancelled'}>
+                      <Badge variant={appt.status === 'booked' ? 'booked' : appt.status === 'completed' ? 'completed' : 'cancelled'}>
                         {appt.status.toUpperCase()}
                       </Badge>
                       <span className="text-xs font-mono font-medium text-canto-secondary">
@@ -230,7 +230,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
                     {viewPassAppt.booking_reference}
                   </span>
                 </div>
-                <Badge variant={viewPassAppt.status === 'confirmed' ? 'confirmed' : 'completed'}>
+                <Badge variant={viewPassAppt.status === 'booked' ? 'booked' : 'completed'}>
                   {viewPassAppt.status.toUpperCase()}
                 </Badge>
               </div>

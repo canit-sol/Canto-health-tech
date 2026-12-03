@@ -20,7 +20,7 @@ class CancelAppointmentRequest(BaseModel):
     reason: str = Field(..., min_length=2)
 
 class UpdateStatusRequest(BaseModel):
-    status: str = Field(..., pattern="^(in_consultation|completed|no_show|confirmed)$")
+    status: str = Field(..., pattern="^(in_consultation|completed|no_show|booked)$")
 
 class SOAPNoteRequest(BaseModel):
     appointment_id: str
@@ -190,7 +190,7 @@ def book_appointment_slot(
                 appt_id, booking_ref, digital_token, patient_id, slot["doctor_id"], slot["hospital_id"],
                 slot["branch_id"], slot["doctor_assignment_id"], req.slot_id, slot["slot_date"],
                 slot["start_time"], slot["end_time"], req.consultation_type, slot["fee"],
-                "INR", "confirmed", req.chief_complaint, req.symptoms, "pending", now_iso, now_iso
+                "INR", "booked", req.chief_complaint, req.symptoms, "pending", now_iso, now_iso
             )
         )
 
@@ -237,7 +237,7 @@ def book_appointment_slot(
                 "consultation_type": req.consultation_type,
                 "consultation_fee": slot["fee"],
                 "currency": "INR",
-                "status": "confirmed",
+                "status": "booked",
                 "chief_complaint": req.chief_complaint,
                 "hospital_name": slot["hospital_name"],
                 "branch_name": slot["branch_name"],

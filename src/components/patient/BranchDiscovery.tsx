@@ -25,7 +25,7 @@ export const BranchDiscovery: React.FC<BranchDiscoveryProps> = ({ branches }) =>
             <div>
               <div className="flex items-center justify-between pb-3 border-b border-canto-border">
                 <span className="text-xs font-mono font-semibold text-canto-teal">{b.code}</span>
-                <Badge variant="confirmed">OPERATIONAL</Badge>
+                <Badge variant="booked">OPERATIONAL</Badge>
               </div>
 
               <h3 className="text-lg font-bold text-canto-primary mt-3">{b.name}</h3>

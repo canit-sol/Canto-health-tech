@@ -856,7 +856,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       }
 
       setConfirmedReceipt(data);
-      showToast({ type: 'success', title: 'Booking Confirmed', message: 'Appointment booked successfully!' });
+      showToast({ type: 'success', title: 'Appointment Booked', message: 'Appointment booked successfully!' });
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       showToast({
@@ -991,7 +991,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 <CheckCircle2 className="w-9 h-9" />
               </div>
               <div className="mb-3">
-                <DSBadge variant="success">Appointment Confirmed</DSBadge>
+                <DSBadge variant="success">Status: Booked</DSBadge>
               </div>
               <h1 className="font-display font-semibold text-ds-h1 text-ink break-words">
                 Your Consultation is Booked
