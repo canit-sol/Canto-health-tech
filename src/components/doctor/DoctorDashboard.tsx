@@ -670,7 +670,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               </p>
             </div>
             <a
-              href={`/doctors/${doctorSlug}`}
+              href={`/${currentBranch.hospitalSlug || 'apollo-bangalore'}/${doctorSlug}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CCDCDA] bg-white text-xs font-semibold text-[#0D817C] hover:bg-[#E6F3F2] transition-colors"

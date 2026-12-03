@@ -1,10 +1,24 @@
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, ReactNode } from 'react';
+import { RESERVED_SLUGS } from './slugUtils';
 
 export interface RouteMatch {
   pathname: string;
   search: string;
   queryParams: URLSearchParams;
-  route: 'home' | 'directory' | 'privacy' | 'hospital' | 'hospital-doctors' | 'hospital-doctor' | 'doctor' | 'doctor-dashboard' | 'book-date' | 'developer-login' | 'developer-admin' | 'hospital-admin-login' | 'hospital-admin-setup' | 'hospital-admin-dashboard' | 'login' | 'patient-hospital-flow' | 'patient-doctor-direct' | 'design-system' | 'unknown';
+  route:
+    | 'privacy'
+    | 'doctor-dashboard'
+    | 'developer-login'
+    | 'developer-admin'
+    | 'hospital-admin-login'
+    | 'hospital-admin-setup'
+    | 'hospital-admin-dashboard'
+    | 'login'
+    | 'patient-hospital-landing'
+    | 'patient-hospital-flow'
+    | 'patient-doctor-direct'
+    | 'design-system'
+    | 'unknown';
   params: Record<string, string>;
 }
 
@@ -22,23 +36,25 @@ const RouterContext = createContext<RouterContextType | null>(null);
 function parseRoute(pathname: string, search: string): RouteMatch {
   const queryParams = new URLSearchParams(search);
 
-  // Permanent redirects for old links
-  if (pathname === '/branches' || pathname === '/specialities') {
-    if (typeof window !== 'undefined') {
-      window.history.replaceState({}, '', '/directory?type=hospitals');
-    }
-    return {
-      pathname: '/directory',
-      search: '?type=hospitals',
-      queryParams: new URLSearchParams('?type=hospitals'),
-      route: 'directory',
-      params: {},
-    };
-  }
-
-  // Exact home
+  // Redirect / (and legacy /?portal=patient) to /login; preserve /?portal=admin & /?portal=doctor
   if (pathname === '/' || pathname === '') {
-    return { pathname, search, queryParams, route: 'home', params: {} };
+    const portal = queryParams.get('portal');
+    if (portal === 'doctor') {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/doctor/dashboard');
+      }
+      return { pathname: '/doctor/dashboard', search: '', queryParams: new URLSearchParams(), route: 'doctor-dashboard', params: {} };
+    }
+    if (portal === 'admin') {
+      if (typeof window !== 'undefined') {
+        window.history.replaceState({}, '', '/developer/admin');
+      }
+      return { pathname: '/developer/admin', search: '', queryParams: new URLSearchParams(), route: 'developer-admin', params: {} };
+    }
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', '/login');
+    }
+    return { pathname: '/login', search: '', queryParams: new URLSearchParams(), route: 'login', params: {} };
   }
 
   // Central Common Login Point
@@ -100,108 +116,62 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     return { pathname, search, queryParams, route: 'privacy', params: {} };
   }
 
-  // Directory
-  if (pathname === '/directory') {
-    return { pathname, search, queryParams, route: 'directory', params: {} };
-  }
+  // Old retired routes (/directory, /book/date, /hospital/*, /hospitals/*, /doctors/*) fall through to 404
 
-  // /book/date
-  if (pathname === '/book/date') {
-    return {
-      pathname,
-      search,
-      queryParams,
-      route: 'book-date',
-      params: {},
-    };
-  }
-
-  // /hospital/[hospitalSlug]/doctors
-  const hospDocsMatch = pathname.match(/^\/(?:hospital|hospitals)\/([^/]+)\/doctors\/?$/);
-  if (hospDocsMatch) {
-    return {
-      pathname,
-      search,
-      queryParams,
-      route: 'hospital-doctors',
-      params: { slug: hospDocsMatch[1] },
-    };
-  }
-
-  // /hospital/[hospitalSlug]/[doctorSlug] (Nested Doctor-specific hospital booking route)
-  const hospDocMatch = pathname.match(/^\/(?:hospital|hospitals)\/([^/]+)\/(?!doctors$)([^/]+)\/?$/);
-  if (hospDocMatch) {
-    return {
-      pathname,
-      search,
-      queryParams,
-      route: 'hospital-doctor',
-      params: { hospitalSlug: hospDocMatch[1], doctorSlug: hospDocMatch[2] },
-    };
-  }
-
-  // /hospital/[slug]
-  const hospMatch = pathname.match(/^\/(?:hospital|hospitals)\/([^/]+)\/?$/);
-  if (hospMatch) {
-    return {
-      pathname,
-      search,
-      queryParams,
-      route: 'hospital',
-      params: { slug: hospMatch[1] },
-    };
-  }
-
-  // /doctors/[slug]
-  const docMatch = pathname.match(/^\/doctors\/([^/]+)\/?$/);
-  if (docMatch) {
-    return {
-      pathname,
-      search,
-      queryParams,
-      route: 'doctor',
-      params: { slug: docMatch[1] },
-    };
-  }
-
-  // Top-level Two Segments: /:hospitalSlug/:doctorSlug (Slug 2 Direct / Patient Booking)
-  const twoSegMatch = pathname.match(/^\/([^/]+)\/([^/]+)\/?$/);
-  if (twoSegMatch) {
-    const s1 = twoSegMatch[1];
-    const s2 = twoSegMatch[2];
-    if (s1 !== 'developer' && s1 !== 'hospital-admin' && s1 !== 'admin' && s1 !== 'book' && s1 !== 'api' && s1 !== 'dev' && s1 !== 'doctor') {
+  // Three segments: /<hospital-slug>/<doctor-slug>/book
+  const threeSegMatch = pathname.match(/^\/([^/]+)\/([^/]+)\/book\/?$/);
+  if (threeSegMatch) {
+    const s1 = threeSegMatch[1].toLowerCase();
+    const s2 = threeSegMatch[2].toLowerCase();
+    if (!RESERVED_SLUGS.has(s1) && !RESERVED_SLUGS.has(s2)) {
       return {
         pathname,
         search,
         queryParams,
         route: 'patient-doctor-direct',
-        params: { hospitalSlug: s1, doctorSlug: s2 },
+        params: { hospitalSlug: threeSegMatch[1], doctorSlug: threeSegMatch[2], bookMode: '1' },
       };
     }
   }
 
-  // Top-level Single Segment: /:hospitalSlug (Slug 1 Hospital Patient Flow)
+  // Two segments: /<hospital-slug>/book  OR  /<hospital-slug>/<doctor-slug>
+  const twoSegMatch = pathname.match(/^\/([^/]+)\/([^/]+)\/?$/);
+  if (twoSegMatch) {
+    const s1 = twoSegMatch[1].toLowerCase();
+    const s2 = twoSegMatch[2].toLowerCase();
+    if (!RESERVED_SLUGS.has(s1)) {
+      if (s2 === 'book') {
+        return {
+          pathname,
+          search,
+          queryParams,
+          route: 'patient-hospital-flow',
+          params: { hospitalSlug: twoSegMatch[1] },
+        };
+      }
+      if (!RESERVED_SLUGS.has(s2)) {
+        return {
+          pathname,
+          search,
+          queryParams,
+          route: 'patient-doctor-direct',
+          params: { hospitalSlug: twoSegMatch[1], doctorSlug: twoSegMatch[2], bookMode: '0' },
+        };
+      }
+    }
+  }
+
+  // Single segment: /<hospital-slug> (Hospital Landing Page)
   const oneSegMatch = pathname.match(/^\/([^/]+)\/?$/);
   if (oneSegMatch) {
-    const s1 = oneSegMatch[1];
-    if (
-      s1 !== 'directory' && 
-      s1 !== 'privacy' &&
-      s1 !== 'login' && 
-      s1 !== 'signin' && 
-      s1 !== 'auth' && 
-      s1 !== 'developer' && 
-      s1 !== 'hospital-admin' && 
-      s1 !== 'admin' &&
-      s1 !== 'api' &&
-      s1 !== 'dev'
-    ) {
+    const s1 = oneSegMatch[1].toLowerCase();
+    if (!RESERVED_SLUGS.has(s1)) {
       return {
         pathname,
         search,
         queryParams,
-        route: 'patient-hospital-flow',
-        params: { hospitalSlug: s1 },
+        route: 'patient-hospital-landing',
+        params: { hospitalSlug: oneSegMatch[1] },
       };
     }
   }

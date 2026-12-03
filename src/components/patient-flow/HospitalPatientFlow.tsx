@@ -4,6 +4,7 @@ import { apiUrl } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { BranchSelectionStep } from './BranchSelectionStep';
+import { HospitalComingSoon } from './HospitalComingSoon';
 import {
   DSButton,
   DSInput,
@@ -46,6 +47,7 @@ import {
 interface HospitalPatientFlowProps {
   hospitalSlug: string;
   directDoctorSlug?: string;
+  directBookMode?: boolean;
 }
 
 interface HospitalData {
@@ -180,12 +182,13 @@ function getInitials(name?: string): string {
 export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   hospitalSlug,
   directDoctorSlug,
+  directBookMode = false,
 }) => {
   const { queryParams, navigate } = useRouter();
   const { showToast } = useToast();
 
   // Route resolution state
-  const [resolveStatus, setResolveStatus] = useState<'loading' | 'valid' | 'redirect' | '404'>('loading');
+  const [resolveStatus, setResolveStatus] = useState<'loading' | 'valid' | 'redirect' | 'coming_soon' | '404'>('loading');
   const [notFoundSlug, setNotFoundSlug] = useState<string>('');
 
   // Core Data loaded dynamically from DB
@@ -257,7 +260,9 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     let isCancelled = false;
     setResolveStatus('loading');
 
-    const resolvePath = directDoctorSlug ? `${hospitalSlug}/${directDoctorSlug}` : hospitalSlug;
+    const resolvePath = directDoctorSlug
+      ? (directBookMode ? `${hospitalSlug}/${directDoctorSlug}/book` : `${hospitalSlug}/${directDoctorSlug}`)
+      : `${hospitalSlug}/book`;
 
     fetch(apiUrl(`/api/catalyst/public/flow/resolve/${resolvePath}`))
       .then((res) => res.json())
@@ -267,6 +272,15 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         if (data.type === 'redirect') {
           setResolveStatus('redirect');
           navigate(data.redirect_to, { replace: true });
+          return;
+        }
+
+        if (data.type === 'coming_soon' || data.coming_soon || data.is_published === false) {
+          if (data.hospital) {
+            setHospital(data.hospital);
+          }
+          setIsLoadingHospital(false);
+          setResolveStatus('coming_soon');
           return;
         }
 
@@ -288,7 +302,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, directDoctorSlug, navigate]);
+  }, [hospitalSlug, directDoctorSlug, directBookMode, navigate]);
 
   // ============================================================================
   // 2. FETCH HOSPITAL BRANDING & PHYSICAL BRANCHES
@@ -305,6 +319,12 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         if (isCancelled) return;
         if (data.redirect) {
           navigate(data.redirect_to, { replace: true });
+          return;
+        }
+        if (data.coming_soon || data.is_published === false) {
+          if (data.hospital) setHospital(data.hospital);
+          setIsLoadingHospital(false);
+          setResolveStatus('coming_soon');
           return;
         }
         setHospital(data.hospital);
@@ -406,8 +426,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         if (data.branches && data.branches.length === 1 && !selectedBranchSlug) {
           const autoBranch = data.branches[0].branch_slug;
           const autoSpec = data.branches[0].speciality?.slug || '';
+          const docBase = directBookMode
+            ? `/${hospitalSlug}/${selectedDoctorSlug}/book`
+            : `/${hospitalSlug}/${selectedDoctorSlug}`;
           navigate(
-            `/${hospitalSlug}/${selectedDoctorSlug}?branch=${autoBranch}${autoSpec ? `&speciality=${autoSpec}` : ''}`,
+            `${docBase}?branch=${autoBranch}${autoSpec ? `&speciality=${autoSpec}` : ''}`,
             { replace: true }
           );
         }
@@ -615,21 +638,23 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     };
   }, [hospitalSlug, selectedDoctorSlug, selectedBranchSlug, selectedDate, resolveStatus]);
 
+  const doctorRouteBase = `/${hospitalSlug}/${selectedDoctorSlug}${directBookMode ? '/book' : ''}`;
+
   // Navigation handlers
   const handleSelectBranch = (bSlug: string) => {
     if (directDoctorSlug) {
-      navigate(`/${hospitalSlug}/${directDoctorSlug}?branch=${bSlug}`);
+      navigate(`/${hospitalSlug}/${directDoctorSlug}${directBookMode ? '/book' : ''}?branch=${bSlug}`);
     } else {
-      navigate(`/${hospitalSlug}?branch=${bSlug}`);
+      navigate(`/${hospitalSlug}/book?branch=${bSlug}`);
     }
   };
 
   const handleSelectSpeciality = (sSlug: string) => {
-    navigate(`/${hospitalSlug}?branch=${selectedBranchSlug}&speciality=${sSlug}`);
+    navigate(`/${hospitalSlug}/book?branch=${selectedBranchSlug}&speciality=${sSlug}`);
   };
 
   const handleSelectDoctor = (dSlug: string) => {
-    navigate(`/${hospitalSlug}/${dSlug}?branch=${selectedBranchSlug}&speciality=${selectedSpecSlug}`);
+    navigate(`/${hospitalSlug}/${dSlug}/book?branch=${selectedBranchSlug}&speciality=${selectedSpecSlug}`);
   };
 
   const effectiveSlot: SlotItem | null = useMemo(() => {
@@ -677,7 +702,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     qs.set('slot', slotToBook.start_time);
     if (slotToBook.end_time) qs.set('end', slotToBook.end_time);
     qs.set('step', 'details');
-    navigate(`/${hospitalSlug}/${selectedDoctorSlug}?${qs.toString()}`);
+    navigate(`${doctorRouteBase}?${qs.toString()}`);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -688,7 +713,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     if (selectedBranchSlug) qs.set('branch', selectedBranchSlug);
     if (selectedSpecSlug) qs.set('speciality', selectedSpecSlug);
     const searchStr = qs.toString();
-    navigate(`/${hospitalSlug}/${selectedDoctorSlug}${searchStr ? `?${searchStr}` : ''}`);
+    navigate(`${doctorRouteBase}${searchStr ? `?${searchStr}` : ''}`);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -696,11 +721,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
   const handleBackStep = (step: 'branch' | 'speciality' | 'doctors') => {
     if (step === 'branch') {
-      navigate(`/${hospitalSlug}`);
+      navigate(`/${hospitalSlug}/book`);
     } else if (step === 'speciality') {
-      navigate(`/${hospitalSlug}?branch=${selectedBranchSlug}`);
+      navigate(`/${hospitalSlug}/book?branch=${selectedBranchSlug}`);
     } else if (step === 'doctors') {
-      navigate(`/${hospitalSlug}?branch=${selectedBranchSlug}&speciality=${selectedSpecSlug}`);
+      navigate(`/${hospitalSlug}/book?branch=${selectedBranchSlug}&speciality=${selectedSpecSlug}`);
     }
   };
 
@@ -909,7 +934,19 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     },
   ];
 
-  // 404 Route handling
+  // Coming Soon & 404 Route handling
+  if (resolveStatus === 'coming_soon') {
+    return (
+      <HospitalComingSoon
+        hospitalName={hospital?.name}
+        logoUrl={hospital?.logo_url}
+        city={hospital?.city}
+        contactPhone={hospital?.contact_phone}
+        contactEmail={hospital?.contact_email}
+      />
+    );
+  }
+
   if (resolveStatus === '404') {
     return <PatientNotFound404 searchedSlug={notFoundSlug} />;
   }
