@@ -1,8 +1,9 @@
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from database import get_db
-from auth import get_current_user, require_hospital_admin, get_doctor_affiliated_hospital_ids, UserContext
+from auth import get_current_user, require_hospital_admin, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
 
@@ -679,5 +680,88 @@ def create_doctor(
             "set_password_link": f"/set-password?token={set_pwd_token}",
             "expires_at": expires_at
         }
+
+
+class UpdateDoctorRequest(BaseModel):
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    phone: Optional[str] = None
+    avatar_url: Optional[str] = None
+    qualification: Optional[str] = None
+    experience_years: Optional[int] = Field(None, ge=0, le=80)
+    bio: Optional[str] = None
+    consultation_fee: Optional[float] = Field(None, ge=0)
+    medical_license_number: Optional[str] = None
+
+
+@router.put("/{id}")
+def update_doctor_profile(
+    id: str,
+    req: UpdateDoctorRequest,
+    user: UserContext = Depends(require_any_role),
+):
+    """
+    Updates a doctor's SQLite profile/clinical attributes.
+    Default-deny RBAC: super_admin, affiliated hospital_admin, or the doctor themselves.
+    """
+    with get_db(immediate=True) as conn:
+        doc = conn.execute("SELECT * FROM doctors WHERE id = ?", (id,)).fetchone()
+        if not doc:
+            raise HTTPException(status_code=404, detail="Doctor not found.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if not user.hospital_ids:
+                    raise HTTPException(status_code=403, detail="Forbidden: No hospital scope assigned.")
+                placeholders = ",".join("?" for _ in user.hospital_ids)
+                in_hosp = conn.execute(
+                    f"""
+                    SELECT 1 FROM doctor_assignments da
+                    JOIN branch_departments bd ON da.branch_department_id = bd.id
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE da.doctor_id = ? AND b.hospital_id IN ({placeholders})
+                    LIMIT 1
+                    """,
+                    [id] + list(user.hospital_ids),
+                ).fetchone()
+                if not in_hosp:
+                    raise HTTPException(status_code=403, detail="Forbidden: Doctor does not belong to your hospital.")
+            elif user.is_doctor:
+                if user.user_id != id:
+                    raise HTTPException(status_code=403, detail="Forbidden: Cannot edit another doctor's profile.")
+            else:
+                raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        profile_updates: Dict[str, Any] = {}
+        if req.first_name is not None:
+            profile_updates["first_name"] = req.first_name.strip()
+        if req.last_name is not None:
+            profile_updates["last_name"] = req.last_name.strip()
+        if req.phone is not None:
+            profile_updates["phone"] = req.phone.strip()
+        if req.avatar_url is not None:
+            profile_updates["avatar_url"] = req.avatar_url.strip() or None
+        if profile_updates:
+            profile_updates["updated_at"] = now_iso
+            set_p = ", ".join(f"{k} = ?" for k in profile_updates)
+            conn.execute(f"UPDATE profiles SET {set_p} WHERE id = ?", list(profile_updates.values()) + [id])
+
+        doc_updates: Dict[str, Any] = {}
+        if req.qualification is not None:
+            doc_updates["qualification"] = req.qualification.strip()
+        if req.experience_years is not None:
+            doc_updates["experience_years"] = req.experience_years
+        if req.bio is not None:
+            doc_updates["bio"] = req.bio.strip()
+        if req.consultation_fee is not None:
+            doc_updates["consultation_fee"] = req.consultation_fee
+        if req.medical_license_number is not None:
+            doc_updates["medical_license_number"] = req.medical_license_number.strip()
+        if doc_updates:
+            set_d = ", ".join(f"{k} = ?" for k in doc_updates)
+            conn.execute(f"UPDATE doctors SET {set_d} WHERE id = ?", list(doc_updates.values()) + [id])
+
+        return {"success": True, "message": "Doctor profile updated successfully.", "doctor_id": id}
 
 

@@ -159,3 +159,16 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
         )
         self.assertEqual(r_sun.status_code, 200)
         self.assertEqual(r_sun.json()["slots"], [])
+
+    def test_hospital_admin_can_update_doctor_profile(self):
+        ha_headers = {"Authorization": f"Bearer {self.ha_token}"}
+        r_put = self.client.put("/api/doctors/doc-sc", headers=ha_headers, json={
+            "qualification": "MBBS, MD, DM (Cardiology)",
+            "experience_years": 20,
+            "bio": "Interventional cardiologist updated by hospital admin.",
+        })
+        self.assertEqual(r_put.status_code, 200)
+        r_get = self.client.get("/api/doctors/doc-sc", headers=ha_headers)
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(r_get.json()["experience_years"], 20)
+        self.assertEqual(r_get.json()["bio"], "Interventional cardiologist updated by hospital admin.")

@@ -604,6 +604,8 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [editDocAdditionalSpec, setEditDocAdditionalSpec] = useState('');
   const [editDocSpecialityIds, setEditDocSpecialityIds] = useState<number[]>([]);
   const [editDocIsActive, setEditDocIsActive] = useState(true);
+  const [editDocBio, setEditDocBio] = useState('');
+  const [editDocFee, setEditDocFee] = useState(1000);
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
 
   // Dedicated Doctor Specialities Assignment Modal (Two-way sync)
@@ -796,6 +798,16 @@ export const HospitalAdminDashboard: React.FC = () => {
     }
   };
 
+  const openEditDoctorProfileModal = (doc: any) => {
+    setEditingDoctorProfile(doc);
+    setEditDocDesignation(doc.designation || 'Consultant Specialist');
+    setEditDocQual(doc.qualification || '');
+    setEditDocExp(Number(doc.experience_years ?? doc.experience ?? 0));
+    setEditDocBio(doc.bio || '');
+    setEditDocFee(Number(doc.consultation_fee ?? 1000));
+    setEditDocIsActive(doc.is_active !== false);
+  };
+
   // Edit Doctor Profile Handler (Hospital Admin field-level permission)
   const handleSaveDoctorProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -804,9 +816,42 @@ export const HospitalAdminDashboard: React.FC = () => {
     setIsSubmittingDocProfile(true);
     const docId = editingDoctorProfile.ROWID || editingDoctorProfile.id;
     const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) return;
+    if (!hospId) {
+      setIsSubmittingDocProfile(false);
+      return;
+    }
+    const isCatalystNumeric = /^\d+$/.test(String(hospId));
 
     try {
+      if (!isCatalystNumeric) {
+        const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({
+            qualification: editDocQual,
+            experience_years: Number(editDocExp),
+            bio: editDocBio,
+            consultation_fee: Number(editDocFee),
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || 'Failed to update doctor profile.');
+        }
+
+        showToast({
+          type: 'success',
+          title: 'Profile Updated',
+          message: `Profile details saved for ${editingDoctorProfile.profile?.name || editingDoctorProfile.name}.`,
+        });
+        setEditingDoctorProfile(null);
+        fetchDashboardData();
+        return;
+      }
+
       const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/doctors/${docId}/profile?hospital_id=${hospId}`), {
         method: 'PUT',
         headers: {
@@ -2469,8 +2514,13 @@ export const HospitalAdminDashboard: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedEditorDoctorTab('personal');
-                              setSelectedEditorDoctor(doc);
+                              const isCatalystNumeric = /^\d+$/.test(String(currentHospital?.id || ''));
+                              if (isCatalystNumeric) {
+                                setSelectedEditorDoctorTab('personal');
+                                setSelectedEditorDoctor(doc);
+                              } else {
+                                openEditDoctorProfileModal(doc);
+                              }
                             }}
                             className="flex-1 py-1.5 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                           >
@@ -3135,6 +3185,17 @@ export const HospitalAdminDashboard: React.FC = () => {
             <p className="text-[10px] text-[#667A7B] mt-1">
               Select all clinical specialties this doctor practices within the hospital. Synchronizes across departments automatically.
             </p>
+          </div>
+
+          <div>
+            <label className="font-bold text-[#667A7B] block mb-1">Clinical Biography</label>
+            <textarea
+              rows={3}
+              value={editDocBio}
+              onChange={(e) => setEditDocBio(e.target.value)}
+              placeholder="Senior consultant specializing in..."
+              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+            />
           </div>
 
           <div className="flex items-center gap-2 pt-1">
