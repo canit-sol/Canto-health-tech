@@ -3,11 +3,12 @@ from typing import Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from backend.database import get_db
-from backend.auth import (
+from database import get_db
+from auth import (
     get_current_user,
     require_hospital_admin,
     require_super_admin,
+    get_doctor_affiliated_hospital_ids,
     UserContext,
 )
 
@@ -81,22 +82,27 @@ def list_assignments(
         """
         params = []
 
-        # Role-based scope enforcement
+        # Role-based scope enforcement (default-deny)
         if user.is_super_admin:
             pass  # No restriction
         elif user.is_hospital_admin:
             h_ids = list(user.hospital_ids)
-            if h_ids:
-                placeholders = ",".join("?" for _ in h_ids)
-                query += f" AND h.id IN ({placeholders})"
-                params.extend(h_ids)
-            else:
-                return []
+            if not h_ids:
+                raise HTTPException(status_code=403, detail="Forbidden: No hospital scope assigned.")
+            if hospital_id and hospital_id not in user.hospital_ids:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view assignments of another hospital.")
+            placeholders = ",".join("?" for _ in h_ids)
+            query += f" AND h.id IN ({placeholders})"
+            params.extend(h_ids)
         elif user.is_doctor:
+            if doctor_id and doctor_id != user.user_id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view another doctor's assignments.")
+            if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot view assignments of another hospital.")
             query += " AND da.doctor_id = ?"
             params.append(user.user_id)
         else:
-            raise HTTPException(status_code=403, detail="Patients cannot access assignment records.")
+            raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions to access assignment records.")
 
         # Optional query filters
         if doctor_id:

@@ -3,10 +3,38 @@ from typing import Optional
 from datetime import datetime, date, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from backend.database import get_db
-from backend.auth import get_current_user, UserContext
+from database import get_db
+from auth import get_current_user, require_any_role, UserContext
 
 router = APIRouter(prefix="/api/schedules", tags=["Schedules & Collision Prevention"])
+
+
+def _enforce_assignment_schedule_access(
+    user: UserContext,
+    hospital_id: str,
+    doctor_id: str,
+    action_desc: str,
+) -> None:
+    if user.is_super_admin:
+        return
+    if user.is_hospital_admin:
+        if hospital_id not in user.hospital_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Forbidden: Cannot {action_desc} for another hospital.",
+            )
+        return
+    if user.is_doctor:
+        if user.user_id != doctor_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Forbidden: Cannot {action_desc} for another doctor.",
+            )
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Forbidden: Insufficient role permissions.",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -58,12 +86,33 @@ class GenerateSlotsRequest(BaseModel):
 # ---------------------------------------------------------------------------
 
 @router.get("/assignments/{assignment_id}")
-def get_assignment_schedule(assignment_id: str):
+def get_assignment_schedule(
+    assignment_id: str,
+    user: UserContext = Depends(require_any_role)
+):
     """
     Get weekly schedule rules and schedule exceptions for a doctor assignment.
-    Public endpoint (no auth) — used by patient-facing booking flow.
+    Enforces default-deny tenant and doctor boundaries.
     """
     with get_db() as conn:
+        assign = conn.execute(
+            """
+            SELECT da.doctor_id, b.hospital_id
+            FROM doctor_assignments da
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            WHERE da.id = ?
+            """,
+            (assignment_id,)
+        ).fetchone()
+
+        if not assign:
+            raise HTTPException(status_code=404, detail="Doctor assignment not found.")
+
+        _enforce_assignment_schedule_access(
+            user, assign["hospital_id"], assign["doctor_id"], "view schedule"
+        )
+
         rules = conn.execute(
             """
             SELECT * FROM schedule_rules
@@ -94,7 +143,7 @@ def get_assignment_schedule(assignment_id: str):
 # ---------------------------------------------------------------------------
 
 @router.post("/rules")
-def upsert_schedule_rule(req: ScheduleRuleRequest, user: UserContext = Depends(get_current_user)):
+def upsert_schedule_rule(req: ScheduleRuleRequest, user: UserContext = Depends(require_any_role)):
     """
     Upserts a schedule rule with strict Cross-Hospital Collision Prevention.
     Verifies that the doctor does not have an overlapping shift on the same day
@@ -116,7 +165,7 @@ def upsert_schedule_rule(req: ScheduleRuleRequest, user: UserContext = Depends(g
         # 1. Resolve doctor_id from assignment
         assign = conn.execute(
             """
-            SELECT da.doctor_id, b.name as branch_name, h.name as hospital_name
+            SELECT da.doctor_id, b.name as branch_name, h.name as hospital_name, b.hospital_id
             FROM doctor_assignments da
             JOIN branch_departments bd ON da.branch_department_id = bd.id
             JOIN branches b ON bd.branch_id = b.id
@@ -132,9 +181,9 @@ def upsert_schedule_rule(req: ScheduleRuleRequest, user: UserContext = Depends(g
         doctor_id = assign["doctor_id"]
 
         # Permission check
-        if user.is_doctor and not user.is_super_admin and not user.is_hospital_admin:
-            if user.user_id != doctor_id:
-                raise HTTPException(status_code=403, detail="Cannot modify schedule for another doctor.")
+        _enforce_assignment_schedule_access(
+            user, assign["hospital_id"], doctor_id, "modify schedule"
+        )
 
         # 2. Find existing rule (for upsert — identifies which rule id to exclude from conflict check)
         existing_target_rule = conn.execute(
@@ -206,7 +255,7 @@ def upsert_schedule_rule(req: ScheduleRuleRequest, user: UserContext = Depends(g
 # ---------------------------------------------------------------------------
 
 @router.post("/exceptions")
-def create_schedule_exception(req: ScheduleExceptionRequest, user: UserContext = Depends(get_current_user)):
+def create_schedule_exception(req: ScheduleExceptionRequest, user: UserContext = Depends(require_any_role)):
     """
     Creates a schedule exception:
     - doctor_leave: Doctor absent (all slots for that assignment suppressed).
@@ -233,6 +282,57 @@ def create_schedule_exception(req: ScheduleExceptionRequest, user: UserContext =
             )
 
     with get_db(immediate=True) as conn:
+        # Enforce default-deny tenancy and role check
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if req.hospital_id and req.hospital_id not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot create schedule exception for another hospital."
+                    )
+                if req.branch_id:
+                    br = conn.execute("SELECT hospital_id FROM branches WHERE id = ?", (req.branch_id,)).fetchone()
+                    if br and br["hospital_id"] not in user.hospital_ids:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Forbidden: Cannot create schedule exception for another hospital."
+                        )
+                if req.doctor_assignment_id:
+                    asgn = conn.execute(
+                        """
+                        SELECT b.hospital_id, da.doctor_id FROM doctor_assignments da
+                        JOIN branch_departments bd ON da.branch_department_id = bd.id
+                        JOIN branches b ON bd.branch_id = b.id
+                        WHERE da.id = ?
+                        """,
+                        (req.doctor_assignment_id,)
+                    ).fetchone()
+                    if asgn and asgn["hospital_id"] not in user.hospital_ids:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Forbidden: Cannot create schedule exception for another hospital."
+                        )
+            elif user.is_doctor:
+                if req.hospital_id or req.branch_id or not req.doctor_assignment_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Doctors may only create exceptions for their own assignment."
+                    )
+                asgn = conn.execute(
+                    "SELECT doctor_id FROM doctor_assignments WHERE id = ?",
+                    (req.doctor_assignment_id,),
+                ).fetchone()
+                if not asgn or asgn["doctor_id"] != user.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot create schedule exception for another doctor."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Insufficient role permissions."
+                )
+
         exception_id = f"ex-{secrets.token_hex(8)}"
         now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -264,7 +364,7 @@ def create_schedule_exception(req: ScheduleExceptionRequest, user: UserContext =
 # ---------------------------------------------------------------------------
 
 @router.post("/generate-slots")
-def generate_slots(req: GenerateSlotsRequest, user: UserContext = Depends(get_current_user)):
+def generate_slots(req: GenerateSlotsRequest, user: UserContext = Depends(require_any_role)):
     """
     Generates discrete appointment slots for a doctor assignment over a date window.
 
@@ -298,6 +398,10 @@ def generate_slots(req: GenerateSlotsRequest, user: UserContext = Depends(get_cu
 
         hospital_id = assignment["hospital_id"]
         branch_id = assignment["branch_id"]
+
+        _enforce_assignment_schedule_access(
+            user, hospital_id, assignment["doctor_id"], "generate slots"
+        )
 
         # Load all active schedule rules for this assignment
         rules = conn.execute(

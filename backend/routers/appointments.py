@@ -4,8 +4,8 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from backend.database import get_db
-from backend.auth import get_current_user, get_current_user_optional, UserContext
+from database import get_db
+from auth import get_current_user, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
 
 router = APIRouter(prefix="/api", tags=["Appointments, Slots & EHR"])
 
@@ -34,13 +34,28 @@ def list_available_slots(
     doctor_id: Optional[str] = Query(None),
     branch_id: Optional[str] = Query(None),
     hospital_id: Optional[str] = Query(None),
-    slot_date: Optional[str] = Query(None)
+    slot_date: Optional[str] = Query(None),
+    user: UserContext = Depends(require_any_role)
 ):
     """
     Query discrete bookable slots filtered by doctor, branch, hospital, or date.
     Returns facility details and assignment-specific consultation fee.
     """
     with get_db() as conn:
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if not user.hospital_ids:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
+                if hospital_id and hospital_id not in user.hospital_ids:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
+            elif user.is_doctor:
+                if doctor_id and doctor_id != user.user_id:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot view another doctor's slots.")
+                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
+            elif not user.is_patient:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
+
         query = """
             SELECT 
                 s.id as slot_id, s.slot_date, s.start_time, s.end_time, s.status,
@@ -59,6 +74,15 @@ def list_available_slots(
             WHERE s.status = 'available' AND da.is_active = 1
         """
         params = []
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                placeholders = ",".join("?" for _ in user.hospital_ids)
+                query += f" AND h.id IN ({placeholders})"
+                params.extend(list(user.hospital_ids))
+            elif user.is_doctor:
+                query += " AND d.id = ?"
+                params.append(user.user_id)
 
         if doctor_id:
             query += " AND d.id = ?"
@@ -81,7 +105,7 @@ def list_available_slots(
 @router.post("/appointments/book")
 def book_appointment_slot(
     req: BookAppointmentRequest,
-    user: Optional[UserContext] = Depends(get_current_user_optional)
+    user: UserContext = Depends(require_any_role)
 ):
     """
     Atomic Slot Booking Transaction:
@@ -114,6 +138,16 @@ def book_appointment_slot(
 
         if not slot:
             raise HTTPException(status_code=404, detail="Appointment slot does not exist.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if slot["hospital_id"] not in user.hospital_ids:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another hospital.")
+            elif user.is_doctor:
+                if slot["doctor_id"] != user.user_id:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another doctor.")
+            elif not user.is_patient:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
 
         if slot["status"] != "available":
             raise HTTPException(
@@ -213,7 +247,7 @@ def book_appointment_slot(
 def cancel_appointment(
     id: str,
     req: CancelAppointmentRequest,
-    user: Optional[UserContext] = Depends(get_current_user_optional)
+    user: UserContext = Depends(get_current_user)
 ):
     """
     Atomic Cancellation & Slot Recycling Transaction:
@@ -225,9 +259,12 @@ def cancel_appointment(
     with get_db(immediate=True) as conn:
         appt = conn.execute(
             """
-            SELECT a.*, p.first_name, p.last_name, p.phone
+            SELECT a.*, 
+                   COALESCE(p.first_name, a.patient_name) as first_name, 
+                   COALESCE(p.last_name, '') as last_name, 
+                   COALESCE(a.patient_phone, p.phone) as phone
             FROM appointments a
-            JOIN profiles p ON a.patient_id = p.id
+            LEFT JOIN profiles p ON a.patient_id = p.id AND a.patient_id != ''
             WHERE a.id = ?
             """,
             (id,)
@@ -235,6 +272,31 @@ def cancel_appointment(
 
         if not appt:
             raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if appt["hospital_id"] not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot cancel appointment of another hospital."
+                    )
+            elif user.is_doctor:
+                if appt["doctor_id"] != user.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot cancel another doctor's appointment."
+                    )
+            elif user.is_patient:
+                if appt["patient_id"] != user.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot cancel another patient's appointment."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Insufficient role permissions."
+                )
 
         if appt["status"] in ("completed", "cancelled", "no_show"):
             raise HTTPException(
@@ -298,27 +360,62 @@ def list_appointments(
     branch_id: Optional[str] = Query(None),
     doctor_id: Optional[str] = Query(None),
     patient_id: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    user: Optional[UserContext] = Depends(get_current_user_optional)
+    appt_status: Optional[str] = Query(None, alias="status"),
+    user: UserContext = Depends(require_any_role)
 ):
     """
     List appointments with strict database-backed tenant and role scoping.
     - Patient sees their own bookings.
-    - Doctor sees their assigned queue.
+    - Doctor sees their assigned queue only.
     - Hospital Admin sees all appointments for their hospital.
     """
     with get_db() as conn:
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if not user.hospital_ids:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
+                if hospital_id and hospital_id not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot view appointments for another hospital."
+                    )
+            elif user.is_doctor:
+                if doctor_id and doctor_id != user.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot view appointments for another doctor."
+                    )
+                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot view appointments for another hospital."
+                    )
+            elif user.is_patient:
+                if patient_id and patient_id != user.user_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot view another patient's appointments."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Insufficient role permissions."
+                )
+
         query = """
             SELECT 
                 a.*,
-                pat_p.first_name as patient_first_name, pat_p.last_name as patient_last_name,
-                pat_p.email as patient_email, pat_p.phone as patient_phone,
+                COALESCE(a.patient_name, pat_p.first_name || ' ' || pat_p.last_name, 'Patient') as patient_full_name,
+                COALESCE(pat_p.first_name, a.patient_name) as patient_first_name,
+                COALESCE(pat_p.last_name, '') as patient_last_name,
+                COALESCE(a.patient_email, pat_p.email) as patient_email,
+                COALESCE(a.patient_phone, pat_p.phone) as patient_phone,
                 doc_p.first_name as doctor_first_name, doc_p.last_name as doctor_last_name,
                 d.qualification as doctor_qualification,
                 h.name as hospital_name, h.slug as hospital_slug,
                 b.name as branch_name, b.code as branch_code
             FROM appointments a
-            JOIN profiles pat_p ON a.patient_id = pat_p.id
+            LEFT JOIN profiles pat_p ON a.patient_id = pat_p.id AND a.patient_id != ''
             JOIN doctors d ON a.doctor_id = d.id
             JOIN profiles doc_p ON d.id = doc_p.id
             JOIN hospitals h ON a.hospital_id = h.id
@@ -328,18 +425,18 @@ def list_appointments(
         params = []
 
         # Database-enforced role filtering
-        if user and user.is_patient and not (user.is_super_admin or user.is_hospital_admin or user.is_doctor):
-            query += " AND a.patient_id = ?"
-            params.append(user.user_id)
-        elif user and user.is_doctor and not (user.is_super_admin or user.is_hospital_admin):
-            query += " AND a.doctor_id = ?"
-            params.append(user.user_id)
-        elif user and user.is_hospital_admin and not user.is_super_admin:
-            h_ids = list(user.hospital_ids)
-            if h_ids:
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                h_ids = list(user.hospital_ids)
                 placeholders = ",".join("?" for _ in h_ids)
                 query += f" AND a.hospital_id IN ({placeholders})"
                 params.extend(h_ids)
+            elif user.is_doctor:
+                query += " AND a.doctor_id = ?"
+                params.append(user.user_id)
+            elif user.is_patient:
+                query += " AND a.patient_id = ?"
+                params.append(user.user_id)
 
         # Additional query filters
         if hospital_id:
@@ -354,9 +451,9 @@ def list_appointments(
         if patient_id:
             query += " AND a.patient_id = ?"
             params.append(patient_id)
-        if status:
+        if appt_status:
             query += " AND a.status = ?"
-            params.append(status)
+            params.append(appt_status)
 
         query += " ORDER BY a.appointment_date DESC, a.start_time DESC"
         rows = conn.execute(query, params).fetchall()
@@ -411,16 +508,80 @@ def list_appointments(
             })
         return result
 
+@router.get("/appointments/{id}")
+def get_appointment_details(
+    id: str,
+    user: UserContext = Depends(get_current_user)
+):
+    """
+    Retrieve single appointment details.
+    Enforces tenant boundaries: hospital admins can only view their hospital's appointments.
+    """
+    with get_db() as conn:
+        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (id,)).fetchone()
+        if not appt:
+            raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if appt["hospital_id"] not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access appointment of another hospital."
+                    )
+            elif user.is_doctor:
+                if user.user_id != appt["doctor_id"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access appointment of another doctor."
+                    )
+            elif user.is_patient:
+                if user.user_id != appt["patient_id"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access another patient's appointment."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Insufficient role permissions."
+                )
+        return dict(appt)
+
 @router.post("/appointments/{id}/status")
 def update_appointment_status(
     id: str,
     req: UpdateStatusRequest,
-    user: Optional[UserContext] = Depends(get_current_user_optional)
+    user: UserContext = Depends(require_any_role)
 ):
     """
     Updates appointment state (e.g. in_consultation, completed, no_show).
+    Enforces tenant boundaries for hospital administrators and doctors.
     """
     with get_db(immediate=True) as conn:
+        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (id,)).fetchone()
+        if not appt:
+            raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if appt["hospital_id"] not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot modify appointment of another hospital."
+                    )
+            elif user.is_doctor:
+                if user.user_id != appt["doctor_id"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot modify another doctor's appointment."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Only hospital administrators or the assigned doctor may update appointment status."
+                )
+
         now_iso = datetime.now(timezone.utc).isoformat()
         conn.execute(
             "UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?",
@@ -431,7 +592,7 @@ def update_appointment_status(
 @router.post("/consultations/soap")
 def save_soap_notes(
     req: SOAPNoteRequest,
-    user: Optional[UserContext] = Depends(get_current_user_optional)
+    user: UserContext = Depends(get_current_user)
 ):
     """
     Saves SOAP clinical documentation in EHR and marks consultation completed.
@@ -440,6 +601,25 @@ def save_soap_notes(
         appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (req.appointment_id,)).fetchone()
         if not appt:
             raise HTTPException(status_code=404, detail="Appointment not found.")
+
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if appt["hospital_id"] not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot record SOAP notes for another hospital."
+                    )
+            elif user.is_doctor:
+                if user.user_id != appt["doctor_id"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot record SOAP notes for another doctor's consultation."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Only clinicians or hospital administrators may record SOAP notes."
+                )
 
         now_iso = datetime.now(timezone.utc).isoformat()
         cons_id = f"cons-{secrets.token_hex(6)}"

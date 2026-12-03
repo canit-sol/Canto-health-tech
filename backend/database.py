@@ -2,18 +2,27 @@ import sqlite3
 import os
 from pathlib import Path
 from contextlib import contextmanager
+from typing import Optional, Union
 
 # Local SQLite database path (persisted across restarts)
 BACKEND_DIR = Path(__file__).resolve().parent
-DB_PATH = BACKEND_DIR / "canto.db"
+
+def get_db_path() -> Path:
+    env_path = os.environ.get("CANTO_DB_PATH")
+    if env_path:
+        return Path(env_path)
+    return BACKEND_DIR / "canto.db"
+
+DB_PATH = get_db_path()
 SCHEMA_PATH = BACKEND_DIR / "schema.sql"
 
-def get_db_connection() -> sqlite3.Connection:
+def get_db_connection(db_path: Optional[Union[str, Path]] = None) -> sqlite3.Connection:
     """
     Creates and configures a persistent SQLite connection.
     Enforces Foreign Key constraints and Write-Ahead Logging (WAL) for high concurrency.
     """
-    conn = sqlite3.connect(str(DB_PATH), check_same_thread=False, timeout=20.0)
+    resolved_path = Path(db_path) if db_path else get_db_path()
+    conn = sqlite3.connect(str(resolved_path), check_same_thread=False, timeout=20.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     conn.execute("PRAGMA journal_mode = WAL;")
@@ -21,12 +30,12 @@ def get_db_connection() -> sqlite3.Connection:
     return conn
 
 @contextmanager
-def get_db(immediate: bool = False):
+def get_db(immediate: bool = False, db_path: Optional[Union[str, Path]] = None):
     """
     Context manager for database transactions.
     If immediate=True, acquires an IMMEDIATE write lock to prevent write-write conflicts.
     """
-    conn = get_db_connection()
+    conn = get_db_connection(db_path=db_path)
     try:
         if immediate:
             conn.execute("BEGIN IMMEDIATE;")
@@ -49,6 +58,11 @@ def init_db():
         schema_sql = f.read()
 
     with get_db(immediate=True) as conn:
+        crm_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='crm_contacts'").fetchone()
+        if crm_exists:
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(crm_contacts)").fetchall()]
+            if "hospital_id" not in cols:
+                conn.execute("DROP TABLE crm_contacts;")
         conn.executescript(schema_sql)
 
         # 1. doctor_assignments.speciality_id
@@ -66,6 +80,23 @@ def init_db():
         if "effective_start_date" not in rule_cols:
             conn.execute("ALTER TABLE schedule_rules ADD COLUMN effective_start_date TEXT;")
             conn.execute("ALTER TABLE schedule_rules ADD COLUMN effective_end_date TEXT;")
+
+        # 3b. departments and specialities hospital_id & icon_name
+        dept_cols = [r["name"] for r in conn.execute("PRAGMA table_info(departments);").fetchall()]
+        if "icon_name" not in dept_cols:
+            conn.execute("ALTER TABLE departments ADD COLUMN icon_name TEXT DEFAULT 'Heart';")
+        if "hospital_id" not in dept_cols:
+            conn.execute("ALTER TABLE departments ADD COLUMN hospital_id TEXT REFERENCES hospitals(id);")
+
+        spec_cols = [r["name"] for r in conn.execute("PRAGMA table_info(specialities);").fetchall()]
+        if "hospital_id" not in spec_cols:
+            conn.execute("ALTER TABLE specialities ADD COLUMN hospital_id TEXT REFERENCES hospitals(id);")
+
+        doc_spec_cols = [r["name"] for r in conn.execute("PRAGMA table_info(doctor_specialities);").fetchall()]
+        if "hospital_id" not in doc_spec_cols:
+            conn.execute("ALTER TABLE doctor_specialities ADD COLUMN hospital_id TEXT REFERENCES hospitals(id);")
+        if "is_active" not in doc_spec_cols:
+            conn.execute("ALTER TABLE doctor_specialities ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1;")
 
         # 4. schedule_rules check constraint for 'afternoon'
         sr_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='schedule_rules'").fetchone()
@@ -130,7 +161,198 @@ def init_db():
             conn.execute("ALTER TABLE schedule_exceptions_new RENAME TO schedule_exceptions;")
             conn.execute("PRAGMA foreign_keys = ON;")
 
+        # 6. Patient Flow Tables: hospital_doctor_slugs, slug_redirects, reserved_slugs, crm_contacts, password_reset_tokens
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS hospital_doctor_slugs (
+                id TEXT PRIMARY KEY,
+                hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+                doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+                slug TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(hospital_id, slug),
+                UNIQUE(hospital_id, doctor_id)
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS slug_redirects (
+                id TEXT PRIMARY KEY,
+                entity_type TEXT NOT NULL CHECK (entity_type IN ('hospital', 'doctor')),
+                entity_id TEXT NOT NULL,
+                hospital_id TEXT REFERENCES hospitals(id) ON DELETE CASCADE,
+                old_slug TEXT NOT NULL,
+                new_slug TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS reserved_slugs (
+                slug TEXT PRIMARY KEY,
+                reason TEXT,
+                created_at TEXT NOT NULL
+            );
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                token TEXT NOT NULL UNIQUE,
+                token_type TEXT NOT NULL DEFAULT 'set_password',
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                created_at TEXT NOT NULL
+            );
+        """)
+
+        # crm_contacts table migration
+        crm_cols = [r["name"] for r in conn.execute("PRAGMA table_info(crm_contacts);").fetchall()]
+        if not crm_cols or "hospital_id" not in crm_cols:
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS crm_contacts_new (
+                    id TEXT PRIMARY KEY,
+                    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+                    phone TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    email TEXT,
+                    branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
+                    doctor_id TEXT REFERENCES doctors(id) ON DELETE SET NULL,
+                    source TEXT DEFAULT 'patient_booking',
+                    last_booking_date TEXT,
+                    booking_count INTEGER DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(hospital_id, phone)
+                );
+            """)
+            conn.execute("DROP TABLE IF EXISTS crm_contacts;")
+            conn.execute("ALTER TABLE crm_contacts_new RENAME TO crm_contacts;")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_contacts_hosp_phone ON crm_contacts(hospital_id, phone);")
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+        # Profiles password_hash migration
+        prof_cols = [r["name"] for r in conn.execute("PRAGMA table_info(profiles);").fetchall()]
+        if "password_hash" not in prof_cols:
+            conn.execute("ALTER TABLE profiles ADD COLUMN password_hash TEXT;")
+
+        # Hospitals landing & publishing columns
+        h_cols = [r["name"] for r in conn.execute("PRAGMA table_info(hospitals);").fetchall()]
+        if "quote" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN quote TEXT;")
+        if "about" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN about TEXT;")
+        if "hero_image_url" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN hero_image_url TEXT;")
+        if "hero_layout" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN hero_layout TEXT NOT NULL DEFAULT 'image_right';")
+        if "landing_template" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN landing_template TEXT NOT NULL DEFAULT 'default';")
+        if "is_published" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN is_published INTEGER NOT NULL DEFAULT 0;")
+            # One-time backfill: existing active hospitals stay live when introducing is_published
+            conn.execute("UPDATE hospitals SET is_published = 1 WHERE is_active = 1;")
+
+        # 7. Branches and appointments extra fields
+        b_cols = [r["name"] for r in conn.execute("PRAGMA table_info(branches);").fetchall()]
+        if "slug" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN slug TEXT;")
+
+        a_cols = [r["name"] for r in conn.execute("PRAGMA table_info(appointments);").fetchall()]
+        if "patient_name" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_name TEXT;")
+        if "patient_first_name" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_first_name TEXT;")
+        if "patient_last_name" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_last_name TEXT;")
+        if "patient_age" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_age INTEGER;")
+        if "patient_gender" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_gender TEXT;")
+        if "patient_phone" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_phone TEXT;")
+        if "patient_notes" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_notes TEXT;")
+        if "patient_email" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_email TEXT;")
+        if "patient_city" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_city TEXT;")
+        if "patient_pin_code" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN patient_pin_code TEXT;")
+        if "whatsapp_consent" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN whatsapp_consent INTEGER NOT NULL DEFAULT 0;")
+        if "whatsapp_consent_at" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN whatsapp_consent_at TEXT;")
+        if "booking_for_self" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN booking_for_self INTEGER NOT NULL DEFAULT 1;")
+        if "speciality_id" not in a_cols:
+            conn.execute("ALTER TABLE appointments ADD COLUMN speciality_id TEXT REFERENCES specialities(id);")
+
+        # 8. Double booking protection partial unique index
+        conn.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_no_double_booking 
+            ON appointments (doctor_assignment_id, appointment_date, start_time) 
+            WHERE status != 'cancelled';
+        """)
+
+        # 9. Foundational Reference Data (Canonical Roles, Specialities, Reserved Slugs)
+        # Seed ONLY if missing; never insert demo hospitals, doctors, branches or appointments.
+        roles = [
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Enterprise Administrator"),
+            ("branch_admin", "Branch Facility Manager"),
+            ("doctor", "Licensed Medical Clinician"),
+            ("patient", "Registered Patient Profile"),
+        ]
+        conn.executemany("INSERT OR IGNORE INTO roles (id, description) VALUES (?, ?)", roles)
+
+        specialities = [
+            ("spec-1", "Cardiology", "cardiology", "Preventive cardiology, arrhythmia & heart health", "HeartPulse", 1),
+            ("spec-2", "Dermatology & Aesthetic", "dermatology", "Acne therapy, clinical dermatology & laser skin care", "Sparkles", 1),
+            ("spec-3", "Pediatrics & Adolescent", "pediatrics", "Newborn checkups, vaccinations & adolescent growth", "Baby", 1),
+            ("spec-4", "Orthopedics & Spine", "orthopedics", "Sports injuries, joint preservation & spine diagnostics", "Activity", 1),
+            ("spec-5", "Neurology & Cognition", "neurology", "Migraine care, neuro-diagnostics & cognitive wellness", "Brain", 1),
+            ("spec-6", "Mental Health & Mind", "mental-health", "Anxiety, stress resilience & young adult therapy", "Smile", 1),
+            ("spec-7", "ENT & Head-Neck", "ent", "Sinus allergy, audiology & throat care", "Ear", 1),
+            ("spec-8", "Internal Medicine", "internal-med", "Annual health screens, metabolic & primary health", "ShieldCheck", 1),
+        ]
+        conn.executemany(
+            "INSERT OR IGNORE INTO specialities (id, name, slug, description, icon_name, is_active) VALUES (?, ?, ?, ?, ?, ?)",
+            specialities
+        )
+
+        from slug_utils import RESERVED_SLUGS
+        from datetime import datetime, timezone
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for s in sorted(RESERVED_SLUGS):
+            conn.execute("INSERT OR IGNORE INTO reserved_slugs (slug, reason, created_at) VALUES (?, ?, ?)", (s, "System reserved path", now_iso))
+
+        # Backfill missing 'doctor' role rows in user_roles for existing assigned doctors
+        missing_doc_roles = conn.execute(
+            """
+            SELECT DISTINCT d.id AS doctor_id, b.hospital_id, b.id AS branch_id
+            FROM doctors d
+            JOIN profiles p ON d.id = p.id
+            JOIN doctor_assignments da ON d.id = da.doctor_id AND da.is_active = 1
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM user_roles ur
+                WHERE ur.user_id = d.id AND ur.role_id = 'doctor'
+                  AND COALESCE(ur.hospital_id, '') = COALESCE(b.hospital_id, '')
+            )
+            """
+        ).fetchall()
+        for row in missing_doc_roles:
+            ur_id = f"ur-doc-{row['doctor_id']}-{row['hospital_id']}"
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at)
+                VALUES (?, ?, 'doctor', ?, ?, ?)
+                """,
+                (ur_id, row["doctor_id"], row["hospital_id"], row["branch_id"], now_iso),
+            )
+
 if __name__ == "__main__":
     print(f"Initializing database and applying Phase 2 migrations at: {DB_PATH}")
     init_db()
     print("Database schema successfully initialized and migrated.")
+

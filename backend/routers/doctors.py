@@ -1,7 +1,8 @@
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from backend.database import get_db
+from database import get_db
+from auth import get_current_user, require_hospital_admin, get_doctor_affiliated_hospital_ids, UserContext
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
 
@@ -48,13 +49,39 @@ def list_doctors(
     hospital_id: Optional[str] = Query(None),
     branch_id: Optional[str] = Query(None),
     speciality_slug: Optional[str] = Query(None),
-    search: Optional[str] = Query(None)
+    search: Optional[str] = Query(None),
+    user: UserContext = Depends(get_current_user)
 ):
     """
     List doctors with optional filtering by hospital, branch, specialty, or search term.
-    Each doctor returns their assigned hospitals, branches, and facility-specific consultation fees.
+    Enforces default-deny RBAC:
+    - super_admin: unrestricted
+    - hospital_admin: only doctors assigned to their hospital(s)
+    - doctor: only their own doctor record
     """
+    if not user.is_super_admin and not user.is_hospital_admin and not user.is_doctor:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: Clinician or administrator role required."
+        )
+
     with get_db() as conn:
+        if not user.is_super_admin:
+            if user.is_hospital_admin:
+                if not user.hospital_ids:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
+                if hospital_id and hospital_id not in user.hospital_ids:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access doctors of another hospital."
+                    )
+            elif user.is_doctor:
+                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access doctors of another hospital."
+                    )
+
         # Base query for distinct doctors
         query = """
             SELECT DISTINCT d.id, d.medical_license_number, d.qualification, d.experience_years,
@@ -74,6 +101,14 @@ def list_doctors(
         if hospital_id:
             query += " AND b.hospital_id = ?"
             params.append(hospital_id)
+        elif not user.is_super_admin:
+            if user.is_hospital_admin:
+                placeholders = ",".join("?" for _ in user.hospital_ids)
+                query += f" AND b.hospital_id IN ({placeholders})"
+                params.extend(list(user.hospital_ids))
+            elif user.is_doctor:
+                query += " AND d.id = ?"
+                params.append(user.user_id)
 
         if branch_id:
             query += " AND b.id = ?"
@@ -168,9 +203,13 @@ def list_doctors(
         return doctors
 
 @router.get("/{id}", response_model=DoctorDetail)
-def get_doctor_by_id(id: str):
+def get_doctor_by_id(
+    id: str,
+    user: UserContext = Depends(get_current_user)
+):
     """
     Get full profile and cross-facility assignments for a single doctor.
+    Enforces tenant boundaries for hospital administrators.
     """
     with get_db() as conn:
         r = conn.execute(
@@ -216,6 +255,22 @@ def get_doctor_by_id(id: str):
             """,
             (id,)
         ).fetchall()
+
+        if not user.is_super_admin:
+            if user.is_doctor and user.user_id == id:
+                pass
+            elif user.is_hospital_admin:
+                doc_hosp_ids = {a["hospital_id"] for a in assigns}
+                if not (doc_hosp_ids & user.hospital_ids):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot access doctor assigned to another hospital."
+                    )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Insufficient permissions to access doctor details."
+                )
 
         return DoctorDetail(
             id=r["id"],
@@ -280,11 +335,42 @@ def validate_url_protocol(url: Optional[str], field_name: str) -> Optional[str]:
     return trimmed
 
 @router.put("/{id}/social")
-def update_doctor_social(id: str, data: DoctorSocialUpdate):
+def update_doctor_social(
+    id: str,
+    data: DoctorSocialUpdate,
+    user: UserContext = Depends(get_current_user)
+):
     """
     Update doctor social links and preview embeds with server-side URL validation.
-    Stores data in doctors.social_links (JSON) and doctors.show_social_public.
+    Enforces default-deny RBAC for doctor self-edit or scoped hospital admin.
     """
+    if not user.is_super_admin:
+        if user.is_doctor and user.user_id == id:
+            pass
+        elif user.is_hospital_admin:
+            with get_db() as conn:
+                hosp_rows = conn.execute(
+                    """
+                    SELECT DISTINCT b.hospital_id
+                    FROM doctor_assignments da
+                    JOIN branch_departments bd ON da.branch_department_id = bd.id
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE da.doctor_id = ? AND da.is_active = 1
+                    """,
+                    (id,),
+                ).fetchall()
+                doc_hosps = {r["hospital_id"] for r in hosp_rows}
+                if not (doc_hosps & user.hospital_ids):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Forbidden: Cannot update social links for another hospital's doctor."
+                    )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Only the doctor or an authorized hospital administrator may edit social links."
+            )
+
     errors: Dict[str, str] = {}
 
     # 1. Instagram Post/Reel Validation
@@ -360,24 +446,238 @@ def update_doctor_social(id: str, data: DoctorSocialUpdate):
     import json
     social_json = json.dumps(social_dict)
 
-    with get_db() as conn:
-        doc = conn.execute("SELECT id FROM doctors WHERE id = ?", (id,)).fetchone()
-        if not doc:
+    from config import USE_LIVE_CATALYST_DATASTORE
+    if USE_LIVE_CATALYST_DATASTORE:
+        from catalyst_client import catalyst_client
+        docs = catalyst_client.execute_query(f"SELECT ROWID, id FROM doctors WHERE id = '{id}' LIMIT 1")
+        if not docs:
             raise HTTPException(status_code=404, detail="Doctor not found.")
+        rowid = docs[0]["doctors"]["ROWID"]
+        catalyst_client.table("doctors").update_row({
+            "ROWID": rowid,
+            "social_links": social_json,
+            "show_social_public": data.show_social_public
+        })
+    else:
+        with get_db() as conn:
+            doc = conn.execute("SELECT id FROM doctors WHERE id = ?", (id,)).fetchone()
+            if not doc:
+                raise HTTPException(status_code=404, detail="Doctor not found.")
 
-        conn.execute(
-            """
-            UPDATE doctors
-            SET social_links = ?, show_social_public = ?
-            WHERE id = ?
-            """,
-            (social_json, 1 if data.show_social_public else 0, id)
-        )
-        conn.commit()
+            conn.execute(
+                """
+                UPDATE doctors
+                SET social_links = ?, show_social_public = ?
+                WHERE id = ?
+                """,
+                (social_json, 1 if data.show_social_public else 0, id)
+            )
+            conn.commit()
 
     return {
         "success": True,
         "show_social_public": data.show_social_public,
         "social_links": social_dict
     }
+
+class CreateDoctorRequest(BaseModel):
+    first_name: str
+    last_name: str
+    email: str
+    phone: Optional[str] = None
+    avatar_url: Optional[str] = None
+    medical_license_number: str
+    qualification: str
+    experience_years: int = 5
+    bio: Optional[str] = None
+    consultation_fee: float = 1000.0
+    hospital_id: Optional[str] = None
+    branch_id: Optional[str] = None
+    speciality_ids: Optional[List[str]] = None
+    custom_slug: Optional[str] = None
+
+@router.post("", status_code=201)
+def create_doctor(
+    req: CreateDoctorRequest,
+    user: UserContext = Depends(require_hospital_admin)
+):
+    """
+    Creates a new doctor profile, credentials, specialities, hospital slug, and optional assignment.
+    Enforces tenant boundaries for hospital administrators.
+    """
+    if not user.is_super_admin:
+        if req.hospital_id and req.hospital_id not in user.hospital_ids:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Cannot add doctors to another hospital."
+            )
+        if not req.hospital_id:
+            if len(user.hospital_ids) == 1:
+                req.hospital_id = next(iter(user.hospital_ids))
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="hospital_id is required when creating a doctor."
+                )
+    import re
+    import secrets
+    from datetime import datetime, timedelta, timezone
+    now_iso = datetime.now(timezone.utc).isoformat()
+    doc_id = f"doc-{secrets.token_hex(4)}"
+
+    # Generate slug for hospital
+    full_name = f"{req.first_name} {req.last_name}".strip()
+    raw_slug = req.custom_slug or re.sub(r"[^a-z0-9]+", "-", full_name.lower()).strip("-")
+    if not raw_slug.startswith("dr-"):
+        raw_slug = f"dr-{raw_slug}"
+
+    with get_db(immediate=True) as conn:
+        # Check email uniqueness in profiles
+        existing = conn.execute("SELECT id FROM profiles WHERE email = ?", (req.email,)).fetchone()
+        if existing:
+            raise HTTPException(status_code=400, detail=f"User with email '{req.email}' already exists.")
+
+        # Check license uniqueness
+        existing_lic = conn.execute("SELECT id FROM doctors WHERE medical_license_number = ?", (req.medical_license_number,)).fetchone()
+        if existing_lic:
+            raise HTTPException(status_code=400, detail=f"Medical license '{req.medical_license_number}' is already registered.")
+
+        # 1. Profile
+        conn.execute(
+            """
+            INSERT INTO profiles (id, email, first_name, last_name, phone, avatar_url, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (doc_id, req.email, req.first_name, req.last_name, req.phone, req.avatar_url, now_iso, now_iso)
+        )
+
+        # 2. Doctor credentials
+        conn.execute(
+            """
+            INSERT INTO doctors (
+                id, medical_license_number, qualification, experience_years, bio,
+                consultation_fee, is_verified, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            """,
+            (doc_id, req.medical_license_number, req.qualification, req.experience_years, req.bio, req.consultation_fee, now_iso)
+        )
+
+        # 3. Role
+        conn.execute(
+            """
+            INSERT INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at)
+            VALUES (?, ?, 'doctor', ?, ?, ?)
+            """,
+            (f"ur-{secrets.token_hex(4)}", doc_id, req.hospital_id, req.branch_id, now_iso)
+        )
+
+        # 4. Specialities
+        primary_spec_id = None
+        if req.speciality_ids:
+            for idx, spec_id in enumerate(req.speciality_ids):
+                if idx == 0:
+                    primary_spec_id = spec_id
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO doctor_specialities (id, doctor_id, speciality_id, is_primary)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (f"ds-{secrets.token_hex(4)}", doc_id, spec_id, 1 if idx == 0 else 0)
+                )
+
+        # 5. Hospital Doctor Slug
+        final_doc_slug = raw_slug
+        if req.hospital_id:
+            hosp = conn.execute("SELECT id FROM hospitals WHERE id = ?", (req.hospital_id,)).fetchone()
+            if not hosp:
+                raise HTTPException(status_code=404, detail="Hospital not found.")
+
+            counter = 1
+            cand_slug = raw_slug
+            while True:
+                coll = conn.execute(
+                    "SELECT 1 FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
+                    (req.hospital_id, cand_slug)
+                ).fetchone()
+                if not coll:
+                    break
+                cand_slug = f"{raw_slug}-{counter}"
+                counter += 1
+            final_doc_slug = cand_slug
+
+            conn.execute(
+                """
+                INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (f"hds-{secrets.token_hex(4)}", req.hospital_id, doc_id, final_doc_slug, now_iso)
+            )
+
+            # 6. Branch Assignment if branch_id provided
+            if req.branch_id:
+                # Ensure a branch_department exists
+                dept_row = conn.execute("SELECT id FROM departments LIMIT 1").fetchone()
+                if not dept_row:
+                    dept_id = f"dept-{secrets.token_hex(4)}"
+                    conn.execute(
+                        "INSERT INTO departments (id, name, code, description, is_active) VALUES (?, ?, ?, ?, 1)",
+                        (dept_id, "General Clinical Department", f"GEN-{secrets.token_hex(2).upper()}", "General clinical department")
+                    )
+                else:
+                    dept_id = dept_row["id"]
+
+                bd_row = conn.execute(
+                    "SELECT id FROM branch_departments WHERE branch_id = ? AND department_id = ?",
+                    (req.branch_id, dept_id)
+                ).fetchone()
+                if not bd_row:
+                    bd_id = f"bd-{secrets.token_hex(4)}"
+                    conn.execute(
+                        "INSERT INTO branch_departments (id, branch_id, department_id, floor_location, is_active) VALUES (?, ?, ?, 'Floor 1', 1)",
+                        (bd_id, req.branch_id, dept_id)
+                    )
+                else:
+                    bd_id = bd_row["id"]
+
+                assign_id = f"assign-{secrets.token_hex(4)}"
+                today_str = datetime.now().strftime("%Y-%m-%d")
+                conn.execute(
+                    """
+                    INSERT INTO doctor_assignments (
+                        id, doctor_id, branch_department_id, speciality_id,
+                        consultation_fee, consultation_mode, start_date, is_active, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'both', ?, 1, ?)
+                    """,
+                    (assign_id, doc_id, bd_id, primary_spec_id, req.consultation_fee, today_str, now_iso)
+                )
+
+        # Generate 24h one-time set-password token
+        set_pwd_token = f"set_{secrets.token_urlsafe(32)}"
+        token_id = f"tok-{secrets.token_hex(6)}"
+        expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+        conn.execute(
+            """
+            INSERT INTO password_reset_tokens (id, user_id, token, token_type, expires_at, created_at)
+            VALUES (?, ?, ?, 'set_password', ?, ?)
+            """,
+            (token_id, doc_id, set_pwd_token, expires_at, now_iso)
+        )
+
+        return {
+            "success": True,
+            "doctor": {
+                "id": doc_id,
+                "name": full_name,
+                "email": req.email,
+                "slug": final_doc_slug,
+                "medical_license_number": req.medical_license_number,
+                "qualification": req.qualification,
+                "experience_years": req.experience_years,
+                "consultation_fee": req.consultation_fee
+            },
+            "set_password_token": set_pwd_token,
+            "set_password_link": f"/set-password?token={set_pwd_token}",
+            "expires_at": expires_at
+        }
+
 

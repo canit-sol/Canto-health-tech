@@ -1,0 +1,287 @@
+import React, { useState } from 'react';
+import {
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  LogIn,
+  AlertCircle,
+  ArrowLeft,
+} from 'lucide-react';
+import { useRouter } from '../../lib/router';
+import { useToast } from '../common/Toast';
+import { HospitalAdminSession } from '../../types/database';
+import { apiUrl } from '../../lib/apiConfig';
+import { DSButton, DSInput, DSCard } from '../design-system';
+
+export const CommonLoginPage: React.FC = () => {
+  const { navigate } = useRouter();
+  const { showToast } = useToast();
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isForgotView, setIsForgotView] = useState(false);
+
+  const handleUnifiedSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+
+    const trimmedEmail = email.trim().toLowerCase();
+    if (!trimmedEmail || !password) {
+      setErrorMessage('Please enter both your email address and password.');
+      return;
+    }
+
+    setIsLoading(true);
+
+    try {
+      // Single unified authentication endpoint returning user profile and roles (rate-limited once per attempt)
+      const authResponse = await fetch(apiUrl('/api/auth/login'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail, password }),
+      });
+
+      const authData = await authResponse.json().catch(() => ({}));
+
+      if (!authResponse.ok || !authData.success || !authData.user) {
+        throw new Error(authData.detail || 'Invalid email or password.');
+      }
+
+      const roles: string[] = (authData.user.roles || []).map((r: any) => r.role_id);
+      const token = authData.token;
+      const fullName =
+        `${authData.user.first_name || ''} ${authData.user.last_name || ''}`.trim() ||
+        authData.user.email ||
+        'Staff User';
+      const normalizedUser = {
+        ...authData.user,
+        name: authData.user.name || fullName,
+      };
+
+      if (roles.includes('super_admin')) {
+        sessionStorage.setItem(
+          'canto_developer_session',
+          JSON.stringify({
+            token,
+            user: normalizedUser,
+            role: 'super_admin',
+            loginTime: new Date().toISOString(),
+          })
+        );
+        showToast({
+          type: 'success',
+          title: 'Platform Command Access',
+          message: `Welcome, ${normalizedUser.name}. Opening Command Center...`,
+        });
+        navigate('/developer/admin');
+        return;
+      }
+
+      if (roles.includes('hospital_admin')) {
+        const firstHospRole = (authData.user.roles || []).find((r: any) => r.role_id === 'hospital_admin');
+        const sessionData = {
+          token,
+          user: {
+            id: authData.user.id,
+            name: fullName,
+            email: authData.user.email,
+          },
+          hospital: {
+            id: firstHospRole?.hospital_id || '',
+            name: 'Hospital Administration',
+          },
+          role: 'hospital_admin',
+          permissions: [],
+        };
+        sessionStorage.setItem('canto_hospital_admin_session', JSON.stringify(sessionData));
+        localStorage.setItem('canto_hospital_admin_session', JSON.stringify(sessionData));
+        showToast({
+          type: 'success',
+          title: 'Hospital Admin Verified',
+          message: `Welcome, ${fullName}. Opening hospital workspace...`,
+        });
+        navigate('/hospital-admin/dashboard');
+        return;
+      }
+
+      if (roles.includes('doctor')) {
+        sessionStorage.setItem(
+          'canto_doctor_session',
+          JSON.stringify({
+            token,
+            user: normalizedUser,
+          })
+        );
+        showToast({
+          type: 'success',
+          title: 'Clinician Verified',
+          message: `Welcome, Dr. ${fullName}. Opening clinical consultation workspace...`,
+        });
+        navigate('/doctor/dashboard');
+        return;
+      }
+
+      navigate('/');
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Unable to sign in. Please verify your email and password.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <main className="min-h-[100dvh] w-full bg-cream flex items-center justify-center p-4 sm:p-6 font-sans text-ink">
+      <div className="w-full max-w-[420px]">
+        <DSCard surface="white" padding="none" className="p-5 sm:p-7">
+          {!isForgotView ? (
+            <>
+              <div className="mb-5">
+                <img
+                  src="/CANTO.png"
+                  alt="CANTO Health Tech"
+                  className="h-7 w-auto object-contain mb-3"
+                />
+                <h1 className="font-display text-ds-h2 text-ink leading-tight">
+                  Sign in
+                </h1>
+                <p className="text-sm text-ink-body mt-1">
+                  Enter your staff or clinician credentials to continue.
+                </p>
+              </div>
+
+              {errorMessage && (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="mb-4 px-3.5 py-2.5 bg-status-dangerBg border border-[#FECACA] rounded-xl flex items-start gap-2.5 text-sm text-status-dangerInk font-medium"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="leading-snug">{errorMessage}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUnifiedSubmit} className="space-y-3.5">
+                <DSInput
+                  id="login-email"
+                  name="username"
+                  label="Email"
+                  type="email"
+                  required
+                  autoComplete="username"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  placeholder="name@hospital.org"
+                  leftIcon={<Mail className="w-5 h-5" />}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="login-password"
+                      className="text-base font-semibold text-ink leading-snug"
+                    >
+                      Password
+                      <span className="text-accent ml-1 font-bold" aria-hidden="true">
+                        *
+                      </span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMessage('');
+                        setIsForgotView(true);
+                      }}
+                      className="text-sm font-semibold text-accent hover:text-accent-hover hover:underline min-h-[36px] px-1 -my-1 inline-flex items-center"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+
+                  <DSInput
+                    id="login-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    enterKeyHint="done"
+                    placeholder="Enter your password"
+                    leftIcon={<Lock className="w-5 h-5" />}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    rightAdornment={
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        aria-pressed={showPassword}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-ink-muted hover:text-ink rounded-lg transition-colors"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-5 h-5" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-5 h-5" aria-hidden="true" />
+                        )}
+                      </button>
+                    }
+                  />
+                </div>
+
+                <div className="pt-1">
+                  <DSButton
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    isLoading={isLoading}
+                    icon={<LogIn className="w-5 h-5" />}
+                  >
+                    {isLoading ? 'Signing in...' : 'Sign In'}
+                  </DSButton>
+                </div>
+              </form>
+
+              <p className="mt-4 pt-3.5 border-t border-ink-divider text-sm text-ink-body text-center leading-snug">
+                New staff? Use the 24-hour setup link from your administrator.
+              </p>
+            </>
+          ) : (
+            <div className="space-y-4">
+              <div>
+                <img
+                  src="/CANTO.png"
+                  alt="CANTO Health Tech"
+                  className="h-7 w-auto object-contain mb-3"
+                />
+                <h1 className="font-display text-ds-h2 text-ink leading-tight">
+                  Reset password
+                </h1>
+                <p className="text-sm text-ink-body mt-1 leading-relaxed">
+                  Contact your hospital administrator to generate a new 24-hour password setup link for your account.
+                </p>
+              </div>
+
+              <DSButton
+                type="button"
+                variant="primary"
+                size="md"
+                fullWidth
+                icon={<ArrowLeft className="w-4 h-4" />}
+                onClick={() => setIsForgotView(false)}
+              >
+                Back to Sign in
+              </DSButton>
+            </div>
+          )}
+        </DSCard>
+      </div>
+    </main>
+  );
+};

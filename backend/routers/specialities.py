@@ -1,7 +1,8 @@
 from typing import List, Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from backend.database import get_db
+from database import get_db
+from auth import get_current_user, require_any_role, UserContext
 
 router = APIRouter(prefix="/api/specialities", tags=["Specialities"])
 
@@ -14,7 +15,7 @@ class SpecialityItem(BaseModel):
     is_active: bool
 
 @router.get("", response_model=List[SpecialityItem])
-def list_specialities():
+def list_specialities(user: UserContext = Depends(require_any_role)):
     """
     List clinical discovery specialties.
     """

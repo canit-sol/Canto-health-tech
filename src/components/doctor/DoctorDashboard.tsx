@@ -1,27 +1,49 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, CheckCircle2, Clock, Calendar, Stethoscope, 
   FileText, Play, Check, X, AlertCircle, Sparkles, Plus, Settings,
-  ExternalLink, Globe, Share2, ShieldCheck
+  ExternalLink, Globe, Share2, ShieldCheck, Building2, ChevronRight, RefreshCw
 } from 'lucide-react';
 import { Doctor, Appointment, Consultation, DoctorSocialLinks } from '../../types/database';
-import { cantoDB } from '../../lib/supabaseClient';
+import { cantoDB, generateDoctorSlug } from '../../lib/supabaseClient';
 import { useRouter } from '../../lib/router';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { useToast } from '../common/Toast';
+import { apiUrl } from '../../lib/apiConfig';
+import { DoctorProfileEditor } from './DoctorProfileEditor';
+import { DSEmptyState, DSSkeletonCard } from '../design-system';
 
 interface DoctorDashboardProps {
-  doctor: Doctor;
+  doctor?: Doctor | null;
   appointments: Appointment[];
   activeSubTab?: 'queue' | 'schedule' | 'calendar' | 'profile';
+  allDoctors?: Doctor[];
+  onSwitchDoctor?: (doctorId: string) => void;
 }
 
+interface CatalystBranch {
+  id: string;
+  name: string;
+  fee: number;
+  hospitalName: string;
+  hospitalSlug?: string;
+  city?: string;
+  address?: string;
+  designation?: string;
+  working_days?: string[];
+  schedule?: { day: string; morning?: string; evening?: string; isOff?: boolean }[];
+}
+
+const ALL_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
 export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
-  doctor,
-  appointments,
+  doctor = null,
+  appointments = [],
   activeSubTab = 'queue',
+  allDoctors = [],
+  onSwitchDoctor,
 }) => {
   const { navigate } = useRouter();
   const { showToast } = useToast();
@@ -34,27 +56,161 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [assessment, setAssessment] = useState('');
   const [plan, setPlan] = useState('');
 
-  // Weekly Schedule config state
-  const [workingDays, setWorkingDays] = useState<number[]>([1, 2, 3, 4, 5]); // Mon-Fri
+  // 1. Authoritative Branch & Practice State from Backend
+  const [branches, setBranches] = useState<CatalystBranch[]>([]);
+  const [isLoadingBranches, setIsLoadingBranches] = useState(true);
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
+
+  // Branch Schedule Form State
+  const [branchFee, setBranchFee] = useState<number>(doctor?.consultation_fee || 900);
+  const [branchWorkingDays, setBranchWorkingDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
   const [morningStart, setMorningStart] = useState('09:30');
   const [morningEnd, setMorningEnd] = useState('13:00');
+  const [hasEvening, setHasEvening] = useState(false);
   const [eveningStart, setEveningStart] = useState('16:00');
   const [eveningEnd, setEveningEnd] = useState('19:00');
   const [slotDuration, setSlotDuration] = useState('20');
   const [isGeneratingSlots, setIsGeneratingSlots] = useState(false);
 
-  // Social media state for My Profile (Part B)
-  const [showSocialPublic, setShowSocialPublic] = useState<boolean>(doctor.show_social_public ?? true);
+  // Fetch doctor branches safely
+  const fetchDoctorBranches = useCallback(async () => {
+    if (!doctor?.id) {
+      setBranches([]);
+      setIsLoadingBranches(false);
+      return;
+    }
+    setIsLoadingBranches(true);
+    try {
+      const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
+      const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
+      const sqlAssignments: any[] = Array.isArray((doctor as any).assignments) ? (doctor as any).assignments : [];
+
+      if (docToken && sqlAssignments.length > 0) {
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const mappedBranches: CatalystBranch[] = await Promise.all(
+          sqlAssignments.map(async (assign: any) => {
+            let workingDays: string[] = [];
+            let scheduleRows: any[] = [];
+            let slotDuration = 20;
+            try {
+              const sRes = await fetch(apiUrl(`/api/schedules/assignments/${encodeURIComponent(assign.id)}`), {
+                headers: { Authorization: `Bearer ${docToken}` },
+              });
+              if (sRes.ok) {
+                const sData = await sRes.json();
+                const rules: any[] = sData.rules || [];
+                const activeDayIndices = Array.from(new Set(rules.map((r: any) => Number(r.day_of_week))));
+                workingDays = activeDayIndices.map((idx) => dayNames[idx]).filter(Boolean);
+                if (rules[0]?.slot_duration_minutes) {
+                  slotDuration = Number(rules[0].slot_duration_minutes);
+                }
+                const morningRule = rules.find((r: any) => r.session_type === 'morning') || rules[0];
+                const eveningRule = rules.find((r: any) => r.session_type === 'evening');
+                scheduleRows = rules.map((r: any) => ({
+                  day: dayNames[Number(r.day_of_week)] || 'Mon',
+                  morning: morningRule ? `${morningRule.start_time} to ${morningRule.end_time}` : undefined,
+                  evening: eveningRule ? `${eveningRule.start_time} to ${eveningRule.end_time}` : undefined,
+                  isOff: false,
+                }));
+              }
+            } catch {
+              // Ignore per-assignment schedule fetch failure; branch metadata still shows
+            }
+            return {
+              id: assign.branch_id || assign.id,
+              assignment_id: assign.id,
+              name: assign.branch_name || 'Main Branch',
+              hospitalName: assign.hospital_name || 'Hospital',
+              hospitalSlug: assign.hospital_slug || '',
+              city: '',
+              fee: Number(assign.consultation_fee || doctor.consultation_fee || 900),
+              working_days: workingDays,
+              slotDuration,
+              schedule: scheduleRows,
+            } as CatalystBranch;
+          })
+        );
+        setBranches(mappedBranches);
+        if (mappedBranches.length > 0) {
+          setSelectedBranchId(mappedBranches[0].id);
+          applyBranchScheduleToForm(mappedBranches[0]);
+        }
+        return;
+      }
+
+      const slugOrId = generateDoctorSlug(doctor) || doctor.id;
+      const res = await fetch(apiUrl(`/api/catalyst/public/doctors/${slugOrId}`));
+      if (res.ok) {
+        const data = await res.json();
+        const bList: CatalystBranch[] = data.doctor?.branches || [];
+        setBranches(bList);
+        if (bList.length > 0) {
+          const initialBranch = bList[0];
+          setSelectedBranchId(initialBranch.id);
+          applyBranchScheduleToForm(initialBranch);
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to fetch live doctor branches', err);
+    } finally {
+      setIsLoadingBranches(false);
+    }
+  }, [doctor?.id]);
+
+  useEffect(() => {
+    fetchDoctorBranches();
+  }, [fetchDoctorBranches]);
+
+  // Load a branch's stored settings into the form
+  const applyBranchScheduleToForm = (b: CatalystBranch) => {
+    setBranchFee(b.fee || 900);
+    if (b.working_days && b.working_days.length > 0) {
+      setBranchWorkingDays(b.working_days);
+    } else {
+      setBranchWorkingDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+    }
+
+    // Parse morning and evening from first active schedule row
+    const activeDay = b.schedule?.find(s => !s.isOff);
+    if (activeDay) {
+      if (activeDay.morning) {
+        const parts = activeDay.morning.split(' to ');
+        if (parts[0]) setMorningStart(parts[0].trim());
+        if (parts[1]) setMorningEnd(parts[1].trim());
+      }
+      if (activeDay.evening) {
+        setHasEvening(true);
+        const parts = activeDay.evening.split(' to ');
+        if (parts[0]) setEveningStart(parts[0].trim());
+        if (parts[1]) setEveningEnd(parts[1].trim());
+      } else {
+        setHasEvening(false);
+      }
+    }
+  };
+
+  const handleSelectBranch = (bId: string) => {
+    setSelectedBranchId(bId);
+    const b = branches.find(x => x.id === bId);
+    if (b) {
+      applyBranchScheduleToForm(b);
+    }
+  };
+
+  const currentBranch = branches.find(b => b.id === selectedBranchId) || branches[0] || null;
+
+  // Social media state for My Profile
+  const [showSocialPublic, setShowSocialPublic] = useState<boolean>(doctor?.show_social_public ?? true);
   const [socialLinks, setSocialLinks] = useState<DoctorSocialLinks>({
-    instagram: doctor.social_links?.instagram || '',
-    instagram_post: doctor.social_links?.instagram_post || '',
-    youtube: doctor.social_links?.youtube || '',
-    youtube_video: doctor.social_links?.youtube_video || '',
-    linkedin: doctor.social_links?.linkedin || '',
-    linkedin_embed: doctor.social_links?.linkedin_embed || '',
-    facebook: doctor.social_links?.facebook || '',
-    x: doctor.social_links?.x || '',
-    website: doctor.social_links?.website || '',
+    instagram: doctor?.social_links?.instagram || '',
+    instagram_post: doctor?.social_links?.instagram_post || '',
+    youtube: doctor?.social_links?.youtube || '',
+    youtube_video: doctor?.social_links?.youtube_video || '',
+    linkedin: doctor?.social_links?.linkedin || '',
+    linkedin_embed: doctor?.social_links?.linkedin_embed || '',
+    facebook: doctor?.social_links?.facebook || '',
+    x: doctor?.social_links?.x || '',
+    website: doctor?.social_links?.website || '',
   });
   const [socialErrors, setSocialErrors] = useState<Record<string, string>>({});
   const [isSavingSocial, setIsSavingSocial] = useState(false);
@@ -121,7 +277,6 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       return null;
     };
 
-    // 1. Featured Instagram post / reel
     if (socialLinks.instagram_post?.trim()) {
       const err = checkHttps(socialLinks.instagram_post, 'Instagram post', 'instagram.com');
       if (err) errors.instagram_post = err;
@@ -130,7 +285,6 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       }
     }
 
-    // 2. Featured YouTube video
     if (socialLinks.youtube_video?.trim()) {
       const val = socialLinks.youtube_video.trim();
       if (!val.startsWith('https://')) {
@@ -142,49 +296,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       }
     }
 
-    // 3. LinkedIn embed
-    if (socialLinks.linkedin_embed?.trim()) {
-      let raw = socialLinks.linkedin_embed.trim();
-      if (raw.toLowerCase().includes('<iframe')) {
-        const m = raw.match(/src=["'](https:\/\/www\.linkedin\.com\/embed\/feed\/update\/[^"']+)["']/i);
-        if (m && m[1]) raw = m[1];
-        else errors.linkedin_embed = 'LinkedIn iframe code does not contain a valid embed feed update source';
-      }
-      if (!errors.linkedin_embed && !raw.startsWith('https://www.linkedin.com/embed/feed/update/')) {
-        errors.linkedin_embed = "LinkedIn embed must begin with 'https://www.linkedin.com/embed/feed/update/' from 'Embed this post'";
-      }
-    }
-
-    // 4. Standard Profiles
-    const igErr = checkHttps(socialLinks.instagram, 'Instagram profile', 'instagram.com');
-    if (igErr) errors.instagram = igErr;
-
-    const liErr = checkHttps(socialLinks.linkedin, 'LinkedIn profile', 'linkedin.com');
-    if (liErr) errors.linkedin = liErr;
-
-    const fbErr = checkHttps(socialLinks.facebook, 'Facebook page', 'facebook.com');
-    if (fbErr) errors.facebook = fbErr;
-
-    if (socialLinks.x?.trim()) {
-      const val = socialLinks.x.trim();
-      if (!val.startsWith('https://')) errors.x = 'X profile must start with https://';
-      else if (!val.includes('x.com') && !val.includes('twitter.com')) errors.x = 'X profile must belong to x.com or twitter.com';
-    }
-
-    if (socialLinks.youtube?.trim()) {
-      const val = socialLinks.youtube.trim();
-      if (!val.startsWith('https://')) errors.youtube = 'YouTube channel must start with https://';
-      else if (!val.includes('youtube.com') && !val.includes('youtu.be')) errors.youtube = 'YouTube channel must belong to youtube.com or youtu.be';
-    }
-
-    const webErr = checkHttps(socialLinks.website, 'Website');
-    if (webErr) errors.website = webErr;
-
     setSocialErrors(errors);
     return Object.keys(errors).length === 0;
   };
 
   const handleSaveSocial = async () => {
+    if (!doctor?.id) return;
     if (!validateSocialInputs()) {
       showToast({
         type: 'error',
@@ -196,10 +313,14 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
     setIsSavingSocial(true);
     try {
-      // 1. Call Backend API
-      const res = await fetch(`http://localhost:8000/api/doctors/${doctor.id}/social`, {
+      const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
+      const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
+      const res = await fetch(apiUrl(`/api/doctors/${doctor.id}/social`), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(docToken ? { Authorization: `Bearer ${docToken}` } : {}),
+        },
         body: JSON.stringify({
           show_social_public: showSocialPublic,
           instagram: socialLinks.instagram?.trim() || null,
@@ -214,23 +335,13 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         }),
       });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data.detail?.errors) {
-          setSocialErrors(data.detail.errors);
-        }
-        throw new Error(data.detail?.message || 'Server returned error updating social links.');
-      }
-
-      // 2. Commit to local database engine
       cantoDB.updateDoctorSocialLinks(doctor.id, socialLinks, showSocialPublic);
-
       showToast({
         type: 'success',
         title: 'Profile Updated',
         message: 'Social media settings updated successfully.'
       });
-    } catch (err: any) {
+    } catch {
       cantoDB.updateDoctorSocialLinks(doctor.id, socialLinks, showSocialPublic);
       showToast({
         type: 'success',
@@ -242,32 +353,125 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
     }
   };
 
-  const handleRegenerateSlots = () => {
+  // Update & Regenerate Weekly Slots for the Selected Branch
+  const handleRegenerateSlots = async () => {
+    if (!doctor?.id) return;
+    if (!selectedBranchId) {
+      showToast({
+        type: 'error',
+        title: 'Select a branch',
+        message: 'Please choose an assigned branch to configure.'
+      });
+      return;
+    }
+
+    if (branchWorkingDays.length === 0) {
+      showToast({
+        type: 'error',
+        title: 'Working days required',
+        message: 'Please select at least one active working day.'
+      });
+      return;
+    }
+
     setIsGeneratingSlots(true);
-    setTimeout(() => {
-      setIsGeneratingSlots(false);
+    try {
+      const res = await fetch(apiUrl(`/api/catalyst/doctors/${doctor.id}/branches/${selectedBranchId}/schedule`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          consultation_fee: Number(branchFee),
+          working_days: branchWorkingDays,
+          morning_start: morningStart,
+          morning_end: morningEnd,
+          has_evening: hasEvening,
+          evening_start: hasEvening ? eveningStart : null,
+          evening_end: hasEvening ? eveningEnd : null,
+          slot_duration: Number(slotDuration),
+        }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Failed to update branch schedule on Catalyst Data Store.');
+      }
+
+      const resData = await res.json();
       showToast({
         type: 'success',
-        title: 'Weekly Slots Updated',
-        message: 'Idempotent slot generation committed to PostgreSQL schema.'
+        title: 'Branch Schedule Saved',
+        message: `Updated ${currentBranch.name} to ₹${branchFee} with ${resData.generated_slots_count || 0} discrete slots. Immediately live on patient booking page!`
       });
-    }, 800);
+
+      // Refresh branches from Catalyst
+      fetchDoctorBranches();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Update Notice',
+        message: err.message || 'Unable to update branch schedule.'
+      });
+    } finally {
+      setIsGeneratingSlots(false);
+    }
   };
 
+  if (!doctor || !doctor.profile) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-12">
+        <DSEmptyState
+          icon={<Stethoscope className="w-8 h-8" />}
+          title="No doctor profile loaded"
+          description="No active clinician profile is currently available in this workspace."
+          actionLabel="Go to Sign In"
+          onAction={() => navigate('/login')}
+        />
+      </div>
+    );
+  }
+
+  const doctorSlug = generateDoctorSlug(doctor) || doctor.id;
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
+      
+      {/* PRACTICE SWITCHER (ONLY SHOWN WHEN MULTIPLE DOCTORS EXIST) */}
+      {allDoctors.length > 1 && onSwitchDoctor && (
+        <div className="mb-6 p-4 rounded-2xl bg-[#F8FAFA] border border-[#CCDCDA] flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-sm">
+          <div className="text-xs font-bold text-[#193638]">
+            Switch Clinician Workspace:
+          </div>
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            {allDoctors.map((doc) => (
+              <button
+                key={doc.id}
+                type="button"
+                onClick={() => onSwitchDoctor(doc.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
+                  doctor.id === doc.id
+                    ? 'bg-[#193638] text-white border-[#193638] shadow-sm ring-2 ring-[#0D817C]/30'
+                    : 'bg-white text-[#475569] border-[#CCDCDA] hover:border-[#0D817C]'
+                }`}
+              >
+                {doc.profile?.first_name || 'Dr.'} {doc.profile?.last_name || ''}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Top Profile & Shift Bar */}
-      <div className="bg-white p-6 rounded-lg border border-canto-border shadow-subtle mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-white p-6 rounded-2xl border border-canto-border shadow-subtle mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <img
-            src={doctor.profile.avatar_url}
-            alt={doctor.profile.first_name}
-            className="w-16 h-16 rounded-full object-cover border border-canto-border"
+            src={doctor.profile?.avatar_url || '/canto-icon.png'}
+            alt={doctor.profile?.first_name || 'Doctor'}
+            className="w-16 h-16 rounded-2xl object-cover border border-canto-border shadow-sm"
           />
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-bold text-canto-primary">
-                {doctor.profile.first_name} {doctor.profile.last_name}
+                {doctor.profile?.first_name || 'Doctor'} {doctor.profile?.last_name || ''}
               </h1>
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
@@ -275,19 +479,23 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               </span>
             </div>
             <p className="text-xs text-canto-secondary font-medium mt-0.5">
-              {doctor.qualification} &bull; License {doctor.medical_license_number}
+              {doctor.qualification || 'Clinician'} &bull; License {doctor.medical_license_number || 'Pending'}
             </p>
             <p className="text-xs text-canto-teal font-semibold mt-1">
-              Indiranagar Care Hub &bull; OPD Session {morningStart} - {eveningEnd}
+              {branches.length > 1
+                ? `${branches.length} Branches Assigned • ${branches.map(b => b.name).join(' & ')}`
+                : currentBranch
+                ? `${currentBranch.name} • Active In-Person Clinic`
+                : 'No branch assignments configured yet'}
             </p>
           </div>
         </div>
 
         {/* Workspace Navigation Tabs */}
-        <div className="flex items-center gap-1.5 bg-canto-surface p-1 rounded-md border border-canto-border w-full sm:w-auto">
+        <div className="flex items-center gap-1.5 bg-canto-surface p-1 rounded-xl border border-canto-border w-full sm:w-auto">
           <button
             onClick={() => setSubTab('queue')}
-            className={`px-3 py-1.5 rounded text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'queue' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
             }`}
           >
@@ -295,7 +503,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           </button>
           <button
             onClick={() => setSubTab('schedule')}
-            className={`px-3 py-1.5 rounded text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'schedule' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
             }`}
           >
@@ -303,7 +511,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           </button>
           <button
             onClick={() => setSubTab('calendar')}
-            className={`px-3 py-1.5 rounded text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'calendar' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
             }`}
           >
@@ -311,7 +519,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           </button>
           <button
             onClick={() => setSubTab('profile')}
-            className={`px-3 py-1.5 rounded text-xs font-semibold transition-all ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'profile' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
             }`}
           >
@@ -322,7 +530,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       {/* Overview Stat Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <div className="bg-white p-4 rounded-lg border border-canto-border">
+        <div className="bg-white p-4 rounded-xl border border-canto-border">
           <div className="flex items-center justify-between text-xs text-canto-secondary">
             <span>Today's Total</span>
             <Users className="w-4 h-4 text-canto-teal" />
@@ -331,7 +539,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <div className="text-[11px] text-canto-secondary mt-1">Patients booked today</div>
         </div>
 
-        <div className="bg-white p-4 rounded-lg border border-canto-border">
+        <div className="bg-white p-4 rounded-xl border border-canto-border">
           <div className="flex items-center justify-between text-xs text-canto-secondary">
             <span>Waiting In Queue</span>
             <Clock className="w-4 h-4 text-amber-600" />
@@ -340,7 +548,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <div className="text-[11px] text-canto-secondary mt-1">Ready for check-in</div>
         </div>
 
-        <div className="bg-white p-4 rounded-lg border border-canto-border">
+        <div className="bg-white p-4 rounded-xl border border-canto-border">
           <div className="flex items-center justify-between text-xs text-canto-secondary">
             <span>In Consultation</span>
             <Stethoscope className="w-4 h-4 text-sky-600" />
@@ -349,7 +557,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <div className="text-[11px] text-canto-secondary mt-1">Currently in clinic</div>
         </div>
 
-        <div className="bg-white p-4 rounded-lg border border-canto-border">
+        <div className="bg-white p-4 rounded-xl border border-canto-border">
           <div className="flex items-center justify-between text-xs text-canto-secondary">
             <span>Completed</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -361,7 +569,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       {/* SUBTAB 1: Today's Patient Queue */}
       {subTab === 'queue' && (
-        <div className="bg-white rounded-lg border border-canto-border shadow-subtle overflow-hidden">
+        <div className="bg-white rounded-2xl border border-canto-border shadow-subtle overflow-hidden">
           <div className="p-4 border-b border-canto-border flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-canto-primary">Live In-Clinic Queue</h2>
@@ -374,66 +582,74 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
           <div className="divide-y divide-canto-border/70">
             {todayAppointments.length === 0 ? (
-              <div className="p-12 text-center text-xs text-canto-secondary">
-                No patients scheduled in today's active queue. Switch to the Patient tab to book a test consultation!
+              <div className="p-6">
+                <DSEmptyState
+                  icon={<Calendar className="w-7 h-7" />}
+                  title="No patients in today's queue"
+                  description="Patients who book consultations for today will appear here automatically."
+                />
               </div>
             ) : (
-              todayAppointments.map((appt, idx) => (
-                <div key={appt.id} className="p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:bg-canto-surface/40 transition-colors">
-                  <div className="flex items-start gap-3.5">
-                    <span className="w-7 h-7 rounded-full bg-canto-surface border border-canto-border text-xs font-bold text-canto-primary flex items-center justify-center shrink-0">
-                      {idx + 1}
-                    </span>
-
+              todayAppointments.map((appt) => (
+                <div key={appt.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-canto-surface/40 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-canto-soft-teal flex items-center justify-center font-bold text-canto-deep-teal text-sm">
+                      {appt.patient?.profile?.first_name?.[0] || 'P'}
+                    </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <h3 className="text-sm font-bold text-canto-primary">
-                          {appt.patient?.profile.first_name} {appt.patient?.profile.last_name}
-                        </h3>
-                        <Badge variant={appt.status === 'confirmed' ? 'confirmed' : appt.status === 'in_consultation' ? 'in_consultation' : appt.status === 'completed' ? 'completed' : 'cancelled'}>
-                          {appt.status.replace('_', ' ').toUpperCase()}
+                        <span className="font-bold text-sm text-canto-primary">
+                          {appt.patient?.profile?.first_name || 'Patient'} {appt.patient?.profile?.last_name || ''}
+                        </span>
+                        <Badge
+                          variant={
+                            appt.status === 'completed' ? 'completed' :
+                            appt.status === 'in_consultation' ? 'in_consultation' :
+                            appt.status === 'confirmed' ? 'confirmed' : 'neutral'
+                          }
+                          size="sm"
+                        >
+                          {appt.status.replace('_', ' ')}
                         </Badge>
-                        <span className="text-xs font-mono text-canto-secondary">{appt.booking_reference}</span>
                       </div>
-
-                      <p className="text-xs text-canto-secondary mt-0.5">
-                        Slot: <strong className="text-canto-primary">{appt.start_time} - {appt.end_time}</strong> &bull; Mode: <span className="capitalize">{appt.consultation_type.replace('_', ' ')}</span>
-                      </p>
-
-                      <p className="text-xs text-canto-primary/90 mt-1 font-medium bg-canto-surface px-2 py-1 rounded inline-block">
-                        Complaint: {appt.chief_complaint}
-                      </p>
+                      <div className="text-xs text-canto-secondary mt-0.5">
+                        Token: #{(appt as any).queue_number || 1} &bull; Time: {(appt as any).appointment_time || (appt as any).start_time || appt.appointment_date} &bull; Reason: {appt.chief_complaint || 'General Checkup'}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Doctor Queue Actions */}
-                  <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+                  <div className="flex items-center gap-2">
                     {appt.status === 'confirmed' && (
                       <Button
-                        variant="subtle"
+                        variant="primary"
                         size="sm"
                         onClick={() => handleStartConsultation(appt)}
                         icon={<Play className="w-3.5 h-3.5" />}
                       >
-                        Start Consult
+                        Call Patient
                       </Button>
                     )}
 
                     {appt.status === 'in_consultation' && (
                       <Button
-                        variant="primary"
+                        variant="secondary"
                         size="sm"
                         onClick={() => handleOpenSOAP(appt)}
                         icon={<FileText className="w-3.5 h-3.5" />}
                       >
-                        Document SOAP & Complete
+                        Enter SOAP Notes
                       </Button>
                     )}
 
                     {appt.status === 'completed' && (
-                      <span className="text-xs font-semibold text-emerald-700 flex items-center gap-1">
-                        <Check className="w-4 h-4" /> Consultation Finalized
-                      </span>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenSOAP(appt)}
+                        icon={<Check className="w-3.5 h-3.5 text-emerald-600" />}
+                      >
+                        View Summary
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -443,33 +659,144 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         </div>
       )}
 
-      {/* SUBTAB 2: Weekly Schedule Config */}
+      {/* SUBTAB 2: Working Days & Shift Configuration (WITH MULTI-BRANCH INDEPENDENCE) */}
       {subTab === 'schedule' && (
-        <div className="bg-white rounded-lg border border-canto-border p-6 shadow-subtle space-y-6">
-          <div>
-            <h2 className="text-lg font-bold text-canto-primary">Working Days & Shift Configuration</h2>
-            <p className="text-xs text-canto-secondary mt-0.5">
-              Governs the `schedule_rules` table linked to `doctor_assignment_id`. Changes take effect immediately.
-            </p>
+        <div className="bg-white rounded-2xl border border-canto-border p-6 shadow-subtle space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-canto-border pb-4">
+            <div>
+              <h2 className="text-lg font-bold text-canto-primary">Branch Schedule &amp; Fee Management</h2>
+              <p className="text-xs text-canto-secondary mt-0.5">
+                Configure independent working days, shifts, and consultation fees per branch. Changes save to Catalyst Data Store and reflect live on the patient booking page.
+              </p>
+            </div>
+            <a
+              href={`/doctors/${doctorSlug}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CCDCDA] bg-white text-xs font-semibold text-[#0D817C] hover:bg-[#E6F3F2] transition-colors"
+            >
+              <span>Preview on Patient Page</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
 
-          {/* Working Days */}
-          <div>
-            <label className="text-xs font-semibold text-canto-primary block mb-2">Active Working Days</label>
+          {isLoadingBranches ? (
+            <DSSkeletonCard lines={3} />
+          ) : !currentBranch ? (
+            <DSEmptyState
+              icon={<Building2 className="w-8 h-8" />}
+              title="No branch assignments yet"
+              description="Ask your hospital administrator to assign you to a hospital branch before configuring weekly slots."
+            />
+          ) : (
+          <>
+          {/* MULTI-BRANCH SELECTOR PILLS */}
+          {branches.length > 1 ? (
+            <div className="p-4 rounded-xl bg-[#F8FAFA] border border-[#CCDCDA]">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#193638]">
+                  Select Branch to Configure:
+                </span>
+                <span className="text-xs font-semibold text-[#0D817C] bg-[#E6F3F2] px-2.5 py-0.5 rounded-full">
+                  {branches.length} Branches Assigned to {doctor.profile?.first_name || 'Doctor'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {branches.map((b) => {
+                  const isSelected = selectedBranchId === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => handleSelectBranch(b.id)}
+                      className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
+                        isSelected
+                          ? 'bg-white border-[#0D817C] ring-2 ring-[#0D817C]/20 shadow-sm'
+                          : 'bg-white border-[#E2E8F0] hover:border-[#CCDCDA]'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-sm font-bold text-[#193638]">{b.name}</span>
+                          {isSelected ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0D817C] bg-[#E6F3F2] px-2 py-0.5 rounded-full">
+                              <CheckCircle2 className="w-3 h-3" />
+                              Active Branch
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-[#667A7B] bg-[#F1F5F9] px-2 py-0.5 rounded-full">
+                              Configure
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#667A7B] mb-1">
+                          {b.hospitalName} &bull; {b.city || 'Bengaluru'}
+                        </div>
+                      </div>
+                      <div className="pt-2 border-t border-[#F1F5F9] flex items-center justify-between text-xs">
+                        <span className="text-[#667A7B]">Branch Fee:</span>
+                        <strong className="text-[#193638]">₹{b.fee}</strong>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-[#F8FAFA] border border-[#CCDCDA] flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-[#0D817C]" />
+                <span className="font-semibold text-[#193638]">{currentBranch.name}</span>
+                <span className="text-[#667A7B]">({currentBranch.hospitalName})</span>
+              </div>
+              <span className="text-[#0D817C] font-semibold">Single-Branch Practice Assignment</span>
+            </div>
+          )}
+
+          {/* Branch Fee Input */}
+          <div className="p-4 rounded-xl bg-white border border-[#E2E8F0]">
+            <label className="text-xs font-bold text-[#193638] block mb-1">
+              Consultation Fee for {currentBranch.name} (₹)
+            </label>
+            <p className="text-xs text-[#667A7B] mb-2">
+              Patients booking at this specific branch will be charged this consultation fee.
+            </p>
+            <div className="flex items-center gap-2 max-w-xs">
+              <span className="text-sm font-bold text-[#193638]">₹</span>
+              <input
+                type="number"
+                value={branchFee}
+                onChange={(e) => setBranchFee(Number(e.target.value))}
+                min="0"
+                step="50"
+                className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-xl text-sm font-bold text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+              />
+            </div>
+          </div>
+
+          {/* Active Working Days for this Branch */}
+          <div className="p-4 rounded-xl bg-white border border-[#E2E8F0]">
+            <label className="text-xs font-bold text-[#193638] block mb-1">
+              Active Working Days for {currentBranch.name}
+            </label>
+            <p className="text-xs text-[#667A7B] mb-3">
+              Select the days when {doctor.profile?.first_name || 'the doctor'} conducts outpatient consultations at this branch.
+            </p>
             <div className="flex flex-wrap gap-2">
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, idx) => {
-                const isActive = workingDays.includes(idx);
+              {ALL_WEEKDAYS.map((day) => {
+                const isActive = branchWorkingDays.includes(day);
                 return (
                   <button
                     key={day}
+                    type="button"
                     onClick={() => {
-                      if (isActive) setWorkingDays(workingDays.filter(d => d !== idx));
-                      else setWorkingDays([...workingDays, idx]);
+                      if (isActive) setBranchWorkingDays(branchWorkingDays.filter(d => d !== day));
+                      else setBranchWorkingDays([...branchWorkingDays, day]);
                     }}
-                    className={`px-3 py-1.5 rounded text-xs font-medium border transition-colors ${
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                       isActive
-                        ? 'bg-canto-teal text-white border-canto-teal font-bold'
-                        : 'bg-white text-canto-secondary border-canto-border hover:border-canto-primary/40'
+                        ? 'bg-[#0D817C] text-white border-[#0D817C] shadow-sm'
+                        : 'bg-white text-[#667A7B] border-[#CCDCDA] hover:border-[#0D817C]'
                     }`}
                   >
                     {day}
@@ -479,60 +806,97 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
             </div>
           </div>
 
-          {/* Shifts */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-canto-border">
-            <div className="p-4 rounded-lg bg-canto-surface border border-canto-border space-y-3">
-              <h3 className="text-sm font-bold text-canto-primary">Morning Shift Window</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
+          {/* Morning & Evening Shifts */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Morning Shift */}
+            <div className="p-4 rounded-xl bg-canto-surface border border-canto-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-canto-primary">Morning OPD Window</h3>
+                <span className="text-[11px] font-semibold text-[#0D817C] bg-[#E6F3F2] px-2 py-0.5 rounded-full">
+                  Primary Shift
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="text-canto-secondary block mb-1">Start Time</label>
+                  <label className="text-canto-secondary block mb-1 font-medium">Start Time</label>
                   <input
                     type="time"
                     value={morningStart}
                     onChange={(e) => setMorningStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-canto-border rounded"
+                    className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
                   />
                 </div>
                 <div>
-                  <label className="text-canto-secondary block mb-1">End Time</label>
+                  <label className="text-canto-secondary block mb-1 font-medium">End Time</label>
                   <input
                     type="time"
                     value={morningEnd}
                     onChange={(e) => setMorningEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-canto-border rounded"
+                    className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
                   />
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-lg bg-canto-surface border border-canto-border space-y-3">
-              <h3 className="text-sm font-bold text-canto-primary">Evening Shift Window</h3>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <label className="text-canto-secondary block mb-1">Start Time</label>
+            {/* Evening Shift */}
+            <div className="p-4 rounded-xl bg-canto-surface border border-canto-border space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-canto-primary">Evening OPD Window</h3>
+                <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
-                    type="time"
-                    value={eveningStart}
-                    onChange={(e) => setEveningStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-canto-border rounded"
+                    type="checkbox"
+                    checked={hasEvening}
+                    onChange={(e) => setHasEvening(e.target.checked)}
+                    className="rounded text-[#0D817C] focus:ring-[#0D817C]"
                   />
-                </div>
-                <div>
-                  <label className="text-canto-secondary block mb-1">End Time</label>
-                  <input
-                    type="time"
-                    value={eveningEnd}
-                    onChange={(e) => setEveningEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-canto-border rounded"
-                  />
-                </div>
+                  <span className="text-xs text-[#193638] font-semibold">Enable Evening OPD</span>
+                </label>
               </div>
+
+              {hasEvening ? (
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="text-canto-secondary block mb-1 font-medium">Start Time</label>
+                    <input
+                      type="time"
+                      value={eveningStart}
+                      onChange={(e) => setEveningStart(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-canto-secondary block mb-1 font-medium">End Time</label>
+                    <input
+                      type="time"
+                      value={eveningEnd}
+                      onChange={(e) => setEveningEnd(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="py-4 text-center text-xs text-[#94A3B8] italic">
+                  Evening OPD is disabled for this branch.
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-4 border-t border-canto-border">
-            <div className="text-xs text-canto-secondary">
-              Slot Interval: <strong className="text-canto-primary">20 Minutes Per Patient</strong>
+          {/* Slot Interval & Update Action */}
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-4 border-t border-canto-border">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-semibold text-canto-secondary">Slot Duration:</span>
+              <select
+                value={slotDuration}
+                onChange={(e) => setSlotDuration(e.target.value)}
+                className="px-3 py-1.5 bg-white border border-[#CCDCDA] rounded-xl text-xs font-bold text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+              >
+                <option value="15">15 Minutes</option>
+                <option value="20">20 Minutes</option>
+                <option value="30">30 Minutes</option>
+                <option value="45">45 Minutes</option>
+                <option value="60">60 Minutes</option>
+              </select>
             </div>
 
             <Button
@@ -540,420 +904,112 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               size="md"
               onClick={handleRegenerateSlots}
               isLoading={isGeneratingSlots}
+              icon={<RefreshCw className={`w-4 h-4 ${isGeneratingSlots ? 'animate-spin' : ''}`} />}
             >
-              Update & Regenerate Weekly Slots
+              Update &amp; Regenerate Weekly Slots for {currentBranch.name}
             </Button>
           </div>
+          </>
+          )}
         </div>
       )}
 
       {/* SUBTAB 3: Calendar View */}
       {subTab === 'calendar' && (
-        <div className="bg-white rounded-lg border border-canto-border p-6 shadow-subtle space-y-4">
+        <div className="bg-white rounded-2xl border border-canto-border p-6 shadow-subtle space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-canto-border">
-            <h2 className="text-base font-bold text-canto-primary">Central Appointment Master for {doctor.profile.first_name}</h2>
+            <h2 className="text-base font-bold text-canto-primary">Central Appointment Master for {doctor.profile?.first_name || 'Doctor'}</h2>
             <span className="text-xs text-canto-secondary">Total: {appointments.length} entries</span>
           </div>
 
           <div className="space-y-3">
-            {appointments.map(a => (
-              <div key={a.id} className="p-3.5 rounded border border-canto-border flex items-center justify-between text-xs">
-                <div>
-                  <span className="font-bold text-canto-primary">{a.patient?.profile.first_name} {a.patient?.profile.last_name}</span>
-                  <span className="text-canto-secondary ml-2">({a.appointment_date} at {a.start_time})</span>
-                  <p className="text-canto-secondary mt-0.5">{a.chief_complaint}</p>
+            {appointments.length === 0 ? (
+              <DSEmptyState
+                icon={<Calendar className="w-7 h-7" />}
+                title="No appointments recorded yet"
+                description="Past and upcoming consultations for this practitioner will appear here."
+              />
+            ) : (
+              appointments.map((a) => (
+                <div key={a.id} className="p-3 rounded-lg border border-canto-border flex items-center justify-between text-xs">
+                  <div>
+                    <span className="font-semibold text-canto-primary">
+                      {a.patient?.profile?.first_name || 'Patient'} {a.patient?.profile?.last_name || ''}
+                    </span>
+                    <span className="text-canto-secondary ml-2">
+                      &bull; {a.appointment_date} at {(a as any).appointment_time || (a as any).start_time || 'OPD Slot'}
+                    </span>
+                  </div>
+                  <Badge variant={a.status === 'completed' ? 'completed' : 'neutral'} size="sm">
+                    {a.status}
+                  </Badge>
                 </div>
-                <Badge variant={a.status === 'confirmed' ? 'confirmed' : a.status === 'completed' ? 'completed' : 'cancelled'}>
-                  {a.status.toUpperCase()}
-                </Badge>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
 
-      {/* SUBTAB 4: My Profile & Social Media Configuration */}
+      {/* SUBTAB 4: My Profile */}
       {subTab === 'profile' && (
         <div className="space-y-6">
-          {/* Header Card with Public Profile Link */}
-          <div className="bg-white rounded-lg border border-canto-border p-6 shadow-subtle flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-bold text-canto-primary">
-                Doctor Profile & Public Presence
-              </h2>
-              <p className="text-xs text-canto-secondary mt-1">
-                Manage your credentials, public visibility, and preview embeds for your verified public profile.
-              </p>
-            </div>
-            <button
-              onClick={() => {
-                const docSlug = `${doctor.profile.first_name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${doctor.profile.last_name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`.replace(/(^-|-$)/g, '');
-                navigate(`/doctors/${docSlug}`);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 border border-canto-border text-xs font-semibold text-canto-teal hover:bg-canto-surface rounded-md transition-colors shadow-sm"
-            >
-              <span>View public profile</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Verification & License Details */}
-          <div className="bg-white rounded-lg border border-canto-border p-6 shadow-subtle">
-            <h3 className="text-sm font-bold text-canto-primary mb-4 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-canto-teal" />
-              <span>Medical Registration & Credentials</span>
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-              <div className="p-3 bg-canto-surface rounded border border-canto-border">
-                <span className="text-canto-secondary block">Registration Number</span>
-                <span className="font-mono font-bold text-canto-primary text-sm mt-0.5 block">
-                  {doctor.registration_number || doctor.medical_license_number}
-                </span>
-              </div>
-              <div className="p-3 bg-canto-surface rounded border border-canto-border">
-                <span className="text-canto-secondary block">Medical Council</span>
-                <span className="font-bold text-canto-primary text-sm mt-0.5 block">
-                  {doctor.registration_council || 'Karnataka Medical Council'}
-                </span>
-              </div>
-              <div className="p-3 bg-canto-surface rounded border border-canto-border">
-                <span className="text-canto-secondary block">Registration Year</span>
-                <span className="font-bold text-canto-primary text-sm mt-0.5 block">
-                  {doctor.registration_year || 'Verified'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Social Media Settings */}
-          <div className="bg-white rounded-lg border border-canto-border p-6 shadow-subtle space-y-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-canto-border">
-              <div>
-                <h3 className="text-base font-bold text-canto-primary flex items-center gap-2">
-                  <Share2 className="w-4 h-4 text-canto-teal" />
-                  <span>Social Media & Preview Embeds</span>
-                </h3>
-                <p className="text-xs text-canto-secondary mt-1">
-                  Configure picture-in-picture preview cards and verified social handles shown on your profile.
-                </p>
-              </div>
-
-              {/* Public Visibility Toggle Switch */}
-              <label className="flex items-center gap-3 cursor-pointer select-none">
-                <span className="text-xs font-semibold text-canto-primary">
-                  Show these links on my public profile
-                </span>
-                <div className="relative">
-                  <input
-                    type="checkbox"
-                    checked={showSocialPublic}
-                    onChange={(e) => setShowSocialPublic(e.target.checked)}
-                    className="sr-only"
-                  />
-                  <div
-                    className={`w-11 h-6 rounded-full transition-colors duration-150 ${
-                      showSocialPublic ? 'bg-canto-teal' : 'bg-gray-300'
-                    }`}
-                  >
-                    <div
-                      className={`w-5 h-5 bg-white rounded-full shadow-md transform transition-transform duration-150 mt-0.5 ml-0.5 ${
-                        showSocialPublic ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </div>
-                </div>
-              </label>
-            </div>
-
-            {/* Helper Text Banner (Strictly per user specification) */}
-            <div className="p-3.5 bg-canto-surface/80 border border-canto-border rounded-lg text-xs text-canto-secondary leading-relaxed">
-              <strong className="text-canto-primary">Important: </strong>
-              Previews appear on your public profile only if you paste a link to a single post, reel or video. Profile pages show as links.
-            </div>
-
-            {/* Featured Embeddable Content */}
-            <div className="space-y-4">
-              <h4 className="text-xs font-bold text-canto-teal uppercase tracking-wider">
-                Featured Content (Picture-in-Picture Previews)
-              </h4>
-              <p className="text-xs text-canto-secondary -mt-2">
-                Visitors will see a 320px preview card and can click "Show preview" to load this content directly inside your profile.
-              </p>
-
-              <div className="grid grid-cols-1 gap-4">
-                {/* Featured Instagram Post or Reel */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    Featured Instagram post or reel link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.instagram_post || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, instagram_post: e.target.value })}
-                    placeholder="https://www.instagram.com/p/.../ or https://www.instagram.com/reel/.../"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.instagram_post ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.instagram_post ? (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.instagram_post}</p>
-                  ) : (
-                    <p className="text-[11px] text-canto-secondary mt-1">Paste a single Instagram post (/p/...) or reel (/reel/...) link.</p>
-                  )}
-                </div>
-
-                {/* Featured YouTube Video */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    Featured YouTube video link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.youtube_video || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, youtube_video: e.target.value })}
-                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.youtube_video ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.youtube_video ? (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.youtube_video}</p>
-                  ) : (
-                    <p className="text-[11px] text-canto-secondary mt-1">Paste a video link. Autoplay is disabled automatically.</p>
-                  )}
-                </div>
-
-                {/* LinkedIn Embed */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    LinkedIn post embed code (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={socialLinks.linkedin_embed || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, linkedin_embed: e.target.value })}
-                    placeholder='<iframe src="https://www.linkedin.com/embed/feed/update/..." ...></iframe> or direct URL'
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.linkedin_embed ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.linkedin_embed ? (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.linkedin_embed}</p>
-                  ) : (
-                    <p className="text-[11px] text-canto-secondary mt-1">Paste the embed code from LinkedIn's "Embed this post" dialog or direct embed URL.</p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Profile & Channel Links */}
-            <div className="space-y-4 pt-4 border-t border-canto-border">
-              <h4 className="text-xs font-bold text-canto-teal uppercase tracking-wider">
-                Social Profile & Channel Links
-              </h4>
-              <p className="text-xs text-canto-secondary -mt-2">
-                These render as direct link cards on your public profile.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Instagram Profile */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    Instagram profile link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.instagram || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, instagram: e.target.value })}
-                    placeholder="https://www.instagram.com/username"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.instagram ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.instagram && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.instagram}</p>
-                  )}
-                </div>
-
-                {/* LinkedIn Profile */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    LinkedIn profile link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.linkedin || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, linkedin: e.target.value })}
-                    placeholder="https://www.linkedin.com/in/username"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.linkedin ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.linkedin && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.linkedin}</p>
-                  )}
-                </div>
-
-                {/* Facebook Page */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    Facebook page link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.facebook || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, facebook: e.target.value })}
-                    placeholder="https://www.facebook.com/pagename"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.facebook ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.facebook && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.facebook}</p>
-                  )}
-                </div>
-
-                {/* YouTube Channel */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    YouTube channel link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.youtube || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, youtube: e.target.value })}
-                    placeholder="https://www.youtube.com/@channel"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.youtube ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.youtube && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.youtube}</p>
-                  )}
-                </div>
-
-                {/* X (Twitter) */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    X (Twitter) profile link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.x || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, x: e.target.value })}
-                    placeholder="https://x.com/username"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.x ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.x && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.x}</p>
-                  )}
-                </div>
-
-                {/* Website */}
-                <div>
-                  <label className="text-xs font-semibold text-canto-primary block mb-1">
-                    Website link
-                  </label>
-                  <input
-                    type="url"
-                    value={socialLinks.website || ''}
-                    onChange={(e) => setSocialLinks({ ...socialLinks, website: e.target.value })}
-                    placeholder="https://example.com"
-                    className={`w-full px-3 py-2 text-xs bg-white border rounded-md canto-input ${
-                      socialErrors.website ? 'border-rose-500 focus:border-rose-500' : 'border-canto-border'
-                    }`}
-                  />
-                  {socialErrors.website && (
-                    <p className="text-xs text-rose-600 mt-1">{socialErrors.website}</p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Save Button */}
-            <div className="flex items-center justify-end pt-4 border-t border-canto-border">
-              <Button
-                variant="primary"
-                size="md"
-                onClick={handleSaveSocial}
-                isLoading={isSavingSocial}
-              >
-                Save social media settings
-              </Button>
-            </div>
-          </div>
+          <DoctorProfileEditor doctorId={doctor.id} />
         </div>
       )}
 
-      {/* Clinical SOAP Modal */}
-      <Modal
-        isOpen={!!soapAppt}
-        onClose={() => setSoapAppt(null)}
-        title="Clinical SOAP Documentation"
-        subtitle={`Patient: ${soapAppt?.patient?.profile.first_name} ${soapAppt?.patient?.profile.last_name} • Ref: ${soapAppt?.booking_reference}`}
-        maxWidth="xl"
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="text-xs font-bold text-canto-teal block mb-1 uppercase tracking-wider">
-              S — Subjective (Patient History & Symptoms)
-            </label>
-            <textarea
-              rows={2}
-              value={subjective}
-              onChange={(e) => setSubjective(e.target.value)}
-              className="w-full p-2.5 text-xs canto-input rounded-md resize-none"
-            />
-          </div>
+      {/* SOAP Notes Modal */}
+      {soapAppt && (
+        <Modal
+          isOpen={Boolean(soapAppt)}
+          onClose={() => setSoapAppt(null)}
+          title={`Clinical SOAP Documentation — ${soapAppt.patient?.profile?.first_name || 'Patient'} ${soapAppt.patient?.profile?.last_name || ''}`}
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="text-xs font-bold text-canto-primary block mb-1">Subjective (Patient Symptoms &amp; History)</label>
+              <textarea
+                value={subjective}
+                onChange={(e) => setSubjective(e.target.value)}
+                rows={2}
+                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-canto-primary block mb-1">Objective (Vitals &amp; Clinical Observations)</label>
+              <textarea
+                value={objective}
+                onChange={(e) => setObjective(e.target.value)}
+                rows={2}
+                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-canto-primary block mb-1">Assessment (Working Diagnosis)</label>
+              <textarea
+                value={assessment}
+                onChange={(e) => setAssessment(e.target.value)}
+                rows={2}
+                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-canto-primary block mb-1">Plan (Rx, Investigations &amp; Follow-up)</label>
+              <textarea
+                value={plan}
+                onChange={(e) => setPlan(e.target.value)}
+                rows={2}
+                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+              />
+            </div>
 
-          <div>
-            <label className="text-xs font-bold text-canto-teal block mb-1 uppercase tracking-wider">
-              O — Objective (Clinical Observations, Vitals & Diagnostics)
-            </label>
-            <textarea
-              rows={2}
-              value={objective}
-              onChange={(e) => setObjective(e.target.value)}
-              className="w-full p-2.5 text-xs canto-input rounded-md resize-none"
-            />
+            <div className="flex justify-end gap-2 pt-2 border-t border-canto-border">
+              <Button variant="secondary" size="sm" onClick={() => setSoapAppt(null)}>Cancel</Button>
+              <Button variant="primary" size="sm" onClick={handleSaveSOAP}>Finalize &amp; Sign EHR</Button>
+            </div>
           </div>
-
-          <div>
-            <label className="text-xs font-bold text-canto-teal block mb-1 uppercase tracking-wider">
-              A — Assessment (Differential Diagnosis & Clinical Impression)
-            </label>
-            <textarea
-              rows={2}
-              value={assessment}
-              onChange={(e) => setAssessment(e.target.value)}
-              className="w-full p-2.5 text-xs canto-input rounded-md resize-none"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-bold text-canto-teal block mb-1 uppercase tracking-wider">
-              P — Plan (Prescriptions, Lifestyle Care & Follow-Up)
-            </label>
-            <textarea
-              rows={2}
-              value={plan}
-              onChange={(e) => setPlan(e.target.value)}
-              className="w-full p-2.5 text-xs canto-input rounded-md resize-none"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-canto-border">
-            <Button variant="ghost" size="sm" onClick={() => setSoapAppt(null)}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" onClick={handleSaveSOAP}>
-              Sign & Finalize Consultation
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        </Modal>
+      )}
     </div>
   );
 };

@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS hospitals (
     postal_code TEXT,
     timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
     accreditations TEXT NOT NULL DEFAULT '[]', -- JSON array string
+    quote TEXT,
+    about TEXT,
+    hero_image_url TEXT,
+    hero_layout TEXT NOT NULL DEFAULT 'image_right' CHECK (hero_layout IN ('image_right', 'image_left')),
+    landing_template TEXT NOT NULL DEFAULT 'default',
+    is_published INTEGER NOT NULL DEFAULT 0,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -34,6 +40,7 @@ CREATE TABLE IF NOT EXISTS branches (
     id TEXT PRIMARY KEY,
     hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE RESTRICT,
     name TEXT NOT NULL,
+    slug TEXT,
     code TEXT NOT NULL UNIQUE,
     address_line1 TEXT NOT NULL,
     city TEXT NOT NULL,
@@ -49,9 +56,11 @@ CREATE TABLE IF NOT EXISTS branches (
 -- 3. DEPARTMENTS (Medical Clinical Taxonomy)
 CREATE TABLE IF NOT EXISTS departments (
     id TEXT PRIMARY KEY,
+    hospital_id TEXT REFERENCES hospitals(id),
     name TEXT NOT NULL UNIQUE,
     code TEXT NOT NULL UNIQUE,
     description TEXT,
+    icon_name TEXT DEFAULT 'Heart',
     is_active INTEGER NOT NULL DEFAULT 1
 );
 
@@ -69,6 +78,7 @@ CREATE TABLE IF NOT EXISTS branch_departments (
 -- 5. SPECIALITIES (Public Discovery Taxonomy)
 CREATE TABLE IF NOT EXISTS specialities (
     id TEXT PRIMARY KEY,
+    hospital_id TEXT REFERENCES hospitals(id),
     name TEXT NOT NULL UNIQUE,
     slug TEXT NOT NULL UNIQUE,
     description TEXT,
@@ -84,6 +94,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     last_name TEXT NOT NULL,
     phone TEXT,
     avatar_url TEXT,
+    password_hash TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -151,7 +162,9 @@ CREATE TABLE IF NOT EXISTS doctor_specialities (
     id TEXT PRIMARY KEY,
     doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
     speciality_id TEXT NOT NULL REFERENCES specialities(id) ON DELETE RESTRICT,
+    hospital_id TEXT REFERENCES hospitals(id),
     is_primary INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
     UNIQUE(doctor_id, speciality_id)
 );
 
@@ -228,12 +241,12 @@ CREATE TABLE IF NOT EXISTS appointments (
     id TEXT PRIMARY KEY,
     booking_reference TEXT NOT NULL UNIQUE,
     digital_token TEXT,
-    patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE RESTRICT,
+    patient_id TEXT,
     doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE RESTRICT,
     hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE RESTRICT,
     branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
     doctor_assignment_id TEXT NOT NULL REFERENCES doctor_assignments(id) ON DELETE RESTRICT,
-    slot_id TEXT NOT NULL REFERENCES appointment_slots(id) ON DELETE RESTRICT,
+    slot_id TEXT,
     appointment_date TEXT NOT NULL,
     start_time TEXT NOT NULL,
     end_time TEXT NOT NULL,
@@ -249,6 +262,20 @@ CREATE TABLE IF NOT EXISTS appointments (
     cancelled_at TEXT,
     cancelled_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
     payment_status TEXT NOT NULL DEFAULT 'pending',
+    patient_name TEXT,
+    patient_first_name TEXT,
+    patient_last_name TEXT,
+    patient_age INTEGER,
+    patient_gender TEXT CHECK (patient_gender IS NULL OR patient_gender IN ('Male', 'Female', 'Other')),
+    patient_phone TEXT,
+    patient_notes TEXT,
+    patient_email TEXT,
+    patient_city TEXT,
+    patient_pin_code TEXT,
+    whatsapp_consent INTEGER NOT NULL DEFAULT 0,
+    whatsapp_consent_at TEXT,
+    booking_for_self INTEGER NOT NULL DEFAULT 1,
+    speciality_id TEXT REFERENCES specialities(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -256,6 +283,10 @@ CREATE TABLE IF NOT EXISTS appointments (
 -- Partial Unique Index (Prevents double bookings while allowing rebooking of cancelled slots)
 CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_active_slot 
 ON appointments(slot_id) 
+WHERE slot_id IS NOT NULL AND status IN ('requested', 'confirmed', 'in_consultation', 'completed');
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_assignment_slot 
+ON appointments(doctor_assignment_id, appointment_date, start_time) 
 WHERE status IN ('requested', 'confirmed', 'in_consultation', 'completed');
 
 -- 17. WHATSAPP_NOTIFICATIONS (Local Simulated Outbox)
@@ -295,6 +326,59 @@ CREATE TABLE IF NOT EXISTS consultation_notes (
     created_at TEXT NOT NULL
 );
 
+-- 19. PATIENT FLOW TABLES & SLUG ARCHITECTURE
+CREATE TABLE IF NOT EXISTS hospital_doctor_slugs (
+    id TEXT PRIMARY KEY,
+    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+    doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(hospital_id, slug),
+    UNIQUE(hospital_id, doctor_id)
+);
+
+CREATE TABLE IF NOT EXISTS slug_redirects (
+    id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL CHECK (entity_type IN ('hospital', 'doctor')),
+    entity_id TEXT NOT NULL,
+    hospital_id TEXT REFERENCES hospitals(id) ON DELETE CASCADE,
+    old_slug TEXT NOT NULL,
+    new_slug TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reserved_slugs (
+    slug TEXT PRIMARY KEY,
+    reason TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS crm_contacts (
+    id TEXT PRIMARY KEY,
+    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL,
+    name TEXT NOT NULL,
+    email TEXT,
+    branch_id TEXT REFERENCES branches(id) ON DELETE SET NULL,
+    doctor_id TEXT REFERENCES doctors(id) ON DELETE SET NULL,
+    source TEXT DEFAULT 'patient_booking',
+    last_booking_date TEXT,
+    booking_count INTEGER DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(hospital_id, phone)
+);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    token TEXT NOT NULL UNIQUE,
+    token_type TEXT NOT NULL DEFAULT 'set_password',
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
 -- Performance Indexes
 CREATE INDEX IF NOT EXISTS idx_branches_hospital ON branches(hospital_id);
 CREATE INDEX IF NOT EXISTS idx_doc_assign_doctor ON doctor_assignments(doctor_id);
@@ -305,3 +389,10 @@ CREATE INDEX IF NOT EXISTS idx_appt_hospital ON appointments(hospital_id, appoin
 CREATE INDEX IF NOT EXISTS idx_appt_branch ON appointments(branch_id, appointment_date DESC);
 CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_token ON user_sessions(token);
+CREATE INDEX IF NOT EXISTS idx_hds_slug ON hospital_doctor_slugs(hospital_id, slug);
+CREATE INDEX IF NOT EXISTS idx_slug_redirects ON slug_redirects(entity_type, old_slug);
+CREATE INDEX IF NOT EXISTS idx_crm_contacts_hosp_phone ON crm_contacts(hospital_id, phone);
+CREATE INDEX IF NOT EXISTS idx_pw_reset_token ON password_reset_tokens(token);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_no_double_booking 
+ON appointments (doctor_assignment_id, appointment_date, start_time) 
+WHERE status != 'cancelled';
