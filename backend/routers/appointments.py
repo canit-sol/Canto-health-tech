@@ -119,11 +119,11 @@ def book_appointment_slot(
         # 1. Fetch slot with write lock
         slot = conn.execute(
             """
-            SELECT s.*, da.doctor_id, da.branch_department_id,
+            SELECT s.*, da.doctor_id, da.branch_department_id, da.is_active as assignment_is_active,
                    COALESCE(da.consultation_fee, d.consultation_fee) as fee,
-                   bd.branch_id, b.hospital_id,
+                   bd.branch_id, b.hospital_id, b.is_active as branch_is_active,
                    p.first_name as doc_first_name, p.last_name as doc_last_name,
-                   b.name as branch_name, h.name as hospital_name
+                   b.name as branch_name, h.name as hospital_name, h.is_active as hospital_is_active
             FROM appointment_slots s
             JOIN doctor_assignments da ON s.doctor_assignment_id = da.id
             JOIN doctors d ON da.doctor_id = d.id
@@ -136,8 +136,10 @@ def book_appointment_slot(
             (req.slot_id,)
         ).fetchone()
 
-        if not slot:
-            raise HTTPException(status_code=404, detail="Appointment slot does not exist.")
+        if not slot or not slot["hospital_is_active"]:
+            raise HTTPException(status_code=404, detail="Appointment slot or hospital does not exist or is inactive.")
+        if not slot["branch_is_active"] or not slot["assignment_is_active"]:
+            raise HTTPException(status_code=400, detail="This branch or doctor assignment is inactive.")
 
         if not user.is_super_admin:
             if user.is_hospital_admin:

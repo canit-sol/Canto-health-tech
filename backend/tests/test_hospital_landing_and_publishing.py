@@ -655,3 +655,152 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
             r_res = self.client.get(f"/api/catalyst/public/flow/resolve/{retired_prefix}")
             self.assertEqual(r_res.status_code, 200)
             self.assertEqual(r_res.json().get("type"), "reserved")
+
+    def test_06_inactive_hospital_cannot_be_booked_and_404s_publicly(self):
+        """A hospital with is_active = 0 (even if is_published = 1) cannot be resolved or booked on any endpoint."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with get_db(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO hospitals (
+                    id, name, legal_name, license_number, slug, quote,
+                    contact_email, contact_phone, city, state, postal_code, timezone,
+                    is_published, is_active, created_at, updated_at
+                ) VALUES (
+                    'hosp-inact', 'Deactivated Hospital', 'Deactivated Pvt Ltd', 'LIC-INACT-01',
+                    'deactivated-hosp', 'Care quote',
+                    'inact@hosp.test', '+91 80 7777 8888', 'Bengaluru', 'KA', '560001',
+                    'Asia/Kolkata', 1, 0, ?, ?
+                )
+                """,
+                (now_iso, now_iso),
+            )
+            conn.execute(
+                """
+                INSERT INTO branches (
+                    id, hospital_id, name, code, address_line1, city, state, postal_code,
+                    timezone, phone, email, is_active, created_at, slug
+                ) VALUES (
+                    'br-inact-1', 'hosp-inact', 'Main Branch', 'INACT-M', '1 Main St',
+                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', '+91 80 7777 8889',
+                    'main@inact.test', 1, ?, 'main-branch'
+                )
+                """,
+                (now_iso,),
+            )
+            conn.execute(
+                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-inact-1', 'Inact Cardio', 'INACT-CARD', 1, 'hosp-inact')"
+            )
+            conn.execute(
+                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-inact-1', 'br-inact-1', 'dept-inact-1', 1)"
+            )
+            conn.execute(
+                """
+                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
+                VALUES ('doc-inact-1', 'doc@inact.test', 'Kiran', 'Dev', '+91 98000 55555', ?, ?)
+                """,
+                (now_iso, now_iso),
+            )
+            conn.execute(
+                "INSERT INTO doctors (id, medical_license_number, qualification, experience_years, consultation_fee, is_verified, created_at) VALUES ('doc-inact-1', 'KMC-INACT-1', 'MBBS', 8, 700, 1, ?)",
+                (now_iso,),
+            )
+            conn.execute(
+                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-inact-1', 'hosp-inact', 'doc-inact-1', 'dr-kiran-dev', ?)",
+                (now_iso,),
+            )
+            conn.execute(
+                """
+                INSERT INTO doctor_assignments (
+                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
+                    consultation_mode, start_date, is_active, created_at
+                ) VALUES ('da-inact-1', 'doc-inact-1', 'bd-inact-1', 'spec-1', 700, 'in_person', '2026-01-01', 1, ?)
+                """,
+                (now_iso,),
+            )
+            conn.execute(
+                "INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active) VALUES ('sr-inact-1', 'da-inact-1', 1, 'morning', '09:00', '12:00', 20, 1)"
+            )
+            conn.execute(
+                """
+                INSERT INTO appointment_slots (
+                    id, doctor_assignment_id, slot_date, start_time, end_time,
+                    start_timestamp_utc, end_timestamp_utc, status, created_at
+                )
+                VALUES (
+                    'slot-inact-1', 'da-inact-1', '2026-12-07', '09:00', '09:20',
+                    '2026-12-07T03:30:00Z', '2026-12-07T03:50:00Z', 'available', ?
+                )
+                """,
+                (now_iso,),
+            )
+
+        # Resolver returns 404 across all 4 routes
+        for path in (
+            "deactivated-hosp",
+            "deactivated-hosp/book",
+            "deactivated-hosp/dr-kiran-dev",
+            "deactivated-hosp/dr-kiran-dev/book",
+        ):
+            r = self.client.get(f"/api/catalyst/public/flow/resolve/{path}")
+            self.assertEqual(r.status_code, 200, path)
+            self.assertEqual(r.json().get("type"), "404", path)
+
+        # All public endpoints 404
+        for ep in (
+            "/api/catalyst/public/flow/deactivated-hosp",
+            "/api/catalyst/public/flow/deactivated-hosp/branches/main-branch/specialities",
+            "/api/catalyst/public/flow/deactivated-hosp/branches/main-branch/specialities/cardiology/doctors",
+            "/api/catalyst/public/flow/deactivated-hosp/doctors/dr-kiran-dev",
+            "/api/catalyst/public/flow/deactivated-hosp/doctors/dr-kiran-dev/slots?branch_slug=main-branch&date=2026-12-07",
+        ):
+            r = self.client.get(ep)
+            self.assertEqual(r.status_code, 404, ep)
+
+        # Public booking POST returns 404 and inserts 0 appointments
+        r_book = self.client.post("/api/catalyst/public/flow/book", json={
+            "hospital_slug": "deactivated-hosp",
+            "branch_slug": "main-branch",
+            "speciality_slug": "cardiology",
+            "doctor_slug": "dr-kiran-dev",
+            "appointment_date": "2026-12-07",
+            "start_time": "09:00",
+            "end_time": "09:20",
+            "patient_first_name": "Blocked",
+            "patient_last_name": "Patient",
+            "patient_age": 32,
+            "patient_gender": "Male",
+            "patient_phone": "9876543210",
+        })
+        self.assertEqual(r_book.status_code, 404)
+
+        # Staff /api/appointments/book on inactive hospital slot also returns 404
+        r_staff_book = self.client.post(
+            "/api/appointments/book",
+            headers={"Authorization": f"Bearer {self.sa_token}"},
+            json={
+                "slot_id": "slot-inact-1",
+                "chief_complaint": "Chest pain",
+                "consultation_type": "in_person",
+            },
+        )
+        self.assertEqual(r_staff_book.status_code, 404)
+
+        with get_db() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM appointments WHERE hospital_id = 'hosp-inact'").fetchone()[0]
+            self.assertEqual(cnt, 0)
+
+        # Catalyst mock inactive hospital also returns 404
+        ds = catalyst_client.datastore()
+        cat_inact = ds.table("hospitals").insert_row({
+            "id": "cat-hosp-inact",
+            "name": "Catalyst Inactive Hospital",
+            "code": "CATINACT",
+            "slug": "catalyst-inactive",
+            "city": "Bengaluru",
+            "is_published": True,
+            "is_active": False,
+        })
+        self.assertEqual(self.client.get("/api/catalyst/public/hospitals/catalyst-inactive/specialities").status_code, 404)
+        self.assertEqual(self.client.get("/api/catalyst/public/doctors/catalyst-inactive/any-doc").status_code, 404)
+        self.assertIsNotNone(cat_inact)

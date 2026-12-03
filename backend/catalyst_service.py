@@ -2585,6 +2585,8 @@ class CatalystHealthService:
         if not hosp_res:
             raise HTTPException(status_code=404, detail="Hospital not found")
         hosp = hosp_res[0]["hospitals"]
+        if hosp.get("is_active") is False:
+            raise HTTPException(status_code=404, detail="Hospital not found")
         if not bool(hosp.get("is_published", False)):
             return build_coming_soon_payload(hosp, {"success": True, "specialities": []})
         hosp_id = hosp["ROWID"]
@@ -3435,6 +3437,8 @@ class CatalystHealthService:
         if not hosp_res:
             raise HTTPException(status_code=404, detail=f"Hospital '{hospital_slug}' not found.")
         hosp = hosp_res[0]["hospitals"]
+        if hosp.get("is_active") is False:
+            raise HTTPException(status_code=404, detail=f"Hospital '{hospital_slug}' not found.")
         if not bool(hosp.get("is_published", False)):
             return build_coming_soon_payload(hosp, {"success": True, "doctor": None, "affiliations": []})
         hosp_id = hosp["ROWID"]
@@ -3477,6 +3481,7 @@ class CatalystHealthService:
 
         day_names = {1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
 
+        seen_unpublished_hosp = None
         for a in assign_rows:
             assign = a["doctor_assignments"]
             assign_id = assign["ROWID"]
@@ -3487,10 +3492,14 @@ class CatalystHealthService:
             if not bdept:
                 continue
             branch = self.client.table("branches").get_row(bdept.get("branch_id"))
-            if not branch:
+            if not branch or branch.get("is_active") is False:
                 continue
             h_row = self.client.table("hospitals").get_row(branch.get("hospital_id"))
-            if not h_row:
+            if not h_row or h_row.get("is_active") is False:
+                continue
+            if not bool(h_row.get("is_published", False)):
+                if seen_unpublished_hosp is None:
+                    seen_unpublished_hosp = h_row
                 continue
 
             h_id = h_row["ROWID"]
@@ -3649,6 +3658,7 @@ class CatalystHealthService:
             {"day": "Sun", "weekday": 7}
         ]
 
+        seen_unpublished_hosp = None
         for a in assign_rows:
             assign = a["doctor_assignments"]
             assign_id = assign["ROWID"]
@@ -3659,10 +3669,14 @@ class CatalystHealthService:
             if not bdept:
                 continue
             branch = self.client.table("branches").get_row(bdept.get("branch_id"))
-            if not branch:
+            if not branch or branch.get("is_active") is False:
                 continue
             h_row = self.client.table("hospitals").get_row(branch.get("hospital_id"))
-            if not h_row:
+            if not h_row or h_row.get("is_active") is False:
+                continue
+            if not bool(h_row.get("is_published", False)):
+                if seen_unpublished_hosp is None:
+                    seen_unpublished_hosp = h_row
                 continue
 
             if not primary_hospital_name:
@@ -3710,6 +3724,11 @@ class CatalystHealthService:
                 "working_days": active_working_days,
                 "schedule": b_schedule
             })
+
+        if not branches_list:
+            if seen_unpublished_hosp is not None:
+                return build_coming_soon_payload(seen_unpublished_hosp, {"success": True, "doctor": None, "branches": []})
+            raise HTTPException(status_code=404, detail="Doctor has no active published hospital assignments.")
 
         full_name = user_row.get("name") or doc.get("name") or "Dr. Specialist"
         qual_detail = safe_json(doc.get("qualifications_detail"), [])
