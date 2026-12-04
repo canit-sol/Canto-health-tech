@@ -179,10 +179,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
       // SQLite session path (e.g. /login -> hosp-a, hosp-b)
       const headers = { Authorization: `Bearer ${session.token}` };
-      const [hospRes, apptRes, profRes] = await Promise.all([
+      const [hospRes, apptRes, profRes, specRes] = await Promise.all([
         fetch(apiUrl(`/api/hospitals/${encodeURIComponent(String(hospId))}`), { headers }),
         fetch(apiUrl(`/api/appointments?hospital_id=${encodeURIComponent(String(hospId))}`), { headers }),
         fetch(apiUrl(`/api/hospitals/${encodeURIComponent(String(hospId))}/profile`), { headers }),
+        fetch(apiUrl('/api/specialities'), { headers }),
       ]);
 
       if ([hospRes.status, apptRes.status, profRes.status].some((s) => s === 401 || s === 403)) {
@@ -200,6 +201,10 @@ export const HospitalAdminDashboard: React.FC = () => {
       const hospPayload = await hospRes.json();
       const apptPayload = apptRes.ok ? await apptRes.json() : [];
       const profPayload = profRes.ok ? await profRes.json() : {};
+      const specPayload = specRes.ok ? await specRes.json() : [];
+      if (Array.isArray(specPayload) && specPayload.length > 0) {
+        setSpecialitiesCatalog(specPayload);
+      }
 
       const mergedHospital = {
         ...(hospPayload.hospital || {}),
@@ -602,7 +607,11 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [editDocExp, setEditDocExp] = useState(10);
   const [editDocDeptId, setEditDocDeptId] = useState<number | string>(1);
   const [editDocAdditionalSpec, setEditDocAdditionalSpec] = useState('');
+  const [specialitiesCatalog, setSpecialitiesCatalog] = useState<any[]>([]);
   const [editDocSpecialityIds, setEditDocSpecialityIds] = useState<number[]>([]);
+  const [editDocPrimarySpecId, setEditDocPrimarySpecId] = useState<string>('');
+  const [editDocMultiSpecIds, setEditDocMultiSpecIds] = useState<string[]>([]);
+  const [editDocBranchIds, setEditDocBranchIds] = useState<string[]>([]);
   const [editDocIsActive, setEditDocIsActive] = useState(true);
   const [editDocBio, setEditDocBio] = useState('');
   const [editDocFee, setEditDocFee] = useState(1000);
@@ -610,7 +619,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
   // Dedicated Doctor Specialities Assignment Modal (Two-way sync)
   const [assigningDoctorSpecs, setAssigningDoctorSpecs] = useState<any | null>(null);
-  const [docSpecialityFormIds, setDocSpecialityFormIds] = useState<number[]>([]);
+  const [docSpecialityFormIds, setDocSpecialityFormIds] = useState<(number | string)[]>([]);
   const [isSavingDocSpecs, setIsSavingDocSpecs] = useState(false);
 
   // Add Doctor Modal
@@ -806,6 +815,26 @@ export const HospitalAdminDashboard: React.FC = () => {
     setEditDocBio(doc.bio || '');
     setEditDocFee(Number(doc.consultation_fee ?? 1000));
     setEditDocIsActive(doc.is_active !== false);
+
+    const primSpec = String(doc.speciality_id || doc.specialities?.[0]?.id || specialitiesCatalog[0]?.id || '');
+    const allSpecIds: string[] = Array.isArray(doc.speciality_ids) && doc.speciality_ids.length > 0
+      ? doc.speciality_ids.map(String)
+      : Array.isArray(doc.specialities) && doc.specialities.length > 0
+      ? doc.specialities.map((s: any) => String(s.id))
+      : primSpec
+      ? [primSpec]
+      : [];
+    setEditDocPrimarySpecId(primSpec);
+    setEditDocMultiSpecIds(Array.from(new Set(allSpecIds)));
+
+    const docBranchIds = Array.from(
+      new Set(
+        ((doc.assignments || []) as any[])
+          .map((a) => String(a.branch_id || ''))
+          .filter(Boolean)
+      )
+    );
+    setEditDocBranchIds(docBranchIds);
   };
 
   // Edit Doctor Profile Handler (Hospital Admin field-level permission)
@@ -824,6 +853,15 @@ export const HospitalAdminDashboard: React.FC = () => {
 
     try {
       if (!isCatalystNumeric) {
+        const mergedSpecs = Array.from(
+          new Set([editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean))
+        );
+        if (mergedSpecs.length === 0) {
+          throw new Error('Please select at least one speciality.');
+        }
+        if (editDocBranchIds.length === 0) {
+          throw new Error('Please assign at least one hospital branch.');
+        }
         const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
           method: 'PUT',
           headers: {
@@ -835,6 +873,10 @@ export const HospitalAdminDashboard: React.FC = () => {
             experience_years: Number(editDocExp),
             bio: editDocBio,
             consultation_fee: Number(editDocFee),
+            primary_speciality_id: editDocPrimarySpecId || mergedSpecs[0],
+            speciality_ids: mergedSpecs,
+            branch_ids: editDocBranchIds,
+            hospital_id: String(hospId),
           }),
         });
         if (!res.ok) {
@@ -906,6 +948,38 @@ export const HospitalAdminDashboard: React.FC = () => {
     if (!hospId) return;
 
     try {
+      const isCatalystNumeric = /^\d+$/.test(String(hospId));
+      const cleanSpecIds = docSpecialityFormIds.map(String).filter(Boolean);
+      if (!isCatalystNumeric) {
+        if (cleanSpecIds.length === 0) {
+          throw new Error('Select at least one speciality.');
+        }
+        const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({
+            primary_speciality_id: cleanSpecIds[0],
+            speciality_ids: cleanSpecIds,
+            hospital_id: String(hospId),
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || 'Failed to update doctor specialities.');
+        }
+        showToast({
+          type: 'success',
+          title: 'Specialities Updated',
+          message: `Assigned specialities updated for ${assigningDoctorSpecs.profile?.name || assigningDoctorSpecs.name}.`,
+        });
+        setAssigningDoctorSpecs(null);
+        fetchDashboardData();
+        return;
+      }
+
       const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/doctors/${docId}/profile?hospital_id=${hospId}`), {
         method: 'PUT',
         headers: {
@@ -3138,54 +3212,154 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
             <div>
               <label className="font-bold text-[#667A7B] block mb-1">Primary Speciality *</label>
-              <select
-                value={editDocDeptId}
-                onChange={(e) => setEditDocDeptId(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
-              >
-                {departments.map((dept: any) => (
-                  <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
+              {/^\d+$/.test(String(currentHospital?.id || '')) ? (
+                <select
+                  value={editDocDeptId}
+                  onChange={(e) => setEditDocDeptId(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+                >
+                  {departments.map((dept: any) => (
+                    <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <select
+                  value={editDocPrimarySpecId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setEditDocPrimarySpecId(nextId);
+                    if (nextId && !editDocMultiSpecIds.includes(nextId)) {
+                      setEditDocMultiSpecIds((prev) => [nextId, ...prev]);
+                    }
+                  }}
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+                >
+                  {specialitiesCatalog.map((sp: any) => (
+                    <option key={sp.id} value={sp.id}>
+                      {sp.name}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
 
-          <div>
-            <label className="font-bold text-[#667A7B] block mb-1.5">Hospital Specialities &amp; Clinical Focus</label>
-            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
-              {departments.map((dept: any) => {
-                const deptId = dept.ROWID || dept.id;
-                const isChecked = editDocSpecialityIds.includes(deptId) || Number(editDocDeptId) === deptId;
-                return (
-                  <label
-                    key={deptId}
-                    className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                      isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setEditDocSpecialityIds((prev) => [...prev, deptId]);
-                        } else {
-                          setEditDocSpecialityIds((prev) => prev.filter((id) => id !== deptId));
-                        }
-                      }}
-                      className="rounded text-[#0D817C] focus:ring-[#0D817C]"
-                    />
-                    <span className="truncate">{dept.name}</span>
-                  </label>
-                );
-              })}
+          {/^\d+$/.test(String(currentHospital?.id || '')) ? (
+            <div>
+              <label className="font-bold text-[#667A7B] block mb-1.5">Hospital Specialities &amp; Clinical Focus</label>
+              <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+                {departments.map((dept: any) => {
+                  const deptId = dept.ROWID || dept.id;
+                  const isChecked = editDocSpecialityIds.includes(deptId) || Number(editDocDeptId) === deptId;
+                  return (
+                    <label
+                      key={deptId}
+                      className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
+                        isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setEditDocSpecialityIds((prev) => [...prev, deptId]);
+                          } else {
+                            setEditDocSpecialityIds((prev) => prev.filter((id) => id !== deptId));
+                          }
+                        }}
+                        className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                      />
+                      <span className="truncate">{dept.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              <p className="text-[10px] text-[#667A7B] mt-1">
+                Select all clinical specialties this doctor practices within the hospital. Synchronizes across departments automatically.
+              </p>
             </div>
-            <p className="text-[10px] text-[#667A7B] mt-1">
-              Select all clinical specialties this doctor practices within the hospital. Synchronizes across departments automatically.
-            </p>
-          </div>
+          ) : (
+            <>
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1.5">
+                  All Specialities ({editDocMultiSpecIds.length} selected)
+                </label>
+                <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+                  {specialitiesCatalog.map((sp: any) => {
+                    const sid = String(sp.id);
+                    const isPrimary = sid === String(editDocPrimarySpecId);
+                    const isChecked = isPrimary || editDocMultiSpecIds.includes(sid);
+                    return (
+                      <label
+                        key={sid}
+                        className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
+                          isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          disabled={isPrimary}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setEditDocMultiSpecIds((prev) => Array.from(new Set([...prev, sid])));
+                            } else if (!isPrimary) {
+                              setEditDocMultiSpecIds((prev) => prev.filter((id) => id !== sid));
+                            }
+                          }}
+                          className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                        />
+                        <span className="truncate">{sp.name}{isPrimary ? ' (Primary)' : ''}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-[#667A7B] mt-1">
+                  A doctor can appear under multiple specialities in your hospital booking flow.
+                </p>
+              </div>
+
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1.5">
+                  Assigned Hospital Branches ({editDocBranchIds.length} selected)
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+                  {branches.map((b: any) => {
+                    const bid = String(b.ROWID || b.id);
+                    const isChecked = editDocBranchIds.includes(bid);
+                    return (
+                      <label
+                        key={bid}
+                        className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
+                          isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setEditDocBranchIds((prev) => Array.from(new Set([...prev, bid])));
+                            } else {
+                              setEditDocBranchIds((prev) => prev.filter((id) => id !== bid));
+                            }
+                          }}
+                          className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                        />
+                        <span className="truncate">{b.branch_name || b.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[10px] text-[#667A7B] mt-1">
+                  Select every branch where this doctor consults. Configure branch timings under Manage Schedule.
+                </p>
+              </div>
+            </>
+          )}
 
           <div>
             <label className="font-bold text-[#667A7B] block mb-1">Clinical Biography</label>
@@ -4172,9 +4346,9 @@ export const HospitalAdminDashboard: React.FC = () => {
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-72 overflow-y-auto p-1">
-            {departments.map((dept: any) => {
+            {(/^\d+$/.test(String(currentHospital?.id || '')) ? departments : specialitiesCatalog).map((dept: any) => {
               const deptId = dept.ROWID || dept.id;
-              const isChecked = docSpecialityFormIds.includes(deptId);
+              const isChecked = docSpecialityFormIds.map(String).includes(String(deptId));
               const isActive = dept.is_active !== false;
 
               return (

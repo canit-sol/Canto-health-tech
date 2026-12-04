@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -231,10 +232,22 @@ def get_doctor_by_id(
             SELECT s.id, s.name, s.slug, s.icon_name
             FROM specialities s
             JOIN doctor_specialities ds ON s.id = ds.speciality_id
-            WHERE ds.doctor_id = ?
+            WHERE ds.doctor_id = ? AND ds.is_active = 1
+            ORDER BY ds.is_primary DESC, s.name ASC
             """,
             (id,)
         ).fetchall()
+        if not specs:
+            specs = conn.execute(
+                """
+                SELECT DISTINCT s.id, s.name, s.slug, s.icon_name
+                FROM specialities s
+                JOIN doctor_assignments da ON da.speciality_id = s.id
+                WHERE da.doctor_id = ? AND da.is_active = 1
+                ORDER BY s.name ASC
+                """,
+                (id,),
+            ).fetchall()
 
         assigns = conn.execute(
             """
@@ -692,6 +705,10 @@ class UpdateDoctorRequest(BaseModel):
     bio: Optional[str] = None
     consultation_fee: Optional[float] = Field(None, ge=0)
     medical_license_number: Optional[str] = None
+    primary_speciality_id: Optional[str] = None
+    speciality_ids: Optional[List[str]] = None
+    branch_ids: Optional[List[str]] = None
+    hospital_id: Optional[str] = None
 
 
 @router.put("/{id}")
@@ -701,7 +718,7 @@ def update_doctor_profile(
     user: UserContext = Depends(require_any_role),
 ):
     """
-    Updates a doctor's SQLite profile/clinical attributes.
+    Updates a doctor's SQLite profile/clinical attributes, specialities, and branch assignments.
     Default-deny RBAC: super_admin, affiliated hospital_admin, or the doctor themselves.
     """
     with get_db(immediate=True) as conn:
@@ -709,28 +726,44 @@ def update_doctor_profile(
         if not doc:
             raise HTTPException(status_code=404, detail="Doctor not found.")
 
+        doc_hosp_rows = conn.execute(
+            """
+            SELECT DISTINCT b.hospital_id
+            FROM doctor_assignments da
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            WHERE da.doctor_id = ?
+            UNION
+            SELECT DISTINCT hospital_id FROM user_roles
+            WHERE user_id = ? AND role_id = 'doctor' AND hospital_id IS NOT NULL
+            """,
+            (id, id),
+        ).fetchall()
+        doc_hosp_ids = {r["hospital_id"] for r in doc_hosp_rows if r["hospital_id"]}
+
+        target_hospital_id: Optional[str] = req.hospital_id
         if not user.is_super_admin:
             if user.is_hospital_admin:
                 if not user.hospital_ids:
                     raise HTTPException(status_code=403, detail="Forbidden: No hospital scope assigned.")
-                placeholders = ",".join("?" for _ in user.hospital_ids)
-                in_hosp = conn.execute(
-                    f"""
-                    SELECT 1 FROM doctor_assignments da
-                    JOIN branch_departments bd ON da.branch_department_id = bd.id
-                    JOIN branches b ON bd.branch_id = b.id
-                    WHERE da.doctor_id = ? AND b.hospital_id IN ({placeholders})
-                    LIMIT 1
-                    """,
-                    [id] + list(user.hospital_ids),
-                ).fetchone()
-                if not in_hosp:
+                allowed = doc_hosp_ids & user.hospital_ids
+                if not allowed:
                     raise HTTPException(status_code=403, detail="Forbidden: Doctor does not belong to your hospital.")
+                if target_hospital_id and target_hospital_id not in user.hospital_ids:
+                    raise HTTPException(status_code=403, detail="Forbidden: Cannot manage doctor for another hospital.")
+                target_hospital_id = target_hospital_id or next(iter(allowed))
             elif user.is_doctor:
                 if user.user_id != id:
                     raise HTTPException(status_code=403, detail="Forbidden: Cannot edit another doctor's profile.")
+                if req.branch_ids is not None:
+                    raise HTTPException(status_code=403, detail="Forbidden: Only administrators can modify branch assignments.")
+                if not target_hospital_id and len(doc_hosp_ids) == 1:
+                    target_hospital_id = next(iter(doc_hosp_ids))
             else:
                 raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
+        else:
+            if not target_hospital_id and doc_hosp_ids:
+                target_hospital_id = next(iter(doc_hosp_ids))
 
         now_iso = datetime.now(timezone.utc).isoformat()
         profile_updates: Dict[str, Any] = {}
@@ -761,6 +794,185 @@ def update_doctor_profile(
         if doc_updates:
             set_d = ", ".join(f"{k} = ?" for k in doc_updates)
             conn.execute(f"UPDATE doctors SET {set_d} WHERE id = ?", list(doc_updates.values()) + [id])
+
+        # Multi-speciality update
+        resolved_primary_spec_id: Optional[str] = req.primary_speciality_id
+        if req.speciality_ids is not None or req.primary_speciality_id is not None:
+            spec_ids = list(dict.fromkeys([str(s).strip() for s in (req.speciality_ids or []) if str(s).strip()]))
+            if req.primary_speciality_id and req.primary_speciality_id not in spec_ids:
+                spec_ids.insert(0, req.primary_speciality_id)
+            if not spec_ids:
+                raise HTTPException(status_code=422, detail="At least one speciality must be selected.")
+            resolved_primary_spec_id = req.primary_speciality_id or spec_ids[0]
+
+            placeholders = ",".join("?" for _ in spec_ids)
+            valid_specs = conn.execute(
+                f"SELECT id, name FROM specialities WHERE id IN ({placeholders}) AND is_active = 1",
+                spec_ids,
+            ).fetchall()
+            if len(valid_specs) != len(spec_ids):
+                raise HTTPException(status_code=422, detail="One or more selected specialities do not exist or are inactive.")
+
+            # Deactivate omitted rows in this scope before upserting selected specialities
+            if target_hospital_id:
+                conn.execute(
+                    "UPDATE doctor_specialities SET is_active = 0, is_primary = 0 WHERE doctor_id = ? AND (hospital_id = ? OR hospital_id IS NULL)",
+                    (id, target_hospital_id),
+                )
+            else:
+                conn.execute("UPDATE doctor_specialities SET is_active = 0, is_primary = 0 WHERE doctor_id = ?", (id,))
+
+            for sid in spec_ids:
+                is_prim = 1 if sid == resolved_primary_spec_id else 0
+                conn.execute(
+                    """
+                    INSERT INTO doctor_specialities (id, doctor_id, speciality_id, hospital_id, is_primary, is_active)
+                    VALUES (?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(doctor_id, speciality_id) DO UPDATE SET
+                        hospital_id = COALESCE(excluded.hospital_id, doctor_specialities.hospital_id),
+                        is_primary = excluded.is_primary,
+                        is_active = 1
+                    """,
+                    (f"ds-{id}-{sid}", id, sid, target_hospital_id, is_prim),
+                )
+
+            if target_hospital_id and resolved_primary_spec_id:
+                conn.execute(
+                    """
+                    UPDATE doctor_assignments
+                    SET speciality_id = ?
+                    WHERE doctor_id = ? AND branch_department_id IN (
+                        SELECT bd.id FROM branch_departments bd
+                        JOIN branches b ON bd.branch_id = b.id
+                        WHERE b.hospital_id = ?
+                    )
+                    """,
+                    (resolved_primary_spec_id, id, target_hospital_id),
+                )
+
+        # Multi-branch assignment sync within target_hospital_id
+        if req.branch_ids is not None:
+            branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
+            if not branch_ids:
+                raise HTTPException(status_code=422, detail="Doctor must be assigned to at least one hospital branch.")
+
+            placeholders_b = ",".join("?" for _ in branch_ids)
+            b_rows = conn.execute(
+                f"SELECT id, hospital_id, name FROM branches WHERE id IN ({placeholders_b}) AND is_active = 1",
+                branch_ids,
+            ).fetchall()
+            if len(b_rows) != len(branch_ids):
+                raise HTTPException(status_code=422, detail="One or more selected branches do not exist or are inactive.")
+
+            branch_hosp_ids = {b["hospital_id"] for b in b_rows}
+            if not user.is_super_admin and not branch_hosp_ids.issubset(user.hospital_ids):
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot assign doctor to another hospital's branch.")
+
+            scoped_hosp_id = target_hospital_id or next(iter(branch_hosp_ids))
+            if len(branch_hosp_ids) > 1 or scoped_hosp_id not in branch_hosp_ids:
+                raise HTTPException(status_code=400, detail="All selected branches must belong to the same hospital.")
+
+            # Determine fallback speciality if none passed in this call
+            if not resolved_primary_spec_id:
+                existing_spec = conn.execute(
+                    """
+                    SELECT COALESCE(
+                        (SELECT speciality_id FROM doctor_specialities WHERE doctor_id = ? AND is_active = 1 ORDER BY is_primary DESC LIMIT 1),
+                        (SELECT da.speciality_id FROM doctor_assignments da
+                         JOIN branch_departments bd ON da.branch_department_id = bd.id
+                         JOIN branches b ON bd.branch_id = b.id
+                         WHERE da.doctor_id = ? AND b.hospital_id = ? AND da.speciality_id IS NOT NULL LIMIT 1)
+                    ) AS sid
+                    """,
+                    (id, id, scoped_hosp_id),
+                ).fetchone()
+                resolved_primary_spec_id = existing_spec["sid"] if existing_spec else None
+
+            # Existing assignments for this doctor within scoped_hosp_id
+            existing_assigns = conn.execute(
+                """
+                SELECT da.id, bd.branch_id, da.is_active
+                FROM doctor_assignments da
+                JOIN branch_departments bd ON da.branch_department_id = bd.id
+                JOIN branches b ON bd.branch_id = b.id
+                WHERE da.doctor_id = ? AND b.hospital_id = ?
+                """,
+                (id, scoped_hosp_id),
+            ).fetchall()
+
+            assign_by_branch: Dict[str, str] = {}
+            for ea in existing_assigns:
+                bid = ea["branch_id"]
+                if bid not in assign_by_branch:
+                    assign_by_branch[bid] = ea["id"]
+                if bid in branch_ids:
+                    conn.execute("UPDATE doctor_assignments SET is_active = 1 WHERE id = ?", (ea["id"],))
+                else:
+                    conn.execute("UPDATE doctor_assignments SET is_active = 0 WHERE id = ?", (ea["id"],))
+
+            today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            base_fee = req.consultation_fee if req.consultation_fee is not None else float(doc["consultation_fee"] or 900.0)
+            hosp_row = conn.execute("SELECT name, slug FROM hospitals WHERE id = ?", (scoped_hosp_id,)).fetchone()
+            hosp_dept_base = (hosp_row["name"] if hosp_row else "Hospital").strip()
+
+            for bid in branch_ids:
+                if bid in assign_by_branch:
+                    if resolved_primary_spec_id:
+                        conn.execute(
+                            "UPDATE doctor_assignments SET speciality_id = ? WHERE id = ?",
+                            (resolved_primary_spec_id, assign_by_branch[bid]),
+                        )
+                    continue
+
+                # Ensure branch_department exists for bid
+                bd_row = conn.execute(
+                    "SELECT id FROM branch_departments WHERE branch_id = ? AND is_active = 1 LIMIT 1",
+                    (bid,),
+                ).fetchone()
+                if bd_row:
+                    bd_id = bd_row["id"]
+                else:
+                    dept_row = conn.execute(
+                        "SELECT id FROM departments WHERE hospital_id = ? AND is_active = 1 LIMIT 1",
+                        (scoped_hosp_id,),
+                    ).fetchone()
+                    if dept_row:
+                        dept_id = dept_row["id"]
+                    else:
+                        dept_id = f"dept-{secrets.token_hex(4)}"
+                        dept_name = f"{hosp_dept_base} General OPD"
+                        dept_code = f"DEPT-{secrets.token_hex(3).upper()}"
+                        conn.execute(
+                            "INSERT INTO departments (id, name, code, description, is_active, hospital_id) VALUES (?, ?, ?, ?, 1, ?)",
+                            (dept_id, dept_name, dept_code, "Outpatient Clinical Services", scoped_hosp_id),
+                        )
+                    bd_id = f"bd-{bid}-{secrets.token_hex(3)}"
+                    conn.execute(
+                        "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES (?, ?, ?, 1)",
+                        (bd_id, bid, dept_id),
+                    )
+
+                new_da_id = f"da-{secrets.token_hex(5)}"
+                conn.execute(
+                    """
+                    INSERT INTO doctor_assignments (
+                        id, doctor_id, branch_department_id, speciality_id, consultation_fee,
+                        consultation_mode, start_date, is_active, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'in_person', ?, 1, ?)
+                    """,
+                    (new_da_id, id, bd_id, resolved_primary_spec_id, base_fee, today_str, now_iso),
+                )
+
+            # Ensure doctor user_role row exists for this hospital
+            has_role = conn.execute(
+                "SELECT 1 FROM user_roles WHERE user_id = ? AND role_id = 'doctor' AND hospital_id = ?",
+                (id, scoped_hosp_id),
+            ).fetchone()
+            if not has_role:
+                conn.execute(
+                    "INSERT OR IGNORE INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at) VALUES (?, ?, 'doctor', ?, ?, ?)",
+                    (f"ur-doc-{id}-{scoped_hosp_id}", id, scoped_hosp_id, branch_ids[0], now_iso),
+                )
 
         return {"success": True, "message": "Doctor profile updated successfully.", "doctor_id": id}
 

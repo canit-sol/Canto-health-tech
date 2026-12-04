@@ -197,6 +197,8 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                 da.consultation_mode,
                 b.id as branch_id, b.name as branch_name,
                 dept.name as department_name,
+                da.speciality_id as assignment_speciality_id,
+                sp_da.name as assignment_speciality_name,
                 da.id as assignment_id,
                 hds.slug as doctor_slug
             FROM doctor_assignments da
@@ -205,6 +207,7 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
             JOIN branch_departments bd ON da.branch_department_id = bd.id
             JOIN departments dept ON bd.department_id = dept.id
             JOIN branches b ON bd.branch_id = b.id
+            LEFT JOIN specialities sp_da ON da.speciality_id = sp_da.id
             LEFT JOIN hospital_doctor_slugs hds ON hds.hospital_id = b.hospital_id AND hds.doctor_id = d.id
             WHERE b.hospital_id = ? AND da.is_active = 1
             ORDER BY p.first_name ASC
@@ -218,18 +221,30 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
         for row in doctors:
             doc_id = row["id"]
             if doc_id not in doc_map:
-                # Query specialties
+                # Query active specialities from doctor_specialities (plus fallback to assignment speciality)
                 specs = conn.execute(
                     """
-                    SELECT s.id, s.name, s.slug, s.icon_name
+                    SELECT s.id, s.name, s.slug, s.icon_name, ds.is_primary
                     FROM specialities s
                     JOIN doctor_specialities ds ON s.id = ds.speciality_id
-                    WHERE ds.doctor_id = ?
+                    WHERE ds.doctor_id = ? AND ds.is_active = 1 AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+                    ORDER BY ds.is_primary DESC, s.name ASC
                     """,
-                    (doc_id,)
+                    (doc_id, h["id"])
                 ).fetchall()
+                spec_list = [dict(s) for s in specs]
+                if not spec_list and row["assignment_speciality_id"]:
+                    as_sp = conn.execute(
+                        "SELECT id, name, slug, icon_name FROM specialities WHERE id = ?",
+                        (row["assignment_speciality_id"],),
+                    ).fetchone()
+                    if as_sp:
+                        d_sp = dict(as_sp)
+                        d_sp["is_primary"] = 1
+                        spec_list.append(d_sp)
 
                 resolved_doc_slug = row["doctor_slug"] or generate_doctor_slug(f"{row['first_name']} {row['last_name']}")
+                primary_spec = next((sp for sp in spec_list if sp.get("is_primary")), spec_list[0] if spec_list else None)
                 doc_map[doc_id] = {
                     "id": doc_id,
                     "doctor_slug": resolved_doc_slug,
@@ -246,14 +261,37 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                     "experience_years": row["experience_years"],
                     "bio": row["bio"],
                     "medical_license_number": row["medical_license_number"],
-                    "specialities": [dict(s) for s in specs],
+                    "speciality_id": primary_spec["id"] if primary_spec else None,
+                    "speciality_name": primary_spec["name"] if primary_spec else None,
+                    "additional_specialities": [sp["name"] for sp in spec_list if not primary_spec or sp["id"] != primary_spec["id"]],
+                    "speciality_ids": [sp["id"] for sp in spec_list],
+                    "specialities": spec_list,
                     "assignments": []
                 }
+            elif row["assignment_speciality_id"] and not any(
+                sp["id"] == row["assignment_speciality_id"] for sp in doc_map[doc_id]["specialities"]
+            ):
+                as_sp = conn.execute(
+                    "SELECT id, name, slug, icon_name FROM specialities WHERE id = ?",
+                    (row["assignment_speciality_id"],),
+                ).fetchone()
+                if as_sp:
+                    d_sp = dict(as_sp)
+                    d_sp["is_primary"] = 0
+                    doc_map[doc_id]["specialities"].append(d_sp)
+                    doc_map[doc_id]["speciality_ids"].append(d_sp["id"])
+                    if not doc_map[doc_id]["speciality_name"]:
+                        doc_map[doc_id]["speciality_name"] = d_sp["name"]
+                        doc_map[doc_id]["speciality_id"] = d_sp["id"]
+                    else:
+                        doc_map[doc_id]["additional_specialities"].append(d_sp["name"])
             doc_map[doc_id]["assignments"].append({
                 "id": row["assignment_id"],
                 "branch_id": row["branch_id"],
                 "branch_name": row["branch_name"],
                 "department_name": row["department_name"],
+                "speciality_id": row["assignment_speciality_id"],
+                "speciality_name": row["assignment_speciality_name"],
                 "consultation_fee": row["consultation_fee"],
                 "consultation_mode": row["consultation_mode"]
             })

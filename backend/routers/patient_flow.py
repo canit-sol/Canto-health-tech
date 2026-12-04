@@ -518,14 +518,23 @@ def get_branch_specialities(hospital_slug: str, branch_slug: str):
             SELECT s.id, s.name, s.slug, s.description, s.icon_name,
                    COUNT(DISTINCT da.doctor_id) as doctor_count
             FROM specialities s
-            JOIN doctor_assignments da ON da.speciality_id = s.id
+            JOIN doctor_assignments da ON da.is_active = 1 AND (
+                da.speciality_id = s.id
+                OR EXISTS (
+                    SELECT 1 FROM doctor_specialities ds
+                    WHERE ds.doctor_id = da.doctor_id
+                      AND ds.speciality_id = s.id
+                      AND ds.is_active = 1
+                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+                )
+            )
             JOIN branch_departments bd ON da.branch_department_id = bd.id
-            WHERE bd.branch_id = ? AND da.is_active = 1 AND s.is_active = 1
+            WHERE bd.branch_id = ? AND bd.is_active = 1 AND s.is_active = 1
             GROUP BY s.id
             HAVING doctor_count > 0
             ORDER BY s.name ASC
             """,
-            (b["id"],)
+            (h["id"], b["id"])
         ).fetchall()
 
         return {
@@ -585,10 +594,19 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
             JOIN profiles p ON d.id = p.id
             JOIN branch_departments bd ON da.branch_department_id = bd.id
             JOIN hospital_doctor_slugs hds ON (hds.hospital_id = ? AND hds.doctor_id = d.id)
-            WHERE bd.branch_id = ? AND da.speciality_id = ? AND da.is_active = 1
+            WHERE bd.branch_id = ? AND da.is_active = 1 AND (
+                da.speciality_id = ?
+                OR EXISTS (
+                    SELECT 1 FROM doctor_specialities ds
+                    WHERE ds.doctor_id = d.id
+                      AND ds.speciality_id = ?
+                      AND ds.is_active = 1
+                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+                )
+            )
             ORDER BY p.first_name ASC
             """,
-            (h["id"], b["id"], s["id"])
+            (h["id"], b["id"], s["id"], s["id"], h["id"])
         ).fetchall()
 
         branch_address = ", ".join(
@@ -764,6 +782,24 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
         raw_name = f"{first} {last}".strip()
         full_name = raw_name if raw_name.lower().startswith("dr") else f"Dr. {raw_name}"
 
+        doc_specs_rows = conn.execute(
+            """
+            SELECT s.id, s.name, s.slug, ds.is_primary
+            FROM specialities s
+            JOIN doctor_specialities ds ON s.id = ds.speciality_id
+            WHERE ds.doctor_id = ? AND ds.is_active = 1 AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+            ORDER BY ds.is_primary DESC, s.name ASC
+            """,
+            (doctor_id, h["id"]),
+        ).fetchall()
+        doc_specialities = [dict(sp) for sp in doc_specs_rows]
+        if not doc_specialities:
+            seen_s = set()
+            for bd in branches_data:
+                if bd.get("speciality") and bd["speciality"]["id"] not in seen_s:
+                    seen_s.add(bd["speciality"]["id"])
+                    doc_specialities.append(bd["speciality"])
+
         return {
             "doctor": {
                 "id": doctor_id,
@@ -775,6 +811,7 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 "qualification": d_dict.get("qualification"),
                 "experience_years": d_dict.get("experience_years", 0),
                 "bio": d_dict.get("bio"),
+                "specialities": doc_specialities,
                 "medical_license_number": d_dict.get("medical_license_number"),
                 "registration_council": d_dict.get("registration_council"),
                 "registration_year": d_dict.get("registration_year"),
@@ -1229,10 +1266,19 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
             FROM doctor_assignments da
             JOIN branch_departments bd ON da.branch_department_id = bd.id
             JOIN doctors d ON da.doctor_id = d.id
-            WHERE da.doctor_id = ? AND bd.branch_id = ? AND da.is_active = 1
+            WHERE da.doctor_id = ? AND bd.branch_id = ? AND da.is_active = 1 AND (
+                da.speciality_id = ?
+                OR EXISTS (
+                    SELECT 1 FROM doctor_specialities ds
+                    WHERE ds.doctor_id = da.doctor_id
+                      AND ds.speciality_id = ?
+                      AND ds.is_active = 1
+                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+                )
+            )
             LIMIT 1
             """,
-            (doctor_id, b["id"])
+            (doctor_id, b["id"], s["id"], s["id"], h["id"])
         ).fetchone()
         if not da:
             raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
