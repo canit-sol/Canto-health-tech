@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { CalendarCheck, Mail, MapPin, Phone } from 'lucide-react';
-import { DSButton, DSCard } from '../design-system';
+import { CalendarCheck, ExternalLink, Globe, Mail, MapPin, Phone } from 'lucide-react';
+import { DSButton, DSCard, DSPageContainer, DSSectionCard, DSSectionLabel } from '../design-system';
 
 export interface HospitalLandingBranch {
   id: string;
@@ -8,6 +8,8 @@ export interface HospitalLandingBranch {
   address_line1?: string | null;
   city?: string | null;
   phone?: string | null;
+  image_url?: string | null;
+  map_url?: string | null;
 }
 
 export interface HospitalLandingData {
@@ -23,9 +25,21 @@ export interface HospitalLandingData {
   landing_template?: string | null;
   contact_phone?: string | null;
   contact_email?: string | null;
+  social_links?: Record<string, string> | null;
   city?: string | null;
   state?: string | null;
 }
+
+const isSafeRenderImageUrl = (url: string) =>
+  url.startsWith('https://') || url.startsWith('/api/catalyst/public/flow/media/');
+
+const SOCIAL_LABELS: Array<{ key: string; label: string }> = [
+  { key: 'website', label: 'Website' },
+  { key: 'instagram', label: 'Instagram' },
+  { key: 'facebook', label: 'Facebook' },
+  { key: 'linkedin', label: 'LinkedIn' },
+  { key: 'youtube', label: 'YouTube' },
+];
 
 interface HospitalLandingTemplateProps {
   hospital: HospitalLandingData;
@@ -51,14 +65,22 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   const quoteText = (hospital.quote || '').trim();
   const aboutText = (hospital.about || '').trim();
   const rawHeroUrl = (hospital.hero_image_url || '').trim();
-  const hasHeroImage = Boolean(rawHeroUrl && rawHeroUrl.startsWith('https://') && !heroImgFailed);
+  const rawLogoUrl = (hospital.logo_url || '').trim();
+  const hasHeroImage = Boolean(rawHeroUrl && isSafeRenderImageUrl(rawHeroUrl) && !heroImgFailed);
+  const hasLogoImage = Boolean(rawLogoUrl && isSafeRenderImageUrl(rawLogoUrl));
   const layout = hospital.hero_layout === 'image_left' ? 'image_left' : 'image_right';
 
-  const hasBranchesWithAddress = branches.some((b) => Boolean((b.address_line1 || b.city || '').trim()));
+  const activeSocialLinks = SOCIAL_LABELS.map((item) => ({
+    ...item,
+    url: (hospital.social_links?.[item.key] || '').trim(),
+  })).filter((item) => item.url.startsWith('https://'));
+
+  const hasBranchesWithAddress = branches.some((b) => Boolean((b.address_line1 || b.city || b.map_url || '').trim()));
   const hasFooterData = Boolean(
     (hospital.contact_phone || '').trim() ||
     (hospital.contact_email || '').trim() ||
-    hasBranchesWithAddress
+    hasBranchesWithAddress ||
+    activeSocialLinks.length > 0
   );
 
   const handleScrollToAbout = () => {
@@ -71,15 +93,22 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   return (
     <div className="min-h-screen bg-cream text-ink font-sans flex flex-col">
       {/* Top Bar */}
-      <header className="w-full border-b border-ink-divider bg-cream/95 sticky top-0 z-20 backdrop-blur-sm">
-        <div className="max-w-[880px] mx-auto px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {hospital.logo_url && hospital.logo_url.startsWith('https://') && (
+      <header className="w-full border-b border-ink-divider bg-cream-50/95 sticky top-0 z-20 backdrop-blur-md">
+        <DSPageContainer className="h-16 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            {hasLogoImage ? (
               <img
-                src={hospital.logo_url}
+                src={rawLogoUrl}
                 alt={`${hospital.name} logo`}
-                className="w-8 h-8 rounded-lg object-cover border border-ink-divider shrink-0 bg-white"
+                className="w-9 h-9 rounded-xl object-cover border border-ink-divider shrink-0 bg-white"
               />
+            ) : (
+              <div
+                className="w-9 h-9 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-display font-semibold text-sm shrink-0"
+                aria-hidden="true"
+              >
+                {(hospital.name || 'H').trim().slice(0, 2).toUpperCase()}
+              </div>
             )}
             <span className="font-display font-semibold text-base sm:text-lg text-ink truncate">
               {hospital.name}
@@ -104,16 +133,18 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               onClick={onBookAppointment}
               className="min-h-[40px] sm:min-h-[38px]"
             >
-              Book Appointment
+              <span>Book</span>
+              <span className="hidden sm:inline"> Appointment</span>
             </DSButton>
           </div>
-        </div>
+        </DSPageContainer>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-[880px] mx-auto px-4 sm:px-5 py-6 sm:py-8 space-y-6">
+      <main className="flex-1 w-full py-6 sm:py-8">
+        <DSPageContainer className="space-y-6">
         {/* Hero Card */}
-        <DSCard surface="white" padding="none" className="overflow-hidden rounded-[22px]">
+        <DSCard surface="white" padding="none" className="overflow-hidden">
           {hasHeroImage ? (
             <div className="flex flex-col md:grid md:grid-cols-12 items-stretch">
               {/* Image pane: always first on mobile (<md), left/right controlled on desktop */}
@@ -126,7 +157,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                   src={rawHeroUrl}
                   alt={hospital.name}
                   onError={() => setHeroImgFailed(true)}
-                  className="w-full h-56 sm:h-64 md:h-full md:min-h-[280px] object-cover block"
+                  className="w-full h-56 sm:h-64 md:h-full md:min-h-[300px] object-cover block"
                 />
               </div>
 
@@ -134,22 +165,26 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               <div
                 className={`order-2 md:col-span-6 ${
                   layout === 'image_left' ? 'md:order-2' : 'md:order-1'
-                } p-5 sm:p-7 flex flex-col justify-center gap-4`}
+                } p-6 sm:p-8 flex flex-col justify-center gap-4`}
               >
                 {hospital.city && (
-                  <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                  <DSSectionLabel>
                     {[hospital.city, hospital.state].filter(Boolean).join(', ')}
-                  </p>
+                  </DSSectionLabel>
                 )}
 
                 {quoteText ? (
-                  <h1 className="font-display font-semibold text-[22px] sm:text-[26px] leading-snug text-ink whitespace-pre-line break-words">
+                  <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words">
                     {quoteText}
                   </h1>
                 ) : (
-                  <h1 className="font-display font-semibold text-[22px] sm:text-[26px] leading-snug text-ink break-words">
+                  <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink break-words">
                     {hospital.name}
                   </h1>
+                )}
+
+                {quoteText && (
+                  <p className="text-sm text-ink-muted font-medium">{hospital.name}</p>
                 )}
 
                 <div className="pt-1 flex flex-wrap items-center gap-3">
@@ -157,7 +192,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                     variant="primary"
                     size="md"
                     onClick={onBookAppointment}
-                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px]"
+                    className="w-full sm:w-auto"
                   >
                     Book Appointment
                   </DSButton>
@@ -168,23 +203,23 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
             /* Typographic Hero when no hero image exists */
             <div className="p-6 sm:p-9 space-y-4">
               {hospital.city && (
-                <p className="text-xs font-medium uppercase tracking-wider text-ink-muted">
+                <DSSectionLabel>
                   {[hospital.city, hospital.state].filter(Boolean).join(', ')}
-                </p>
+                </DSSectionLabel>
               )}
 
               {quoteText ? (
-                <h1 className="font-display font-semibold text-[24px] sm:text-[28px] leading-snug text-ink whitespace-pre-line break-words max-w-2xl">
+                <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words max-w-3xl">
                   {quoteText}
                 </h1>
               ) : (
-                <h1 className="font-display font-semibold text-[24px] sm:text-[28px] leading-snug text-ink break-words max-w-2xl">
+                <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink break-words max-w-3xl">
                   {hospital.name}
                 </h1>
               )}
 
               {quoteText && (
-                <p className="text-sm text-ink-body font-medium">{hospital.name}</p>
+                <p className="text-sm text-ink-muted font-medium">{hospital.name}</p>
               )}
 
               <div className="pt-2">
@@ -192,7 +227,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                   variant="primary"
                   size="md"
                   onClick={onBookAppointment}
-                  className="w-full sm:w-auto min-h-[44px] sm:min-h-[40px]"
+                  className="w-full sm:w-auto"
                 >
                   Book Appointment
                 </DSButton>
@@ -203,64 +238,89 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
         {/* Optional About Section (hidden when empty) */}
         {aboutText && (
-          <section
-            id="hospital-about-section"
-            aria-labelledby="about-heading"
-            className="scroll-mt-20"
-          >
-            <DSCard surface="white" padding="md" className="rounded-[20px] space-y-2.5">
-              <h2 id="about-heading" className="font-display font-semibold text-lg text-ink">
-                About {hospital.name}
-              </h2>
+          <div id="hospital-about-section" className="scroll-mt-20">
+            <DSSectionCard
+              sectionLabel="Hospital Overview"
+              title={`About ${hospital.name}`}
+            >
               <p className="text-sm text-ink-body leading-relaxed whitespace-pre-line break-words">
                 {aboutText}
               </p>
-            </DSCard>
-          </section>
+            </DSSectionCard>
+          </div>
         )}
+        </DSPageContainer>
       </main>
 
-      {/* Small Contact Footer (only rendered when data exists) */}
+      {/* Compact Contact Footer (only rendered when data exists) */}
       {hasFooterData && (
-        <footer className="w-full border-t border-ink-divider bg-white/70 mt-auto">
-          <div className="max-w-[880px] mx-auto px-4 sm:px-5 py-5 space-y-3 text-xs text-ink-body">
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <footer className="w-full border-t border-ink-divider bg-cream-50 mt-auto">
+          <DSPageContainer className="py-5 space-y-3 text-sm text-ink-body">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               {hospital.contact_phone && (
                 <a
                   href={`tel:${hospital.contact_phone}`}
-                  className="inline-flex items-center gap-1.5 text-ink hover:underline font-medium"
+                  className="inline-flex items-center gap-1.5 text-ink hover:text-accent hover:underline font-medium"
                 >
-                  <Phone className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                  <Phone className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                   <span>{hospital.contact_phone}</span>
                 </a>
               )}
               {hospital.contact_email && (
                 <a
                   href={`mailto:${hospital.contact_email}`}
-                  className="inline-flex items-center gap-1.5 text-ink hover:underline font-medium"
+                  className="inline-flex items-center gap-1.5 text-ink hover:text-accent hover:underline font-medium"
                 >
-                  <Mail className="w-3.5 h-3.5 text-ink-muted shrink-0" aria-hidden="true" />
+                  <Mail className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                   <span>{hospital.contact_email}</span>
                 </a>
               )}
             </div>
 
             {hasBranchesWithAddress && (
-              <div className="flex flex-wrap gap-x-6 gap-y-1.5 text-ink-muted">
+              <div className="flex flex-wrap gap-x-6 gap-y-2 text-[13px] text-ink-muted">
                 {branches
-                  .filter((b) => Boolean((b.address_line1 || b.city || '').trim()))
+                  .filter((b) => Boolean((b.address_line1 || b.city || b.map_url || '').trim()))
                   .map((b) => (
-                    <div key={b.id} className="inline-flex items-start gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
-                      <span>
-                        <strong className="font-medium text-ink-body">{b.name}:</strong>{' '}
+                    <div key={b.id} className="flex items-start gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5 text-ink-muted" aria-hidden="true" />
+                      <span className="leading-snug">
+                        <strong className="font-semibold text-ink">{b.name}:</strong>{' '}
                         {[b.address_line1, b.city].filter(Boolean).join(', ')}
+                        {b.map_url && (
+                          <a
+                            href={b.map_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-accent font-semibold hover:underline ml-2"
+                          >
+                            <span>View on Map</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                          </a>
+                        )}
                       </span>
                     </div>
                   ))}
               </div>
             )}
-          </div>
+
+            {activeSocialLinks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-4 pt-2.5 border-t border-ink-divider/70 text-[13px]">
+                {activeSocialLinks.map((s) => (
+                  <a
+                    key={s.key}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-ink-body hover:text-accent font-medium hover:underline"
+                  >
+                    <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{s.label}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </DSPageContainer>
         </footer>
       )}
     </div>

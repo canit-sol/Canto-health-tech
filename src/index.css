@@ -2,52 +2,212 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  body {
-    @apply bg-canto-white text-canto-primary font-sans antialiased;
-    color: #193638;
-    background-color: #FFFFFF;
-    text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: antialiased;
-  }
+:root {
+  /* ── Tier 1 & 2: Healthcare Design System CSS Variables ── */
+  --bg-cream: #FAF7F2;
+  --bg-cream-elevated: #FDFCFA;
+  --bg-surface-white: #FFFFFF;
+  --bg-surface-subtle: #F5F1EA;
 
-  /* Custom subtle scrollbar */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: #F7FAF9;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: #D1DEDC;
-    border-radius: 3px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #0D817C;
+  --accent-primary: #021245;        /* 17.87:1 WCAG AAA contrast with #FFFFFF */
+  --accent-primary-hover: #0F2F7A;  /* 12.30:1 WCAG AAA contrast with #FFFFFF */
+  --accent-vivid: #2F4FA8;          /* Mid-blue decorative borders & icons */
+  --accent-soft: #E6ECFA;           /* Soft accent surface (#021245 text = 15.10:1) */
+  --accent-border: #647FCF;         /* 3.10:1+ UI border across cream, white & soft tint */
+
+  --mint-surface: #E2F6EF;          /* Healthcare soft mint secondary surface */
+  --mint-raised: #C8EFE3;           /* Raised/selected mint surface */
+  --mint-border: #9CDACA;
+  --mint-ink: #134237;              /* 10.01:1 WCAG AAA ink on soft mint */
+
+  --ink-primary: #1E2420;           /* 14.79:1 on cream, 15.81:1 on white */
+  --ink-body: #363D38;              /* 10.8:1 on cream/white */
+  --ink-muted: #575C58;             /* 6.2:1+ on cream/white */
+
+  --border-control: #8C857B;        /* 3.41:1+ WCAG 1.4.11 UI border contrast */
+  --border-subtle: #E6DFD5;
+
+  /* ── Typography ── */
+  --font-display: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  /* ── Radii & Spacing ── */
+  --radius-control: 0.75rem;        /* 12px */
+  --radius-card: 1.25rem;           /* 20px */
+  --radius-card-lg: 1.5rem;         /* 24px */
+  --space-step: 1.25rem;            /* 20px base step */
+  --max-content: 1120px;
+
+  /* ── Touch Targets (40px desktop / 44px mobile) ── */
+  --target-size: 40px;
+}
+
+@media (pointer: coarse), (max-width: 639px) {
+  :root {
+    --target-size: 44px;
   }
 }
 
-/* Glass & subtle styling */
+@layer base {
+  html {
+    font-size: 16px;
+    scroll-padding-top: 4.5rem;
+    scroll-padding-bottom: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  body {
+    background-color: var(--bg-cream);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 0.875rem; /* 14px body floor */
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    overflow-wrap: break-word;
+  }
+
+  .font-display {
+    font-family: var(--font-display);
+    font-weight: 600;
+  }
+
+  .font-sans {
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, .font-display {
+    font-weight: 600;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+
+  p, li {
+    text-wrap: pretty;
+  }
+
+  :where(a, code) {
+    overflow-wrap: anywhere;
+  }
+
+  img, video {
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  /* High-contrast accessible focus ring */
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 3px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  /* Form controls: 16px floor on mobile prevents iOS auto-zoom, 14px on desktop */
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 1em);
+    }
+  }
+
+  /* Custom warm scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--bg-cream);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #CFC7BA;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--ink-muted);
+  }
+
+  button svg,
+  a svg,
+  .btn svg,
+  [role="button"] svg {
+    display: inline-block;
+    vertical-align: middle;
+    flex-shrink: 0;
+  }
+}
+
+@layer utilities {
+  .visually-hidden {
+    position: absolute;
+    clip-path: inset(50%);
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    border: 0;
+    white-space: nowrap;
+  }
+
+  .safe-bottom-bar {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    padding-left: max(1rem, env(safe-area-inset-left, 0px));
+    padding-right: max(1rem, env(safe-area-inset-right, 0px));
+  }
+}
+
+/* ── Warm Skeleton Shimmer ── */
+@keyframes ds-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.ds-skeleton {
+  background: linear-gradient(
+    90deg,
+    #EDE6DA 25%,
+    #F6F1E9 50%,
+    #EDE6DA 75%
+  );
+  background-size: 200% 100%;
+  animation: ds-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-skeleton {
+    animation: none;
+    background: #EDE6DA;
+  }
+}
+
+/* ── Shared legacy component helper classes mapped to Healthcare Design System tokens ── */
 .canto-card {
-  background-color: #FFFFFF;
-  border: 1px solid #E5ECEB;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  background-color: var(--bg-surface-white);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.375rem; /* 22px */
+  box-shadow: 0 1px 3px 0 rgba(30, 36, 32, 0.03), 0 6px 20px -6px rgba(30, 36, 32, 0.05);
+  transition: border-color 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .canto-card:hover {
-  border-color: #CCDCDA;
+  border-color: #D8CFC2;
 }
 
 .canto-input {
-  background-color: #FFFFFF;
-  border: 1px solid #E5ECEB;
-  color: #193638;
+  background-color: var(--bg-surface-white);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  color: var(--ink-primary);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .canto-input:focus {
   outline: none;
-  border-color: #0D817C;
-  box-shadow: 0 0 0 3px rgba(13, 129, 124, 0.12);
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px rgba(2, 18, 69, 0.10);
 }

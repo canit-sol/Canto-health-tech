@@ -1,6 +1,6 @@
 import React from 'react';
 import { Clock, Mail, Phone } from 'lucide-react';
-import { DSCard } from '../design-system';
+import { DSCard, DSSectionLabel } from '../design-system';
 
 interface HospitalComingSoonProps {
   hospitalName?: string | null;
@@ -9,6 +9,9 @@ interface HospitalComingSoonProps {
   contactPhone?: string | null;
   contactEmail?: string | null;
 }
+
+const isSafeLogoUrl = (url?: string | null) =>
+  Boolean(url && (url.startsWith('https://') || url.startsWith('/api/catalyst/public/flow/media/')));
 
 /**
  * Clean unpublished placeholder displayed across all public hospital URLs
@@ -23,47 +26,47 @@ export const HospitalComingSoon: React.FC<HospitalComingSoonProps> = ({
 }) => {
   return (
     <div className="min-h-screen bg-cream text-ink font-sans flex items-center justify-center p-4 sm:p-6">
-      <DSCard surface="white" padding="lg" className="w-full max-w-[460px] text-center space-y-4 rounded-[22px]">
-        {logoUrl && logoUrl.startsWith('https://') ? (
+      <DSCard surface="white" padding="lg" className="w-full max-w-[480px] text-center space-y-5">
+        {isSafeLogoUrl(logoUrl) ? (
           <img
-            src={logoUrl}
+            src={logoUrl!}
             alt={hospitalName || 'Hospital logo'}
-            className="w-12 h-12 rounded-xl object-cover border border-ink-divider mx-auto"
+            className="w-12 h-12 rounded-xl object-cover border border-ink-divider mx-auto bg-white"
           />
         ) : (
           <div
-            className="w-12 h-12 rounded-xl bg-cream-100 border border-ink-divider flex items-center justify-center mx-auto text-ink"
+            className="w-12 h-12 rounded-xl bg-accent-soft border border-accent-border/40 flex items-center justify-center mx-auto text-accent"
             aria-hidden="true"
           >
             <Clock className="w-5 h-5" />
           </div>
         )}
 
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {hospitalName && (
-            <p className="text-sm font-medium text-ink-muted">
+            <DSSectionLabel>
               {hospitalName}{city ? ` · ${city}` : ''}
-            </p>
+            </DSSectionLabel>
           )}
-          <h1 className="font-display font-semibold text-ds-h2 text-ink">
-            Coming soon
+          <h1 className="font-display font-semibold text-ds-h1 text-ink tracking-[-0.02em]">
+            Coming Soon
           </h1>
-          <p className="text-sm text-ink-body leading-relaxed">
-            This hospital page is currently being prepared. Online appointment booking will be available here shortly.
+          <p className="text-sm text-ink-muted leading-relaxed">
+            This hospital page is currently being prepared. Online appointment booking will open here shortly.
           </p>
         </div>
 
         {(contactPhone || contactEmail) && (
-          <div className="pt-3 border-t border-ink-divider flex flex-col items-center gap-1.5 text-xs text-ink-body">
+          <div className="pt-4 border-t border-ink-divider flex flex-col sm:flex-row items-center justify-center gap-3 text-sm text-ink-body">
             {contactPhone && (
-              <a href={`tel:${contactPhone}`} className="inline-flex items-center gap-1.5 hover:underline">
-                <Phone className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+              <a href={`tel:${contactPhone}`} className="inline-flex items-center gap-1.5 hover:text-accent hover:underline font-medium">
+                <Phone className="w-4 h-4 text-ink-muted" aria-hidden="true" />
                 <span>{contactPhone}</span>
               </a>
             )}
             {contactEmail && (
-              <a href={`mailto:${contactEmail}`} className="inline-flex items-center gap-1.5 hover:underline">
-                <Mail className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
+              <a href={`mailto:${contactEmail}`} className="inline-flex items-center gap-1.5 hover:text-accent hover:underline font-medium">
+                <Mail className="w-4 h-4 text-ink-muted" aria-hidden="true" />
                 <span>{contactEmail}</span>
               </a>
             )}
