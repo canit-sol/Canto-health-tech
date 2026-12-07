@@ -622,26 +622,18 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [docSpecialityFormIds, setDocSpecialityFormIds] = useState<(number | string)[]>([]);
   const [isSavingDocSpecs, setIsSavingDocSpecs] = useState(false);
 
-  // Add Doctor Modal
+  // Add Doctor Modal (Single-Hospital Ownership: register doctor exclusively into this hospital)
   const [isAddDoctorOpen, setIsAddDoctorOpen] = useState(false);
-  const [addDoctorMode, setAddDoctorMode] = useState<'existing' | 'new'>('existing');
-  const [availableDoctors, setAvailableDoctors] = useState<any[]>([]);
-  const [isLoadingAvailableDoctors, setIsLoadingAvailableDoctors] = useState(false);
-  const [selectedExistingDoctorId, setSelectedExistingDoctorId] = useState<number | string>('');
-  const [existingDocSearch, setExistingDocSearch] = useState('');
-  const [affiliateBranchId, setAffiliateBranchId] = useState<number | string>('');
-  const [affiliateFee, setAffiliateFee] = useState(1000);
-  const [affiliateDesignation, setAffiliateDesignation] = useState('Consultant Specialist');
-  const [affiliateDays, setAffiliateDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
-  const [isSubmittingAffiliation, setIsSubmittingAffiliation] = useState(false);
   const [newDocName, setNewDocName] = useState('');
   const [newDocEmail, setNewDocEmail] = useState('');
   const [newDocPhone, setNewDocPhone] = useState('');
+  const [newDocLicense, setNewDocLicense] = useState('');
   const [newDocQual, setNewDocQual] = useState('');
   const [newDocDesignation, setNewDocDesignation] = useState('Consultant');
   const [newDocExp, setNewDocExp] = useState(8);
   const [newDocFee, setNewDocFee] = useState(1000);
   const [newDocDept, setNewDocDept] = useState(1);
+  const [newDocSpecId, setNewDocSpecId] = useState('');
   const [newDocBranchId, setNewDocBranchId] = useState<number | string>('');
   const [newDocDays, setNewDocDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
   const [newDocStartTime, setNewDocStartTime] = useState('09:00');
@@ -668,9 +660,102 @@ export const HospitalAdminDashboard: React.FC = () => {
 
     setIsSubmittingDoctor(true);
     const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) return;
+    if (!hospId) {
+      setIsSubmittingDoctor(false);
+      return;
+    }
 
     try {
+      const isCatalystNumeric = /^\d+$/.test(String(hospId));
+      if (!isCatalystNumeric) {
+        const cleanName = newDocName.trim().replace(/^Dr\.?\s+/i, '');
+        const parts = cleanName.split(/\s+/).filter(Boolean);
+        const firstName = parts[0] || 'Doctor';
+        const lastName = parts.slice(1).join(' ') || 'Specialist';
+        const targetBranchId = String(newDocBranchId || branches[0]?.ROWID || branches[0]?.id || '');
+        const targetSpecId = String(newDocSpecId || specialitiesCatalog[0]?.id || '');
+        const licenseNo =
+          newDocLicense.trim() || `KMC-${Math.floor(10000 + Math.random() * 90000)}`;
+
+        const res = await fetch(apiUrl('/api/doctors'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${session.token}`,
+          },
+          body: JSON.stringify({
+            first_name: firstName,
+            last_name: lastName,
+            email: newDocEmail.trim(),
+            phone: newDocPhone.trim() || '+91 98000 00000',
+            medical_license_number: licenseNo,
+            qualification: newDocQual.trim(),
+            experience_years: Number(newDocExp) || 5,
+            consultation_fee: Number(newDocFee) || 1000,
+            hospital_id: String(hospId),
+            branch_id: targetBranchId || undefined,
+            speciality_ids: targetSpecId ? [targetSpecId] : undefined,
+          }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || 'Failed to register specialist doctor.');
+        }
+
+        const createdData = await res.json().catch(() => ({}));
+        const createdDocId = createdData?.doctor?.id;
+        if (createdDocId && newDocDays.length > 0) {
+          const dayMap: Record<string, number> = {
+            Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+          };
+          const docDetailRes = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(createdDocId))}`), {
+            headers: { Authorization: `Bearer ${session.token}` },
+          }).catch(() => null);
+          if (docDetailRes?.ok) {
+            const docDetail = await docDetailRes.json().catch(() => ({}));
+            const assignId = docDetail?.assignments?.[0]?.id;
+            if (assignId) {
+              for (const dayName of newDocDays) {
+                const dow = dayMap[dayName];
+                if (dow === undefined) continue;
+                await fetch(apiUrl('/api/schedules/rules'), {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${session.token}`,
+                  },
+                  body: JSON.stringify({
+                    doctor_assignment_id: assignId,
+                    day_of_week: dow,
+                    session_type: 'morning',
+                    start_time: newDocStartTime || '09:00',
+                    end_time: newDocEndTime || '17:00',
+                    slot_duration_minutes: 20,
+                    is_active: true,
+                  }),
+                }).catch(() => {});
+              }
+            }
+          }
+        }
+
+        showToast({
+          type: 'success',
+          title: 'Doctor Added',
+          message: `${newDocName} successfully added to hospital practice roster.`,
+        });
+
+        setIsAddDoctorOpen(false);
+        setNewDocName('');
+        setNewDocEmail('');
+        setNewDocPhone('');
+        setNewDocLicense('');
+        setNewDocQual('');
+        fetchDashboardData();
+        return;
+      }
+
       const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/doctors/${hospId}`), {
         method: 'POST',
         headers: {
@@ -708,6 +793,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       setNewDocName('');
       setNewDocEmail('');
       setNewDocPhone('');
+      setNewDocLicense('');
       setNewDocQual('');
       fetchDashboardData();
     } catch (err: any) {
@@ -718,92 +804,6 @@ export const HospitalAdminDashboard: React.FC = () => {
       });
     } finally {
       setIsSubmittingDoctor(false);
-    }
-  };
-
-  // Fetch available platform doctors when modal opens or mode changes
-  const fetchAvailableDoctors = async () => {
-    if (!session?.token) return;
-    setIsLoadingAvailableDoctors(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) return;
-    try {
-      const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/available-doctors?hospital_id=${hospId}`), {
-        headers: { 'Authorization': `Bearer ${session.token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setAvailableDoctors(data.doctors || []);
-      }
-    } catch (e) {
-      console.error('Failed to load available doctors', e);
-    } finally {
-      setIsLoadingAvailableDoctors(false);
-    }
-  };
-
-  useEffect(() => {
-    if (isAddDoctorOpen && addDoctorMode === 'existing') {
-      fetchAvailableDoctors();
-    }
-  }, [isAddDoctorOpen, addDoctorMode]);
-
-  // Affiliate Existing Doctor Handler
-  const handleAffiliateDoctor = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!session?.token || !selectedExistingDoctorId || !affiliateBranchId) {
-      showToast({
-        type: 'error',
-        title: 'Missing Required Fields',
-        message: 'Please select both a doctor and a branch to affiliate.'
-      });
-      return;
-    }
-
-    setIsSubmittingAffiliation(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) return;
-
-    try {
-      const res = await fetch(apiUrl('/api/catalyst/hospital-admin/affiliate-doctor'), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.token}`
-        },
-        body: JSON.stringify({
-          hospital_id: Number(hospId),
-          doctor_id: Number(selectedExistingDoctorId),
-          branch_id: Number(affiliateBranchId),
-          consultation_fee: Number(affiliateFee),
-          designation: affiliateDesignation,
-          working_days: affiliateDays
-        })
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to affiliate doctor to hospital.');
-      }
-
-      const selDoc = availableDoctors.find(d => String(d.id || d.doctor_rowid) === String(selectedExistingDoctorId));
-      showToast({
-        type: 'success',
-        title: 'Doctor Affiliated',
-        message: `${selDoc?.name || 'Doctor'} has been successfully affiliated with your hospital branch.`
-      });
-
-      setIsAddDoctorOpen(false);
-      setSelectedExistingDoctorId('');
-      fetchDashboardData();
-    } catch (err: any) {
-      showToast({
-        type: 'error',
-        title: 'Affiliation Error',
-        message: err.message || 'Could not affiliate doctor.'
-      });
-    } finally {
-      setIsSubmittingAffiliation(false);
     }
   };
 
@@ -3548,6 +3548,8 @@ export const HospitalAdminDashboard: React.FC = () => {
               onChange={(e) => setEditSlotDuration(Number(e.target.value))}
               className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
             >
+              <option value={5}>5 Minutes (Quick follow-up)</option>
+              <option value={10}>10 Minutes (Brief consultation)</option>
               <option value={15}>15 Minutes (High volume follow-ups)</option>
               <option value={20}>20 Minutes (Standard clinical check)</option>
               <option value={30}>30 Minutes (Comprehensive consultation - Recommended)</option>
@@ -3577,233 +3579,28 @@ export const HospitalAdminDashboard: React.FC = () => {
       </Modal>
 
       {/* ============================================================== */}
-      {/* MODAL 5: ADD SPECIALIST DOCTOR                                 */}
+      {/* MODAL 5: REGISTER SPECIALIST DOCTOR (Single-Hospital Ownership) */}
       {/* ============================================================== */}
       <Modal
         isOpen={isAddDoctorOpen}
         onClose={() => setIsAddDoctorOpen(false)}
-        title={addDoctorMode === 'existing' ? "Add Doctor to Hospital" : "Register New Specialist Doctor"}
-        subtitle={`Assign a board-certified physician to ${currentHospital.name}`}
+        title="Register New Specialist Doctor"
+        subtitle={`Add a board-certified physician exclusively to ${currentHospital.name}`}
         maxWidth="lg"
       >
         <div className="space-y-4">
-          {/* Mode Switcher Tabs */}
-          <div className="flex border-b border-[#E2E8F0]">
-            <button
-              type="button"
-              onClick={() => setAddDoctorMode('existing')}
-              className={`pb-2.5 px-4 text-xs font-bold transition-colors border-b-2 ${
-                addDoctorMode === 'existing'
-                  ? 'border-[#0D817C] text-[#0D817C]'
-                  : 'border-transparent text-[#667A7B] hover:text-[#193638]'
-              }`}
-            >
-              Add Existing Doctor (Multi-Hospital)
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddDoctorMode('new')}
-              className={`pb-2.5 px-4 text-xs font-bold transition-colors border-b-2 ${
-                addDoctorMode === 'new'
-                  ? 'border-[#0D817C] text-[#0D817C]'
-                  : 'border-transparent text-[#667A7B] hover:text-[#193638]'
-              }`}
-            >
-              Register New Doctor
-            </button>
+          <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900 flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Dedicated Hospital Roster:</span>
+              <p className="text-[11px] text-teal-800 mt-0.5">
+                Each doctor belongs exclusively to {currentHospital.name}. After registration, use Edit Profile to assign them across multiple specialities and branches within your hospital.
+              </p>
+            </div>
           </div>
 
-          {/* TAB 1: ADD EXISTING DOCTOR */}
-          {addDoctorMode === 'existing' && (
-            <form onSubmit={handleAffiliateDoctor} className="space-y-4 text-xs">
-              <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900 flex items-start gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
-                <div>
-                  <span className="font-bold">Unified Doctor Identity:</span>
-                  <p className="text-[11px] text-teal-800 mt-0.5">
-                    CANTO maintains ONE central doctor profile across all hospitals. Select an existing doctor below to assign them to your hospital branches without creating duplicate records.
-                  </p>
-                </div>
-              </div>
-
-              {/* Doctor Search & Selector */}
-              <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Search Platform Doctors</label>
-                <div className="relative mb-2">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-[#667A7B]" />
-                  <input
-                    type="text"
-                    value={existingDocSearch}
-                    onChange={(e) => setExistingDocSearch(e.target.value)}
-                    placeholder="Search by name, email, or speciality..."
-                    className="w-full pl-9 pr-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-
-                {isLoadingAvailableDoctors ? (
-                  <div className="p-6 text-center text-xs text-[#667A7B] flex items-center justify-center gap-2">
-                    <RefreshCw className="w-4 h-4 animate-spin text-[#0D817C]" />
-                    <span>Loading registered platform doctors...</span>
-                  </div>
-                ) : (
-                  <div className="max-h-48 overflow-y-auto border border-[#CCDCDA] rounded-xl p-2 space-y-1.5 bg-[#F8FAFA]">
-                    {availableDoctors
-                      .filter(d => {
-                        if (!existingDocSearch.trim()) return true;
-                        const q = existingDocSearch.toLowerCase();
-                        const spec = (d.speciality || d.primary_speciality || '').toLowerCase();
-                        return (
-                          (d.name && d.name.toLowerCase().includes(q)) ||
-                          (d.email && d.email.toLowerCase().includes(q)) ||
-                          spec.includes(q)
-                        );
-                      })
-                      .map(d => {
-                        const docId = d.id || d.doctor_rowid;
-                        const isSelected = String(selectedExistingDoctorId) === String(docId);
-                        const spec = d.speciality || d.primary_speciality || 'Specialist';
-                        const isAffiliated = d.is_affiliated_with_hospital || d.is_affiliated_with_current_hospital;
-                        return (
-                          <div
-                            key={docId}
-                            onClick={() => {
-                              setSelectedExistingDoctorId(docId);
-                              if (d.designation) setAffiliateDesignation(d.designation);
-                            }}
-                            className={`p-2.5 rounded-lg border cursor-pointer transition-colors flex items-center justify-between ${
-                              isSelected
-                                ? 'bg-white border-[#0D817C] shadow-xs'
-                                : 'bg-white border-[#E2E8F0] hover:border-[#CCDCDA]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2.5">
-                              <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                                isSelected ? 'border-[#0D817C] bg-[#0D817C]' : 'border-gray-300'
-                              }`}>
-                                {isSelected && <span className="w-1.5 h-1.5 bg-white rounded-full" />}
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-bold text-[#193638] text-xs">{d.name}</span>
-                                  <span className="text-[10px] px-1.5 py-0.2 bg-[#E6F3F2] text-[#0D817C] font-semibold rounded">
-                                    {spec}
-                                  </span>
-                                </div>
-                                <p className="text-[10px] text-[#667A7B] mt-0.5">
-                                  {d.designation || 'Specialist'} &bull; {d.email}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5">
-                              {isAffiliated && (
-                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                                  In Your Roster
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                )}
-              </div>
-
-              {/* Assignment details for selected doctor */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2E8F0]">
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Target Hospital Branch *</label>
-                  <select
-                    required
-                    value={affiliateBranchId}
-                    onChange={(e) => setAffiliateBranchId(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  >
-                    <option value="">-- Select Branch --</option>
-                    {branches.map((b: any) => (
-                      <option key={b.ROWID || b.id} value={b.ROWID || b.id}>
-                        {b.branch_name || b.name} ({b.city || 'Bengaluru'})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Branch Designation</label>
-                  <input
-                    type="text"
-                    value={affiliateDesignation}
-                    onChange={(e) => setAffiliateDesignation(e.target.value)}
-                    placeholder="e.g. Senior Visiting Consultant"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹) *</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    required
-                    value={affiliateFee}
-                    onChange={(e) => setAffiliateFee(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-bold text-[#193638]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Working Days</label>
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-                      <button
-                        key={day}
-                        type="button"
-                        onClick={() => {
-                          if (affiliateDays.includes(day)) {
-                            setAffiliateDays(affiliateDays.filter(d => d !== day));
-                          } else {
-                            setAffiliateDays([...affiliateDays, day]);
-                          }
-                        }}
-                        className={`px-2.5 py-1 rounded text-xs font-semibold border transition-colors ${
-                          affiliateDays.includes(day)
-                            ? 'bg-[#0D817C] text-white border-[#0D817C]'
-                            : 'bg-white text-[#526667] border-[#CCDCDA]'
-                        }`}
-                      >
-                        {day}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
-                <button
-                  type="button"
-                  onClick={() => setIsAddDoctorOpen(false)}
-                  className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingAffiliation || !selectedExistingDoctorId || !affiliateBranchId}
-                  className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
-                >
-                  {isSubmittingAffiliation && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Affiliate Doctor to Branch</span>
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* TAB 2: REGISTER NEW DOCTOR */}
-          {addDoctorMode === 'new' && (
-            <form onSubmit={handleAddDoctor} className="space-y-4 text-xs">
+          <form onSubmit={handleAddDoctor} className="space-y-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="font-bold text-[#667A7B] block mb-1">Doctor Full Name *</label>
                 <input
@@ -3815,45 +3612,70 @@ export const HospitalAdminDashboard: React.FC = () => {
                   className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
                 />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={newDocEmail}
-                    onChange={(e) => setNewDocEmail(e.target.value)}
-                    placeholder="dr.selvaraj@hospital.in"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Phone Number</label>
-                  <input
-                    type="tel"
-                    value={newDocPhone}
-                    onChange={(e) => setNewDocPhone(e.target.value)}
-                    placeholder="+91 98450 11223"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Designation</label>
+                <label className="font-bold text-[#667A7B] block mb-1">Medical License / Reg. No. *</label>
                 <input
                   type="text"
-                  value={newDocDesignation}
-                  onChange={(e) => setNewDocDesignation(e.target.value)}
-                  placeholder="e.g. Senior Consultant Surgical Oncology"
+                  required
+                  value={newDocLicense}
+                  onChange={(e) => setNewDocLicense(e.target.value)}
+                  placeholder="e.g. KMC-54321"
                   className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
                 />
               </div>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Department / Specialty *</label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1">Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  value={newDocEmail}
+                  onChange={(e) => setNewDocEmail(e.target.value)}
+                  placeholder="dr.selvaraj@hospital.in"
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1">Phone Number</label>
+                <input
+                  type="tel"
+                  value={newDocPhone}
+                  onChange={(e) => setNewDocPhone(e.target.value)}
+                  placeholder="+91 98450 11223"
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="font-bold text-[#667A7B] block mb-1">Designation</label>
+              <input
+                type="text"
+                value={newDocDesignation}
+                onChange={(e) => setNewDocDesignation(e.target.value)}
+                placeholder="e.g. Senior Consultant Surgical Oncology"
+                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1">Primary Speciality *</label>
+                {specialitiesCatalog.length > 0 && !/^\d+$/.test(String(currentHospital?.id || '')) ? (
+                  <select
+                    value={newDocSpecId || specialitiesCatalog[0]?.id || ''}
+                    onChange={(e) => setNewDocSpecId(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  >
+                    {specialitiesCatalog.map((sp: any) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
                   <select
                     value={newDocDept}
                     onChange={(e) => setNewDocDept(Number(e.target.value))}
@@ -3865,99 +3687,98 @@ export const HospitalAdminDashboard: React.FC = () => {
                       </option>
                     ))}
                   </select>
-                </div>
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Assigned Hospital Branch</label>
-                  <select
-                    value={newDocBranchId}
-                    onChange={(e) => setNewDocBranchId(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  >
-                    <option value="">Default Main Branch</option>
-                    {branches.map((b: any) => (
-                      <option key={b.ROWID || b.id} value={b.ROWID || b.id}>
-                        {b.branch_name || b.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                )}
               </div>
-
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Qualifications *</label>
+                <label className="font-bold text-[#667A7B] block mb-1">Assigned Hospital Branch</label>
+                <select
+                  value={newDocBranchId}
+                  onChange={(e) => setNewDocBranchId(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                >
+                  {branches.map((b: any) => (
+                    <option key={b.ROWID || b.id} value={b.ROWID || b.id}>
+                      {b.branch_name || b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="font-bold text-[#667A7B] block mb-1">Qualifications *</label>
+              <input
+                type="text"
+                required
+                value={newDocQual}
+                onChange={(e) => setNewDocQual(e.target.value)}
+                placeholder="e.g. MBBS, MD (Cardiology), DM, FRCS"
+                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="font-bold text-[#667A7B] block mb-1">Experience (Years)</label>
                 <input
-                  type="text"
-                  required
-                  value={newDocQual}
-                  onChange={(e) => setNewDocQual(e.target.value)}
-                  placeholder="e.g. MBBS, MD (Cardiology), DM, FRCS"
+                  type="number"
+                  min="1"
+                  value={newDocExp}
+                  onChange={(e) => setNewDocExp(Number(e.target.value))}
                   className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
                 />
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Experience (Years)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    value={newDocExp}
-                    onChange={(e) => setNewDocExp(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    value={newDocFee}
-                    onChange={(e) => setNewDocFee(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Practice Days</label>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-                    <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newDocDays.includes(day)}
-                        onChange={(e) => {
-                          if (e.target.checked) setNewDocDays([...newDocDays, day]);
-                          else setNewDocDays(newDocDays.filter(d => d !== day));
-                        }}
-                        className="rounded text-[#0D817C] focus:ring-[#0D817C]"
-                      />
-                      <span>{day}</span>
-                    </label>
-                  ))}
-                </div>
+                <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="50"
+                  value={newDocFee}
+                  onChange={(e) => setNewDocFee(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                />
               </div>
+            </div>
 
-              <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
-                <button
-                  type="button"
-                  onClick={() => setIsAddDoctorOpen(false)}
-                  className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmittingDoctor}
-                  className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
-                >
-                  {isSubmittingDoctor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Save Specialist</span>
-                </button>
+            <div>
+              <label className="font-bold text-[#667A7B] block mb-1">Practice Days</label>
+              <div className="flex flex-wrap gap-2 pt-1">
+                {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
+                  <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newDocDays.includes(day)}
+                      onChange={(e) => {
+                        if (e.target.checked) setNewDocDays([...newDocDays, day]);
+                        else setNewDocDays(newDocDays.filter(d => d !== day));
+                      }}
+                      className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                    />
+                    <span>{day}</span>
+                  </label>
+                ))}
               </div>
-            </form>
-          )}
+            </div>
+
+            <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+              <button
+                type="button"
+                onClick={() => setIsAddDoctorOpen(false)}
+                className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingDoctor}
+                className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              >
+                {isSubmittingDoctor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>Save Specialist</span>
+              </button>
+            </div>
+          </form>
         </div>
       </Modal>
 

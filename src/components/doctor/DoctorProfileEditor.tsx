@@ -18,11 +18,8 @@ import { HospitalAdminSession } from '../../types/database';
 export type EditorTab = 
   | 'personal'
   | 'qualifications'
-  | 'specialities'
   | 'clinical'
   | 'affiliations'
-  | 'schedule'
-  | 'consultation'
   | 'public_profile';
 
 export interface DoctorProfileEditorProps {
@@ -527,45 +524,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         }
       }
 
-      // Format updated sessions for current selected branch
-      const currentSessions: any[] = [];
-      if (hasMorningSession) {
-        currentSessions.push({
-          session: 'morning',
-          start_time: morningStart,
-          end_time: morningEnd,
-          slot_duration: Number(slotDuration)
-        });
-      }
-      if (hasEveningSession) {
-        currentSessions.push({
-          session: 'evening',
-          start_time: eveningStart,
-          end_time: eveningEnd,
-          slot_duration: Number(slotDuration)
-        });
-      }
-
-      // Sync current branch schedule state back into affiliations before save only if in schedule tab
-      let finalAffiliations = affiliations;
-      if (activeTab === 'schedule' && selectedBranchId) {
-        finalAffiliations = affiliations.map(h => ({
-          ...h,
-          branches: h.branches.map(b => {
-            if (String(b.branch_id) === String(selectedBranchId)) {
-              return {
-                ...b,
-                working_days: activeWorkingDays,
-                slot_duration: Number(slotDuration),
-                break_start_time: breakStart,
-                break_end_time: breakEnd,
-                sessions: currentSessions
-              };
-            }
-            return b;
-          })
-        }));
-      }
+      // Sync affiliations directly (per-branch schedules live inside Affiliations)
+      const finalAffiliations = affiliations;
 
       // Filter affiliations for scoped hospital if Hospital Admin
       const targetAffiliations = permissions.scoped_hospital_id
@@ -671,11 +631,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   const navItems = [
     { id: 'personal', label: 'Personal Profile', icon: Stethoscope },
     { id: 'qualifications', label: 'Qualifications & Credentialing', icon: Award },
-    { id: 'specialities', label: 'Specialities & Clinical Focus', icon: Heart },
-    { id: 'clinical', label: 'Clinical Biography & Expertise', icon: FileText },
+    { id: 'clinical', label: 'Clinical Biography & Specialities', icon: FileText },
     { id: 'affiliations', label: 'Hospital & Branch Affiliations', icon: Building2 },
-    { id: 'schedule', label: 'Branch Schedule & Timings', icon: Calendar },
-    { id: 'consultation', label: 'Consultation & Follow-up Rules', icon: Clock },
     { id: 'public_profile', label: 'Public Profile & Media Embeds', icon: Globe },
   ];
 
@@ -1283,84 +1240,73 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             </div>
           )}
 
-          {/* SECTION C: Specialities & Clinical Focus */}
-          {activeTab === 'specialities' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
-              <div>
-                <h2 className="text-lg font-bold text-[#193638]">Specialities &amp; Clinical Focus</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
-                  Designate the primary speciality for directory listings, plus secondary clinical disciplines.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#193638] mb-1">Primary Speciality</label>
-                <select
-                  value={primarySpecId || ''}
-                  onChange={e => {
-                    const sid = Number(e.target.value);
-                    setPrimarySpecId(sid);
-                    const match = availableSpecialities.find(s => s.speciality_id === sid);
-                    if (match) setPrimarySpecName(match.name);
-                    markDirty();
-                  }}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-semibold text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
-                >
-                  <option value="">Select Primary Speciality...</option>
-                  {availableSpecialities.map(sp => (
-                    <option key={sp.speciality_id} value={sp.speciality_id}>
-                      {sp.name}
-                    </option>
-                  ))}
-                </select>
-                <p className="text-[10px] text-[#667A7B] mt-1">
-                  The doctor will be primarily listed under this department across patient search filters.
-                </p>
-              </div>
-
-              {/* Additional Specialities Checklist */}
-              <div>
-                <label className="block text-xs font-bold text-[#193638] mb-2">Additional Specialities &amp; Cross-Disciplines</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                  {availableSpecialities
-                    .filter(sp => sp.speciality_id !== primarySpecId)
-                    .map(sp => {
-                      const isSelected = additionalSpecs.some(s => s.speciality_id === sp.speciality_id);
-                      return (
-                        <div
-                          key={sp.speciality_id}
-                          onClick={() => {
-                            if (isSelected) {
-                              setAdditionalSpecs(additionalSpecs.filter(s => s.speciality_id !== sp.speciality_id));
-                            } else {
-                              setAdditionalSpecs([...additionalSpecs, { speciality_id: sp.speciality_id, name: sp.name }]);
-                            }
-                            markDirty();
-                          }}
-                          className={`p-3 rounded-xl border text-xs font-semibold cursor-pointer flex items-center justify-between transition-colors ${
-                            isSelected
-                              ? 'bg-[#E6F3F2] border-[#0D817C] text-[#0D817C]'
-                              : 'bg-white border-[#E2E8F0] text-[#526667] hover:border-[#CCDCDA]'
-                          }`}
-                        >
-                          <span>{sp.name}</span>
-                          {isSelected && <Check className="w-4 h-4 text-[#0D817C]" />}
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION D: Clinical Biography & Expertise */}
+          {/* SECTION C+D: Clinical Biography, Specialities & Expertise */}
           {activeTab === 'clinical' && (
             <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-[#193638]">Clinical Biography &amp; Practice Details</h2>
+                <h2 className="text-lg font-bold text-[#193638]">Clinical Biography, Specialities &amp; Practice Details</h2>
                 <p className="text-xs text-[#667A7B] mt-0.5">
-                  Patient-facing introductory bio, clinical training background, languages spoken, and diagnostic tags.
+                  Primary and secondary clinical disciplines, patient-facing bio, clinical training background, and diagnostic tags.
                 </p>
+              </div>
+
+              <div className="p-4 bg-[#F8FAFA] border border-[#CCDCDA] rounded-xl space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#193638] mb-1">Primary Speciality</label>
+                  <select
+                    value={primarySpecId || ''}
+                    onChange={e => {
+                      const sid = Number(e.target.value);
+                      setPrimarySpecId(sid);
+                      const match = availableSpecialities.find(s => s.speciality_id === sid);
+                      if (match) setPrimarySpecName(match.name);
+                      markDirty();
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-lg text-xs font-semibold text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                  >
+                    <option value="">Select Primary Speciality...</option>
+                    {availableSpecialities.map(sp => (
+                      <option key={sp.speciality_id} value={sp.speciality_id}>
+                        {sp.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-[#667A7B] mt-1">
+                    The doctor will be primarily listed under this department across patient search filters.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#193638] mb-2">Additional Specialities &amp; Cross-Disciplines</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                    {availableSpecialities
+                      .filter(sp => sp.speciality_id !== primarySpecId)
+                      .map(sp => {
+                        const isSelected = additionalSpecs.some(s => s.speciality_id === sp.speciality_id);
+                        return (
+                          <div
+                            key={sp.speciality_id}
+                            onClick={() => {
+                              if (isSelected) {
+                                setAdditionalSpecs(additionalSpecs.filter(s => s.speciality_id !== sp.speciality_id));
+                              } else {
+                                setAdditionalSpecs([...additionalSpecs, { speciality_id: sp.speciality_id, name: sp.name }]);
+                              }
+                              markDirty();
+                            }}
+                            className={`p-3 rounded-xl border text-xs font-semibold cursor-pointer flex items-center justify-between transition-colors ${
+                              isSelected
+                                ? 'bg-[#E6F3F2] border-[#0D817C] text-[#0D817C]'
+                                : 'bg-white border-[#E2E8F0] text-[#526667] hover:border-[#CCDCDA]'
+                            }`}
+                          >
+                            <span>{sp.name}</span>
+                            {isSelected && <Check className="w-4 h-4 text-[#0D817C]" />}
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
               </div>
 
               <div>
@@ -1542,7 +1488,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 <div>
                   <h2 className="text-lg font-bold text-[#193638]">Hospital &amp; Branch Affiliations</h2>
                   <p className="text-xs text-[#667A7B] mt-0.5">
-                    Manage multi-hospital assignments, branch postings, and independent consultation fees and schedules per branch.
+                    Manage branch postings, consultation fees, and independent practice schedules within this hospital.
                   </p>
                 </div>
               </div>
@@ -1750,6 +1696,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                       disabled={!isEditable}
                                       className="w-full px-3 py-2 bg-white border border-[#CCDCDA] disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs text-[#193638] focus:border-[#0D817C] focus:outline-none"
                                     >
+                                      <option value={5}>5 Minutes</option>
+                                      <option value={10}>10 Minutes</option>
                                       <option value={15}>15 Minutes</option>
                                       <option value={20}>20 Minutes</option>
                                       <option value={30}>30 Minutes</option>
@@ -1964,6 +1912,66 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                     </div>
                                   </div>
                                 </div>
+
+                                {/* Row 4: Consultation & Follow-up Rules (inside each branch card) */}
+                                <div className="p-3.5 rounded-lg border bg-[#F8FAFA] border-[#E2E8F0] space-y-3">
+                                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div>
+                                      <span className="text-xs font-bold text-[#193638]">Follow-up &amp; Consultation Rules</span>
+                                      <p className="text-[11px] text-[#667A7B]">
+                                        Post-consultation complimentary review window and patient policy notes.
+                                      </p>
+                                    </div>
+                                    <label className="relative inline-flex items-center gap-2 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={followUpEligible}
+                                        disabled={!isEditable}
+                                        onChange={e => { setFollowUpEligible(e.target.checked); markDirty(); }}
+                                        className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                                      />
+                                      <span className="text-xs font-semibold text-[#193638]">Complimentary Follow-up Review</span>
+                                    </label>
+                                  </div>
+
+                                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Base Fee Fallback (₹)</label>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="50"
+                                        value={baseFee}
+                                        disabled={!isEditable}
+                                        onChange={e => { setBaseFee(Number(e.target.value)); markDirty(); }}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs font-bold text-[#193638]"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Follow-up Validity (Days)</label>
+                                      <input
+                                        type="number"
+                                        min="1"
+                                        max="60"
+                                        value={followUpDays}
+                                        disabled={!isEditable}
+                                        onChange={e => { setFollowUpDays(Number(e.target.value)); markDirty(); }}
+                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Policy Notes</label>
+                                      <input
+                                        type="text"
+                                        value={followUpPolicyNotes}
+                                        disabled={!isEditable}
+                                        onChange={e => { setFollowUpPolicyNotes(e.target.value); markDirty(); }}
+                                        placeholder="e.g. Free review within 14 days"
+                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                      />
+                                    </div>
+                                  </div>
+                                </div>
                               </div>
                             );
                           })}
@@ -1973,357 +1981,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   })}
                 </div>
               )}
-            </div>
-          )}
-
-          {/* SECTION F: Branch Practice Schedule & Timings */}
-          {activeTab === 'schedule' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
-              <div>
-                <h2 className="text-lg font-bold text-[#193638]">Branch Practice Schedule &amp; Timings</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
-                  Configure independent OPD practice days, morning and evening sessions, break windows, and slot durations.
-                </p>
-              </div>
-
-              {/* Exact Scoped Hospital Banner */}
-              {(permissions.scoped_hospital_id || permissions.scoped_hospital_name || mode === 'hospital_admin') && (
-                <div className="p-4 bg-[#E6F3F2] border border-[#A2D2CE] rounded-xl text-xs text-[#0D5B58] flex items-start gap-3 shadow-2xs">
-                  <Building2 className="w-4 h-4 text-[#0D817C] shrink-0 mt-0.5" />
-                  <span className="leading-relaxed">
-                    You are managing this doctor's assignments at{' '}
-                    <strong className="text-[#193638]">
-                      {permissions.scoped_hospital_name ||
-                        affiliations.find(h => String(h.hospital_id) === String(permissions.scoped_hospital_id))?.hospital_name ||
-                        'CANTO Central Health'}
-                    </strong>
-                    .
-                  </span>
-                </div>
-              )}
-
-              {(() => {
-                const selectedHospital = affiliations.find(h =>
-                  h.branches.some(b => String(b.branch_id) === String(selectedBranchId))
-                );
-                const isSelectedBranchEditable =
-                  permissions.can_manage_all_hospitals ||
-                  (permissions.scoped_hospital_id && selectedHospital
-                    ? String(permissions.scoped_hospital_id) === String(selectedHospital.hospital_id)
-                    : true);
-                const currentSelectedBranch = selectedHospital?.branches.find(
-                  b => String(b.branch_id) === String(selectedBranchId)
-                );
-
-                return (
-                  <>
-                    {/* Hospital Grouped Branch Selector */}
-                    <div className="space-y-3">
-                      <label className="block text-xs font-bold text-[#193638]">Select Branch to View &amp; Configure Practice Schedule</label>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        {affiliations.map(h => {
-                          const isHospManaged =
-                            permissions.can_manage_all_hospitals ||
-                            (permissions.scoped_hospital_id
-                              ? String(permissions.scoped_hospital_id) === String(h.hospital_id)
-                              : true);
-
-                          return (
-                            <div
-                              key={h.hospital_id}
-                              className="p-3.5 rounded-xl border bg-[#F8FAFA] border-[#CCDCDA] space-y-2.5"
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 truncate">
-                                  <Building2 className="w-4 h-4 text-[#0D817C] shrink-0" />
-                                  <span className="text-xs font-bold text-[#193638] truncate">{h.hospital_name}</span>
-                                </div>
-                                {isHospManaged && (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    Managing &bull; Active Access
-                                  </span>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                {h.branches.map(b => {
-                                  const isCurrent = String(selectedBranchId) === String(b.branch_id);
-                                  return (
-                                    <button
-                                      key={b.branch_id}
-                                      type="button"
-                                      onClick={() => handleSelectBranchForSchedule(b.branch_id)}
-                                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 ${
-                                        isCurrent
-                                          ? 'bg-[#193638] text-white border-[#193638] shadow-xs ring-2 ring-[#0D817C]/20'
-                                          : 'bg-white text-[#526667] border-[#CCDCDA] hover:bg-gray-50 hover:border-[#193638]'
-                                      }`}
-                                    >
-                                      <span>{b.branch_name}</span>
-                                      <span className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                                        isCurrent ? 'bg-white/20 text-white' : 'bg-gray-100 text-[#667A7B]'
-                                      }`}>
-                                        ₹{b.consultation_fee}
-                                      </span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Working Days Pills */}
-                    <div>
-                      <label className="block text-xs font-bold text-[#193638] mb-2">
-                        OPD Working Days {currentSelectedBranch ? `(${currentSelectedBranch.branch_name})` : ''}
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
-                          const isSelected = activeWorkingDays.includes(day);
-                          return (
-                            <button
-                              key={day}
-                              type="button"
-                              disabled={!isSelectedBranchEditable}
-                              onClick={() => {
-                                if (!isSelectedBranchEditable) return;
-                                if (isSelected) {
-                                  setActiveWorkingDays(activeWorkingDays.filter(d => d !== day));
-                                } else {
-                                  setActiveWorkingDays([...activeWorkingDays, day]);
-                                }
-                                markDirty();
-                              }}
-                              className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                                isSelected
-                                  ? 'bg-[#0D817C] text-white border-[#0D817C] shadow-xs'
-                                  : isSelectedBranchEditable
-                                  ? 'bg-white text-[#667A7B] border-[#CCDCDA] hover:border-[#193638]'
-                                  : 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed'
-                              }`}
-                            >
-                              {day}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Multi-Session Timing Controls */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                      {/* Morning Session */}
-                      <div className={`p-4 rounded-xl border ${hasMorningSession ? 'bg-[#F8FAFA] border-[#CCDCDA]' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
-                        <div className="flex items-center justify-between mb-3">
-                          <span className="text-xs font-bold text-[#193638] flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-[#0D817C]" />
-                            <span>Morning OPD Session</span>
-                          </span>
-                          <label className={`relative inline-flex items-center ${isSelectedBranchEditable ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
-                            <input
-                              type="checkbox"
-                              checked={hasMorningSession}
-                              disabled={!isSelectedBranchEditable}
-                              onChange={e => { setHasMorningSession(e.target.checked); markDirty(); }}
-                              className="sr-only peer"
-                            />
-                            <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0D817C]"></div>
-                          </label>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[10px] font-bold text-[#667A7B] mb-1">Start Time</label>
-                            <input
-                              type="time"
-                              value={morningStart}
-                              onChange={e => { setMorningStart(e.target.value); markDirty(); }}
-                              disabled={!isSelectedBranchEditable || !hasMorningSession}
-                              className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-[#667A7B] mb-1">End Time</label>
-                            <input
-                              type="time"
-                              value={morningEnd}
-                              onChange={e => { setMorningEnd(e.target.value); markDirty(); }}
-                              disabled={!isSelectedBranchEditable || !hasMorningSession}
-                              className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Evening Session */}
-                      <div className={`p-4 rounded-xl border ${hasEveningSession ? 'bg-[#F8FAFA] border-[#CCDCDA]' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
-                        <div className="flex items-center justify-between mb-3">
-                          <span className="text-xs font-bold text-[#193638] flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-[#0D817C]" />
-                            <span>Evening OPD Session</span>
-                          </span>
-                          <label className={`relative inline-flex items-center ${isSelectedBranchEditable ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
-                            <input
-                              type="checkbox"
-                              checked={hasEveningSession}
-                              disabled={!isSelectedBranchEditable}
-                              onChange={e => { setHasEveningSession(e.target.checked); markDirty(); }}
-                              className="sr-only peer"
-                            />
-                            <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#0D817C]"></div>
-                          </label>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[10px] font-bold text-[#667A7B] mb-1">Start Time</label>
-                            <input
-                              type="time"
-                              value={eveningStart}
-                              onChange={e => { setEveningStart(e.target.value); markDirty(); }}
-                              disabled={!isSelectedBranchEditable || !hasEveningSession}
-                              className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-[#667A7B] mb-1">End Time</label>
-                            <input
-                              type="time"
-                              value={eveningEnd}
-                              onChange={e => { setEveningEnd(e.target.value); markDirty(); }}
-                              disabled={!isSelectedBranchEditable || !hasEveningSession}
-                              className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Slot Duration & Lunch Break */}
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-5 p-4 bg-[#F8FAFA] border border-[#CCDCDA] rounded-xl">
-                      <div>
-                        <label className="block text-xs font-bold text-[#193638] mb-1">Appointment Slot Duration</label>
-                        <select
-                          value={slotDuration}
-                          disabled={!isSelectedBranchEditable}
-                          onChange={e => { setSlotDuration(Number(e.target.value)); markDirty(); }}
-                          className="w-full px-3 py-2 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
-                        >
-                          <option value={15}>15 Minutes per patient</option>
-                          <option value={20}>20 Minutes per patient</option>
-                          <option value={30}>30 Minutes per patient</option>
-                          <option value={45}>45 Minutes per patient</option>
-                          <option value={60}>60 Minutes per patient</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-[#193638] mb-1">OPD Lunch / Break Window</label>
-                        <div className="grid grid-cols-2 gap-2">
-                          <input
-                            type="time"
-                            value={breakStart}
-                            disabled={!isSelectedBranchEditable}
-                            onChange={e => { setBreakStart(e.target.value); markDirty(); }}
-                            className="px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                          />
-                          <input
-                            type="time"
-                            value={breakEnd}
-                            disabled={!isSelectedBranchEditable}
-                            onChange={e => { setBreakEnd(e.target.value); markDirty(); }}
-                            className="px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-100 disabled:text-gray-500 rounded-lg text-xs font-bold text-[#193638]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-
-              {/* Confirmed Appointment Protection Callout */}
-              <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-3">
-                <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-xs font-bold text-emerald-900">Confirmed Appointment Protection Active</div>
-                  <p className="text-[11px] text-emerald-800 mt-0.5 leading-relaxed">
-                    Schedule updates apply to future slot generations. Existing confirmed patient appointments will remain intact and will never be deleted or altered.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* SECTION G: Consultation & Follow-up Rules */}
-          {activeTab === 'consultation' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
-              <div>
-                <h2 className="text-lg font-bold text-[#193638]">Consultation &amp; Follow-up Rules</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
-                  Define base consultation fees, post-consultation complimentary review validity, and clinical visit instructions.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Standard In-Person Consultation Fee (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="50"
-                    value={baseFee}
-                    onChange={e => { setBaseFee(Number(e.target.value)); markDirty(); }}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-bold text-[#193638]"
-                  />
-                  <p className="text-[10px] text-[#667A7B] mt-1">Default fee when not overridden at branch level.</p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Follow-up Eligibility Window (Days)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="60"
-                    value={followUpDays}
-                    onChange={e => { setFollowUpDays(Number(e.target.value)); markDirty(); }}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638]"
-                  />
-                  <p className="text-[10px] text-[#667A7B] mt-1">Number of calendar days a review consultation is eligible.</p>
-                </div>
-              </div>
-
-              <div className="p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-bold text-[#193638]">Enable Complimentary Follow-up Review</div>
-                    <div className="text-[11px] text-[#667A7B]">
-                      Allows patients to book a free review within the validity window following an in-person visit.
-                    </div>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={followUpEligible}
-                      onChange={e => { setFollowUpEligible(e.target.checked); markDirty(); }}
-                      className="sr-only peer"
-                    />
-                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0D817C]"></div>
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#193638] mb-1">Patient Consultation Policy Notes</label>
-                <textarea
-                  rows={3}
-                  value={followUpPolicyNotes}
-                  onChange={e => { setFollowUpPolicyNotes(e.target.value); markDirty(); }}
-                  placeholder="Complimentary review within 14 days of initial in-person visit. Please carry previous prescriptions and diagnostic reports."
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
-                />
-              </div>
             </div>
           )}
 

@@ -892,6 +892,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                 onChange={(e) => setSlotDuration(e.target.value)}
                 className="px-3 py-1.5 bg-white border border-[#CCDCDA] rounded-xl text-xs font-bold text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
               >
+                <option value="5">5 Minutes</option>
+                <option value="10">10 Minutes</option>
                 <option value="15">15 Minutes</option>
                 <option value="20">20 Minutes</option>
                 <option value="30">30 Minutes</option>
