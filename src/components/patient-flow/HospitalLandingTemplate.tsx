@@ -45,6 +45,7 @@ interface HospitalLandingTemplateProps {
   hospital: HospitalLandingData;
   branches: HospitalLandingBranch[];
   onBookAppointment: () => void;
+  previewMode?: boolean;
 }
 
 /**
@@ -59,8 +60,13 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   hospital,
   branches,
   onBookAppointment,
+  previewMode = false,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  React.useEffect(() => {
+    setHeroImgFailed(false);
+  }, [hospital.hero_image_url]);
 
   const quoteText = (hospital.quote || '').trim();
   const aboutText = (hospital.about || '').trim();
@@ -89,6 +95,101 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  if (previewMode) {
+    return (
+      <div className="bg-cream text-ink font-sans rounded-xl border border-ink-divider overflow-hidden">
+        {/* Compact Preview Top Bar */}
+        <div className="px-3.5 py-2.5 border-b border-ink-divider bg-cream-50 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {hasLogoImage ? (
+              <img
+                src={rawLogoUrl}
+                alt={`${hospital.name} logo`}
+                className="w-6 h-6 rounded-md object-cover border border-ink-divider shrink-0 bg-white"
+              />
+            ) : (
+              <div
+                className="w-6 h-6 rounded-md bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-display font-semibold text-[10px] shrink-0"
+                aria-hidden="true"
+              >
+                {(hospital.name || 'H').trim().slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <span className="font-display font-semibold text-xs text-ink truncate">
+              {hospital.name || 'Hospital Name'}
+            </span>
+          </div>
+          <span className="px-2.5 py-1 rounded-lg bg-accent text-white text-[10px] font-semibold shrink-0">
+            Book Appointment
+          </span>
+        </div>
+
+        {/* Real Hero Card Scaled Down */}
+        <div className="p-3">
+          <div className="bg-white border border-ink-divider rounded-[14px] overflow-hidden shadow-subtle">
+            {hasHeroImage ? (
+              <div className="grid grid-cols-12 items-stretch">
+                <div className="col-span-7 p-4 flex flex-col justify-center gap-2 min-w-0">
+                  {hospital.city && (
+                    <span className="text-[9px] font-semibold uppercase tracking-[0.08em] text-ink-muted truncate">
+                      {[hospital.city, hospital.state].filter(Boolean).join(', ')}
+                    </span>
+                  )}
+                  <h3 className="font-display font-semibold text-base leading-snug text-ink break-words">
+                    {hospital.name || 'Hospital Name'}
+                  </h3>
+                  {quoteText && (
+                    <p className="text-xs text-ink-body leading-relaxed whitespace-pre-line break-words">
+                      {quoteText}
+                    </p>
+                  )}
+                  <div className="pt-1">
+                    <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-accent text-white text-[11px] font-semibold">
+                      Book Appointment
+                    </span>
+                  </div>
+                </div>
+                <div className="col-span-5 bg-cream-100 min-h-[150px]">
+                  <img
+                    src={rawHeroUrl}
+                    alt={hospital.name || 'Hospital hero preview'}
+                    onError={() => setHeroImgFailed(true)}
+                    className="w-full h-full object-cover block"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 sm:p-5 space-y-2.5 bg-gradient-to-br from-white via-cream-50 to-accent-soft/35">
+                {hospital.city && (
+                  <span className="text-[9px] font-semibold uppercase tracking-[0.08em] text-ink-muted block">
+                    {[hospital.city, hospital.state].filter(Boolean).join(', ')}
+                  </span>
+                )}
+                <h3 className="font-display font-semibold text-lg leading-snug text-ink break-words">
+                  {hospital.name || 'Hospital Name'}
+                </h3>
+                {quoteText ? (
+                  <p className="text-xs text-ink-body leading-relaxed whitespace-pre-line break-words">
+                    {quoteText}
+                  </p>
+                ) : (
+                  <p className="text-xs text-ink-muted italic">
+                    Add a hero quote to preview your headline here.
+                  </p>
+                )}
+                <div className="pt-1">
+                  <span className="inline-flex items-center px-3 py-1.5 rounded-lg bg-accent text-white text-[11px] font-semibold">
+                    Book Appointment
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-cream text-ink font-sans flex flex-col">

@@ -4,12 +4,16 @@ and publish-readiness checklist helpers across SQLite and Zoho Catalyst routers/
 """
 
 import html
+import json
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import HTTPException, status
 
 ALLOWED_HERO_LAYOUTS = ("image_right", "image_left")
 ALLOWED_LANDING_TEMPLATES = ("default",)
+ALLOWED_SOCIAL_KEYS = ("website", "instagram", "facebook", "linkedin", "youtube")
+MAX_HOSPITAL_QUOTE_LENGTH = 150
+_INTERNAL_UPLOADED_MEDIA_RE = re.compile(r"^/api/catalyst/public/flow/media/img-[a-f0-9]{16}\.(png|jpg|webp)$")
 
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
 _BLOCK_BREAK_RE = re.compile(r"<(?:br\s*/?|/(?:p|div|li|h[1-6]|blockquote))>", re.IGNORECASE)
@@ -35,6 +39,17 @@ def strip_html_preserve_breaks(raw: Optional[str]) -> str:
     text = _LEADING_SPACE_NL_RE.sub("\n", text)
     text = _MULTI_NEWLINE_RE.sub("\n\n", text)
     return text.strip()
+
+
+def validate_hospital_quote(raw: Optional[str]) -> str:
+    """Strips HTML from hero quote and enforces the 150-character maximum."""
+    cleaned = strip_html_preserve_breaks(raw)
+    if len(cleaned) > MAX_HOSPITAL_QUOTE_LENGTH:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Hero quote must be {MAX_HOSPITAL_QUOTE_LENGTH} characters or fewer (got {len(cleaned)}).",
+        )
+    return cleaned
 
 
 def validate_hero_layout(value: Optional[str], allow_none: bool = True) -> str:
@@ -74,7 +89,24 @@ def validate_landing_template(value: Optional[str], allow_none: bool = True) -> 
 
 
 def validate_https_image_url(value: Optional[str], field_name: str = "hero_image_url") -> Optional[str]:
-    """Validates an image URL is blank/None or uses https:// cleanly."""
+    """Validates an image URL is blank/None, an internal uploaded media path, or uses https:// cleanly."""
+    if value is None:
+        return None
+    trimmed = str(value).strip()
+    if not trimmed:
+        return None
+    if _INTERNAL_UPLOADED_MEDIA_RE.match(trimmed):
+        return trimmed
+    if not trimmed.lower().startswith("https://") or len(trimmed) <= 8 or re.search(r"[\s<>'\"]", trimmed):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"{field_name} must be an uploaded image or start with https:// (leave blank to omit image).",
+        )
+    return "https://" + trimmed[8:]
+
+
+def validate_https_url(value: Optional[str], field_name: str = "url") -> Optional[str]:
+    """Validates an external link (map link, social link, website) is blank/None or clean https://."""
     if value is None:
         return None
     trimmed = str(value).strip()
@@ -83,9 +115,41 @@ def validate_https_image_url(value: Optional[str], field_name: str = "hero_image
     if not trimmed.lower().startswith("https://") or len(trimmed) <= 8 or re.search(r"[\s<>'\"]", trimmed):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=f"{field_name} must start with https:// (leave blank to omit image).",
+            detail=f"{field_name} must start with https:// (leave blank to omit).",
         )
     return "https://" + trimmed[8:]
+
+
+def parse_social_links(raw: Optional[Any]) -> Dict[str, str]:
+    """Parses stored hospital social_links JSON into a clean 5-key dictionary."""
+    result: Dict[str, str] = {k: "" for k in ALLOWED_SOCIAL_KEYS}
+    if not raw:
+        return result
+    data = raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return result
+    if isinstance(data, dict):
+        for k in ALLOWED_SOCIAL_KEYS:
+            val = data.get(k)
+            if isinstance(val, str):
+                result[k] = val.strip()
+    return result
+
+
+def validate_social_links(raw: Optional[Dict[str, Optional[str]]]) -> Dict[str, str]:
+    """Validates up to 5 hospital social media URLs (website, instagram, facebook, linkedin, youtube)."""
+    cleaned: Dict[str, str] = {k: "" for k in ALLOWED_SOCIAL_KEYS}
+    if not raw:
+        return cleaned
+    for k in ALLOWED_SOCIAL_KEYS:
+        val = raw.get(k)
+        if val is not None and str(val).strip():
+            validated = validate_https_url(str(val), f"social_links.{k}")
+            cleaned[k] = validated or ""
+    return cleaned
 
 
 def build_coming_soon_payload(hospital_row: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

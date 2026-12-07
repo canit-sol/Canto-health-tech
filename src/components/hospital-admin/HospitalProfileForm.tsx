@@ -5,13 +5,26 @@ import {
   Circle,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
-  Image as ImageIcon,
-  Save,
+  KeyRound,
+  Lock,
+  Mail,
+  Phone,
+  Shield,
+  User,
 } from 'lucide-react';
 import { apiUrl } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
-import { DSButton, DSCard, DSInput, DSSkeletonCard, DSTextarea } from '../design-system';
+import { DSButton, DSFormGrid, DSInput, DSSkeletonCard, DSTextarea } from '../design-system';
+import {
+  FormCard,
+  PageHeader,
+  PreviewCard,
+  StickySaveBar,
+  UploadDropzone,
+} from './ui';
 
 interface ChecklistItem {
   key: string;
@@ -19,20 +32,73 @@ interface ChecklistItem {
   met: boolean;
 }
 
+interface SocialLinksState {
+  [key: string]: string;
+  website: string;
+  instagram: string;
+  facebook: string;
+  linkedin: string;
+  youtube: string;
+}
+
+interface ProfileFormSnapshot {
+  quote: string;
+  about: string;
+  heroImageUrl: string;
+  logoUrl: string;
+  contactEmail: string;
+  contactPhone: string;
+  socialLinks: SocialLinksState;
+  isPublished: boolean;
+}
+
 interface HospitalProfileFormProps {
   hospitalId: string | number;
   token: string;
   onProfileSaved?: (updatedHospital: any) => void;
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
+const MAX_QUOTE_LENGTH = 150;
+
+const EMPTY_SOCIAL_LINKS: SocialLinksState = {
+  website: '',
+  instagram: '',
+  facebook: '',
+  linkedin: '',
+  youtube: '',
+};
+
+const EMPTY_SNAPSHOT: ProfileFormSnapshot = {
+  quote: '',
+  about: '',
+  heroImageUrl: '',
+  logoUrl: '',
+  contactEmail: '',
+  contactPhone: '',
+  socialLinks: EMPTY_SOCIAL_LINKS,
+  isPublished: false,
+};
+
+const isValidImageUrlOrPath = (val: string) =>
+  !val ||
+  val.toLowerCase().startsWith('https://') ||
+  val.startsWith('/api/catalyst/public/flow/media/');
+
 /**
- * Plain form (no live preview) for Hospital Admins to manage landing-page fields,
- * view the 3-item publish readiness checklist, and toggle publish state.
+ * Hospital Profile & Settings workspace:
+ * - PageHeader with Open Public Page (outlined) & Copy URL (filled navy)
+ * - 62% / 38% desktop split (single column on mobile):
+ *   Left: Read-only slug + Branding & Landing Content (side-by-side UploadDropzones + 150-char Hero Quote),
+ *         About & Contact / 5 Social Links, Publishing checklist & toggle, Login & Security card.
+ *   Right: Sticky live Landing Page Preview rendering the real HospitalLandingTemplate hero.
+ * - Sticky bottom save bar with dirty tracking, Reset, Save Changes, and unsaved-changes leave guard.
  */
 export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
   hospitalId,
   token,
   onProfileSaved,
+  onDirtyChange,
 }) => {
   const { showToast } = useToast();
   const [isLoading, setIsLoading] = useState(true);
@@ -41,26 +107,62 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
   const [hospitalName, setHospitalName] = useState('');
   const [hospitalSlug, setHospitalSlug] = useState('');
+  const [hospitalCity, setHospitalCity] = useState('');
+  const [hospitalState, setHospitalState] = useState('');
+  const [branches, setBranches] = useState<any[]>([]);
+  const [landingTemplate, setLandingTemplate] = useState('default');
+  const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>([]);
+
+  // Editable Hospital Profile fields + saved snapshot for Reset & dirty state
   const [quote, setQuote] = useState('');
   const [about, setAbout] = useState('');
   const [heroImageUrl, setHeroImageUrl] = useState('');
-  const [heroLayout, setHeroLayout] = useState<'image_right' | 'image_left'>('image_right');
-  const [landingTemplate, setLandingTemplate] = useState('default');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [socialLinks, setSocialLinks] = useState<SocialLinksState>(EMPTY_SOCIAL_LINKS);
   const [isPublished, setIsPublished] = useState(false);
-  const [checklistItems, setChecklistItems] = useState<ChecklistItem[]>([]);
+  const [savedSnapshot, setSavedSnapshot] = useState<ProfileFormSnapshot>(EMPTY_SNAPSHOT);
+
+  // Separate Login & Security card state
+  const [secUsername, setSecUsername] = useState('');
+  const [secEmail, setSecEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
+  const [securityError, setSecurityError] = useState('');
+  const [securitySuccess, setSecuritySuccess] = useState('');
+  const [isGeneratingReset, setIsGeneratingReset] = useState(false);
+  const [generatedResetUrl, setGeneratedResetUrl] = useState('');
 
   const isCatalystNumeric = /^\d+$/.test(String(hospitalId));
   const profileEndpoint = isCatalystNumeric
     ? `/api/catalyst/hospital-admin/hospitals/${hospitalId}/profile`
     : `/api/hospitals/${encodeURIComponent(String(hospitalId))}/profile`;
 
+  const applySnapshot = (snap: ProfileFormSnapshot) => {
+    setQuote(snap.quote);
+    setAbout(snap.about);
+    setHeroImageUrl(snap.heroImageUrl);
+    setLogoUrl(snap.logoUrl);
+    setContactEmail(snap.contactEmail);
+    setContactPhone(snap.contactPhone);
+    setSocialLinks({ ...snap.socialLinks });
+    setIsPublished(snap.isPublished);
+  };
+
   const loadProfile = async () => {
     setIsLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch(apiUrl(profileEndpoint), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const headers = { Authorization: `Bearer ${token}` };
+      const [res, accountRes] = await Promise.all([
+        fetch(apiUrl(profileEndpoint), { headers }),
+        fetch(apiUrl('/api/auth/account'), { headers }).catch(() => null),
+      ]);
+
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.detail || 'Failed to load hospital profile.');
@@ -69,13 +171,38 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       const h = data.hospital || {};
       setHospitalName(h.name || '');
       setHospitalSlug(h.slug || '');
-      setQuote(h.quote || '');
-      setAbout(h.about || '');
-      setHeroImageUrl(h.hero_image_url || '');
-      setHeroLayout(h.hero_layout === 'image_left' ? 'image_left' : 'image_right');
+      setHospitalCity(h.city || '');
+      setHospitalState(h.state || '');
+      setBranches(Array.isArray(data.branches) ? data.branches : []);
       setLandingTemplate(h.landing_template || 'default');
-      setIsPublished(Boolean(h.is_published));
       setChecklistItems(data.publish_checklist?.items || []);
+
+      const nextSnap: ProfileFormSnapshot = {
+        quote: (h.quote || '').slice(0, MAX_QUOTE_LENGTH),
+        about: h.about || '',
+        heroImageUrl: h.hero_image_url || '',
+        logoUrl: h.logo_url || '',
+        contactEmail: h.contact_email || '',
+        contactPhone: h.contact_phone || '',
+        socialLinks: {
+          website: h.social_links?.website || '',
+          instagram: h.social_links?.instagram || '',
+          facebook: h.social_links?.facebook || '',
+          linkedin: h.social_links?.linkedin || '',
+          youtube: h.social_links?.youtube || '',
+        },
+        isPublished: Boolean(h.is_published),
+      };
+      setSavedSnapshot(nextSnap);
+      applySnapshot(nextSnap);
+
+      if (accountRes && accountRes.ok) {
+        const accData = await accountRes.json().catch(() => ({}));
+        if (accData.account) {
+          setSecUsername(accData.account.username || '');
+          setSecEmail(accData.account.email || '');
+        }
+      }
     } catch (err: any) {
       setErrorMsg(err.message || 'Unable to load hospital profile.');
     } finally {
@@ -88,6 +215,40 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       loadProfile();
     }
   }, [hospitalId, token]);
+
+  const isDirty = useMemo(() => {
+    return (
+      quote !== savedSnapshot.quote ||
+      about !== savedSnapshot.about ||
+      heroImageUrl !== savedSnapshot.heroImageUrl ||
+      logoUrl !== savedSnapshot.logoUrl ||
+      contactEmail !== savedSnapshot.contactEmail ||
+      contactPhone !== savedSnapshot.contactPhone ||
+      isPublished !== savedSnapshot.isPublished ||
+      socialLinks.website !== savedSnapshot.socialLinks.website ||
+      socialLinks.instagram !== savedSnapshot.socialLinks.instagram ||
+      socialLinks.facebook !== savedSnapshot.socialLinks.facebook ||
+      socialLinks.linkedin !== savedSnapshot.socialLinks.linkedin ||
+      socialLinks.youtube !== savedSnapshot.socialLinks.youtube
+    );
+  }, [
+    quote,
+    about,
+    heroImageUrl,
+    logoUrl,
+    contactEmail,
+    contactPhone,
+    socialLinks,
+    isPublished,
+    savedSnapshot,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [isDirty, onDirtyChange]);
 
   const effectiveChecklist = useMemo(() => {
     return checklistItems.map((item) =>
@@ -104,14 +265,37 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
   const canPublishNow = effectiveChecklist.length > 0 && missingItems.length === 0;
 
+  const handleReset = () => {
+    setErrorMsg('');
+    applySnapshot(savedSnapshot);
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    const trimmedHero = heroImageUrl.trim();
-    if (trimmedHero && !trimmedHero.toLowerCase().startsWith('https://')) {
-      setErrorMsg('Hero image URL must start with https:// (or leave blank for a typographic hero).');
+    if (quote.trim().length > MAX_QUOTE_LENGTH) {
+      setErrorMsg(`Hero Quote must be ${MAX_QUOTE_LENGTH} characters or fewer.`);
       return;
+    }
+
+    const trimmedHero = heroImageUrl.trim();
+    const trimmedLogo = logoUrl.trim();
+    if (!isValidImageUrlOrPath(trimmedHero)) {
+      setErrorMsg('Hero banner image must be an uploaded file or start with https://.');
+      return;
+    }
+    if (!isValidImageUrlOrPath(trimmedLogo)) {
+      setErrorMsg('Hospital logo must be an uploaded file or start with https://.');
+      return;
+    }
+
+    for (const [key, val] of Object.entries(socialLinks)) {
+      const cleaned = val.trim();
+      if (cleaned && !cleaned.toLowerCase().startsWith('https://')) {
+        setErrorMsg(`Social media link (${key}) must start with https://.`);
+        return;
+      }
     }
 
     if (isPublished && !canPublishNow) {
@@ -131,7 +315,16 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
           quote,
           about,
           hero_image_url: trimmedHero,
-          hero_layout: heroLayout,
+          logo_url: trimmedLogo,
+          contact_email: contactEmail.trim(),
+          contact_phone: contactPhone.trim(),
+          social_links: {
+            website: socialLinks.website.trim(),
+            instagram: socialLinks.instagram.trim(),
+            facebook: socialLinks.facebook.trim(),
+            linkedin: socialLinks.linkedin.trim(),
+            youtube: socialLinks.youtube.trim(),
+          },
           landing_template: landingTemplate,
           is_published: isPublished,
         }),
@@ -147,11 +340,24 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       }
 
       const h = data.hospital || {};
-      setQuote(h.quote || '');
-      setAbout(h.about || '');
-      setHeroImageUrl(h.hero_image_url || '');
-      setHeroLayout(h.hero_layout === 'image_left' ? 'image_left' : 'image_right');
-      setIsPublished(Boolean(h.is_published));
+      const nextSnap: ProfileFormSnapshot = {
+        quote: h.quote || '',
+        about: h.about || '',
+        heroImageUrl: h.hero_image_url || '',
+        logoUrl: h.logo_url || '',
+        contactEmail: h.contact_email || '',
+        contactPhone: h.contact_phone || '',
+        socialLinks: {
+          website: h.social_links?.website || '',
+          instagram: h.social_links?.instagram || '',
+          facebook: h.social_links?.facebook || '',
+          linkedin: h.social_links?.linkedin || '',
+          youtube: h.social_links?.youtube || '',
+        },
+        isPublished: Boolean(h.is_published),
+      };
+      setSavedSnapshot(nextSnap);
+      applySnapshot(nextSnap);
       setChecklistItems(data.publish_checklist?.items || []);
 
       if (onProfileSaved && h) {
@@ -160,9 +366,9 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
       showToast({
         type: 'success',
-        title: 'Hospital Profile Saved',
+        title: 'Changes Saved',
         message: h.is_published
-          ? 'Your hospital landing page is live.'
+          ? 'Your hospital profile and landing page are live.'
           : 'Profile saved. Page currently shows Coming Soon until published.',
       });
     } catch (err: any) {
@@ -172,223 +378,613 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
     }
   };
 
+  const handleSaveSecurity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSecurityError('');
+    setSecuritySuccess('');
+
+    if (!secEmail.trim() || !secEmail.includes('@')) {
+      setSecurityError('Please enter a valid login email address.');
+      return;
+    }
+    if (newPassword) {
+      if (!currentPassword) {
+        setSecurityError('Enter your current password to change your password.');
+        return;
+      }
+      if (newPassword.length < 8) {
+        setSecurityError('New password must be at least 8 characters long.');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setSecurityError('New password and confirmation do not match.');
+        return;
+      }
+    }
+
+    setIsSavingSecurity(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/account'), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          username: secUsername.trim(),
+          email: secEmail.trim(),
+          ...(newPassword
+            ? {
+                current_password: currentPassword,
+                new_password: newPassword,
+              }
+            : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Unable to update security settings.');
+      }
+
+      if (data.account) {
+        setSecUsername(data.account.username || '');
+        setSecEmail(data.account.email || '');
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSecuritySuccess(
+        data.password_changed
+          ? 'Login username, email, and password updated successfully.'
+          : 'Login username and email updated successfully.'
+      );
+      showToast({
+        type: 'success',
+        title: 'Security Settings Saved',
+        message: data.password_changed
+          ? 'Your login credentials and password have been updated.'
+          : 'Your login username and email have been updated.',
+      });
+    } catch (err: any) {
+      setSecurityError(err.message || 'Failed to update security settings.');
+    } finally {
+      setIsSavingSecurity(false);
+    }
+  };
+
+  const handleGenerateResetLink = async () => {
+    if (!secEmail.trim()) return;
+    setIsGeneratingReset(true);
+    setSecurityError('');
+    setGeneratedResetUrl('');
+    try {
+      const res = await fetch(apiUrl('/api/auth/forgot-password'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: secEmail.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Unable to generate password reset link.');
+      }
+      if (data.reset_url) {
+        setGeneratedResetUrl(`${window.location.origin}${data.reset_url}`);
+      }
+      showToast({
+        type: 'success',
+        title: 'Password Reset Link Ready',
+        message: 'A 24-hour password reset link has been generated for your account.',
+      });
+    } catch (err: any) {
+      setSecurityError(err.message || 'Could not generate reset link.');
+    } finally {
+      setIsGeneratingReset(false);
+    }
+  };
+
   if (isLoading) {
     return (
-      <div className="space-y-4">
-        <DSSkeletonCard lines={4} />
-        <DSSkeletonCard lines={3} />
+      <div className="space-y-5 pb-20">
+        <DSSkeletonCard lines={2} />
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-6">
+          <div className="space-y-5">
+            <DSSkeletonCard lines={5} />
+            <DSSkeletonCard lines={4} />
+          </div>
+          <DSSkeletonCard lines={4} />
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-3xl space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold text-ink">Hospital Profile &amp; Landing Page</h2>
-          <p className="text-xs text-ink-muted mt-0.5">
-            Customize what patients see at /{hospitalSlug || 'your-hospital'} before booking.
-          </p>
-        </div>
-
-        {hospitalSlug && (
-          <div className="flex items-center gap-2 shrink-0">
-            <DSButton
-              variant="secondary"
-              size="sm"
-              icon={<Copy className="w-3.5 h-3.5" />}
-              onClick={() => {
-                const url = `${window.location.origin}/${hospitalSlug}`;
-                navigator.clipboard.writeText(url);
-                showToast({ type: 'success', title: 'Link Copied', message: url });
-              }}
-            >
-              Copy URL
-            </DSButton>
-            <a
-              href={`/${hospitalSlug}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-ink-divider bg-white hover:bg-cream-50 text-xs font-semibold text-ink transition-colors"
-            >
-              <span>Open Public Page</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          </div>
-        )}
-      </div>
-
-      {/* Slug Read-only notice */}
-      <DSCard surface="white" padding="md" className="rounded-[20px]">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <span className="text-xs font-medium text-ink-muted block">Public Landing Slug (Read-Only)</span>
-            <span className="font-mono text-sm font-semibold text-ink">
-              /{hospitalSlug}
-            </span>
-          </div>
-          <span className="text-xs text-ink-muted">
-            Only Platform Super Admin can change a hospital slug.
-          </span>
-        </div>
-      </DSCard>
+    <div className="pb-24">
+      <PageHeader
+        title="Hospital Profile & Settings"
+        subtitle="Manage your hospital's branding, contact info, public visibility and login security."
+        actions={
+          hospitalSlug ? (
+            <>
+              <a
+                href={`/${hospitalSlug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl border border-ink-border bg-white hover:bg-cream-100 text-sm font-semibold text-ink inline-flex items-center gap-2 transition-colors shadow-subtle focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <span>Open Public Page</span>
+                <ExternalLink className="w-4 h-4 text-ink-muted" aria-hidden="true" />
+              </a>
+              <DSButton
+                type="button"
+                variant="primary"
+                size="md"
+                icon={<Copy className="w-4 h-4" />}
+                onClick={() => {
+                  const url = `${window.location.origin}/${hospitalSlug}`;
+                  navigator.clipboard.writeText(url);
+                  showToast({ type: 'success', title: 'Link Copied', message: url });
+                }}
+              >
+                Copy URL
+              </DSButton>
+            </>
+          ) : undefined
+        }
+      />
 
       {errorMsg && (
         <div
           role="alert"
-          className="px-4 py-3 rounded-xl bg-status-dangerBg border border-[#FECACA] text-sm text-status-dangerInk flex items-start gap-2"
+          className="mb-5 px-4 py-3 rounded-2xl bg-status-dangerBg border border-[#FECACA] text-sm text-status-dangerInk flex items-start gap-2.5"
         >
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMsg}</span>
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-5">
-        {/* Landing Copy & Hero Fields */}
-        <DSCard surface="white" padding="md" className="rounded-[20px] space-y-4">
-          <div className="space-y-1.5">
-            <DSTextarea
-              id="hospital-profile-quote"
-              label="Hero Quote / Tagline *"
-              value={quote}
-              onChange={(e) => setQuote(e.target.value)}
-              rows={2}
-              placeholder="Compassionate cardiac and multispeciality care built around your recovery."
-            />
-            <p className="text-xs text-ink-muted">
-              Displayed in the hero card as plain text (HTML is stripped on save).
-            </p>
-          </div>
+      {/* 2-column desktop split (62% / 38%), stacked single column on mobile */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,62%)_minmax(0,38%)] gap-6 items-start">
+        {/* LEFT COLUMN: Stacked Form Cards */}
+        <div className="space-y-6 min-w-0">
+          <form id="hospital-profile-form" onSubmit={handleSave} className="space-y-6">
+            {/* Card 1: Public Landing Slug + Branding & Landing Content */}
+            <FormCard noPadding>
+              {/* Top Section: Read-only Public Landing Slug */}
+              <div className="p-5 sm:p-6 border-b border-ink-divider">
+                <label className="block text-sm font-semibold text-ink mb-2.5">
+                  Public Landing Slug (Read-Only)
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5">
+                  <div className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-cream-200/80 border border-ink-divider/70 font-mono text-sm font-semibold text-ink truncate">
+                    /{hospitalSlug}
+                  </div>
+                  <span
+                    className="hidden sm:block w-px h-9 bg-ink-divider shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm text-ink-muted leading-snug sm:max-w-[230px]">
+                    Only Platform Super Admin can change a hospital slug.
+                  </p>
+                </div>
+              </div>
 
-          <div className="space-y-1.5">
-            <DSTextarea
-              id="hospital-profile-about"
-              label="About the Hospital"
-              value={about}
-              onChange={(e) => setAbout(e.target.value)}
-              rows={4}
-              placeholder="Share your clinical focus, specialist teams, or what patients can expect at your campus."
-            />
-            <p className="text-xs text-ink-muted">
-              Optional. If left blank, the About section and About button are hidden on the landing page.
-            </p>
-          </div>
+              {/* Lower Section: Branding & Landing Content */}
+              <div className="p-5 sm:p-6 space-y-5">
+                <div>
+                  <h2 className="font-display font-semibold text-[18px] sm:text-[20px] leading-snug tracking-[-0.01em] text-ink">
+                    Branding &amp; Landing Content
+                  </h2>
+                  <p className="text-sm text-ink-muted mt-1 leading-relaxed">
+                    Upload your hospital logo and hero banner, and customize the headline and overview.
+                  </p>
+                </div>
 
-          <div className="space-y-1.5">
-            <DSInput
-              id="hospital-profile-hero-image"
-              label="Hero Image URL (HTTPS)"
-              type="url"
-              value={heroImageUrl}
-              onChange={(e) => setHeroImageUrl(e.target.value)}
-              placeholder="https://example.com/hospital-building.jpg"
-              leftIcon={<ImageIcon className="w-4 h-4" />}
-            />
-            <p className="text-xs text-ink-muted">
-              Leave blank for a clean typographic hero. File upload via Stratus comes in Milestone 6.
-            </p>
-          </div>
+                {/* Two side-by-side UploadDropzone tiles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <UploadDropzone
+                    label="Hospital Logo"
+                    title="Upload Logo"
+                    value={logoUrl}
+                    onChange={setLogoUrl}
+                    authToken={token}
+                    aspect="logo"
+                  />
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-            <div>
-              <label className="block text-[13px] font-semibold text-ink mb-1.5">
-                Hero Layout
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                {(['image_right', 'image_left'] as const).map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => setHeroLayout(opt)}
-                    className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
-                      heroLayout === opt
-                        ? 'bg-accent text-white border-accent'
-                        : 'bg-white text-ink-body border-ink-divider hover:border-ink-muted'
-                    }`}
+                  <UploadDropzone
+                    label="Hero Banner Image"
+                    title="Upload Banner"
+                    value={heroImageUrl}
+                    onChange={setHeroImageUrl}
+                    authToken={token}
+                    aspect="banner"
+                  />
+                </div>
+
+                {/* Hero Quote / Tagline with visible 150-char counter */}
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="hospital-profile-quote"
+                    className="block text-sm font-semibold text-ink leading-snug"
                   >
-                    {opt === 'image_right' ? 'Image Right' : 'Image Left'}
-                  </button>
-                ))}
+                    Hero Quote / Tagline{' '}
+                    <span className="text-status-dangerSolid font-bold" aria-hidden="true">
+                      *
+                    </span>
+                  </label>
+                  <div className="relative">
+                    <textarea
+                      id="hospital-profile-quote"
+                      rows={3}
+                      maxLength={MAX_QUOTE_LENGTH}
+                      value={quote}
+                      onChange={(e) => setQuote(e.target.value.slice(0, MAX_QUOTE_LENGTH))}
+                      placeholder="Compassionate cardiac and multispeciality care built around your recovery."
+                      className="w-full bg-white text-ink text-base sm:text-sm font-sans placeholder:text-ink-muted/80 border border-ink-border rounded-xl px-3.5 pt-2.5 pb-7 resize-y min-h-[96px] transition-colors focus:outline-none focus:border-accent focus:ring-[3px] focus:ring-accent-vivid/35"
+                    />
+                    <span
+                      aria-live="polite"
+                      className={`absolute bottom-2.5 right-3.5 text-xs font-medium tabular-nums pointer-events-none ${
+                        quote.length >= MAX_QUOTE_LENGTH
+                          ? 'text-status-dangerInk font-semibold'
+                          : 'text-ink-muted'
+                      }`}
+                    >
+                      {quote.length} / {MAX_QUOTE_LENGTH}
+                    </span>
+                  </div>
+                </div>
               </div>
-            </div>
+            </FormCard>
 
-            <div>
-              <label className="block text-[13px] font-semibold text-ink mb-1.5">
-                Landing Template
-              </label>
-              <div className="px-3 py-2 rounded-xl border border-ink-divider bg-cream-50 text-xs font-medium text-ink-muted">
-                {landingTemplate || 'default'} (standard template)
-              </div>
-            </div>
-          </div>
-        </DSCard>
-
-        {/* Publishing Checklist & Status */}
-        <DSCard surface="white" padding="md" className="rounded-[20px] space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold text-ink flex items-center gap-2">
-                <Globe className="w-4 h-4 text-ink-muted" />
-                <span>Public Visibility</span>
-              </h3>
-              <p className="text-xs text-ink-muted mt-0.5">
-                Unpublished hospitals show a Coming Soon page on all public links.
-              </p>
-            </div>
-
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={isPublished}
-                disabled={!isPublished && !canPublishNow}
-                onChange={(e) => setIsPublished(e.target.checked)}
-                className="w-4 h-4 rounded border-ink-divider text-accent focus:ring-accent disabled:opacity-50"
-              />
-              <span className="text-xs font-semibold text-ink">
-                {isPublished ? 'Published (Live)' : 'Coming Soon'}
-              </span>
-            </label>
-          </div>
-
-          {/* 3-Item Readiness Checklist */}
-          <div className="p-3.5 rounded-xl bg-cream-50 border border-ink-divider space-y-2">
-            <p className="text-xs font-semibold text-ink">
-              Publish Readiness Checklist
-            </p>
-            <ul className="space-y-1.5">
-              {effectiveChecklist.map((item) => (
-                <li key={item.key} className="flex items-center gap-2 text-xs">
-                  {item.met ? (
-                    <CheckCircle2 className="w-4 h-4 text-status-successInk shrink-0" />
-                  ) : (
-                    <Circle className="w-4 h-4 text-status-warningInk shrink-0" />
-                  )}
-                  <span className={item.met ? 'text-ink' : 'text-status-warningInk font-medium'}>
-                    {item.label}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {!canPublishNow && (
-              <p className="text-xs text-status-warningInk pt-1">
-                Missing before publishing: {missingItems.join(', ')}.
-              </p>
-            )}
-          </div>
-
-          <div className="flex justify-end">
-            <DSButton
-              type="submit"
-              variant="primary"
-              size="md"
-              disabled={isSaving}
-              icon={<Save className="w-4 h-4" />}
+            {/* Card 2: About, Contact Info & Social Links */}
+            <FormCard
+              title="About, Contact & Social Links"
+              subtitle="Displayed on your public hospital landing page and footer."
             >
-              {isSaving ? 'Saving...' : 'Save Hospital Profile'}
-            </DSButton>
-          </div>
-        </DSCard>
-      </form>
+              <div className="space-y-5">
+                <DSTextarea
+                  id="hospital-profile-about"
+                  label="About the Hospital"
+                  value={about}
+                  onChange={(e) => setAbout(e.target.value)}
+                  rows={4}
+                  placeholder="Share your clinical focus, specialist teams, or what patients can expect at your branches."
+                  helperText="Optional. If left blank, the About section is hidden on the public page."
+                />
+
+                <DSFormGrid>
+                  <DSInput
+                    id="hospital-contact-email"
+                    label="Contact Email"
+                    type="email"
+                    value={contactEmail}
+                    onChange={(e) => setContactEmail(e.target.value)}
+                    placeholder="care@hospital.in"
+                    leftIcon={<Mail className="w-4 h-4" />}
+                  />
+                  <DSInput
+                    id="hospital-contact-phone"
+                    label="Contact Phone"
+                    type="tel"
+                    value={contactPhone}
+                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="+91 80 4000 1000"
+                    leftIcon={<Phone className="w-4 h-4" />}
+                  />
+                </DSFormGrid>
+
+                <div className="pt-4 border-t border-ink-divider space-y-3.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                    Social Media Links (Up to 5)
+                  </p>
+                  <DSFormGrid>
+                    <DSInput
+                      id="hospital-social-website"
+                      label="Website URL"
+                      type="url"
+                      value={socialLinks.website}
+                      onChange={(e) =>
+                        setSocialLinks((prev) => ({ ...prev, website: e.target.value }))
+                      }
+                      placeholder="https://www.yourhospital.in"
+                      leftIcon={<Globe className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="hospital-social-instagram"
+                      label="Instagram URL"
+                      type="url"
+                      value={socialLinks.instagram}
+                      onChange={(e) =>
+                        setSocialLinks((prev) => ({ ...prev, instagram: e.target.value }))
+                      }
+                      placeholder="https://instagram.com/yourhospital"
+                      leftIcon={<Globe className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="hospital-social-facebook"
+                      label="Facebook URL"
+                      type="url"
+                      value={socialLinks.facebook}
+                      onChange={(e) =>
+                        setSocialLinks((prev) => ({ ...prev, facebook: e.target.value }))
+                      }
+                      placeholder="https://facebook.com/yourhospital"
+                      leftIcon={<Globe className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="hospital-social-linkedin"
+                      label="LinkedIn URL"
+                      type="url"
+                      value={socialLinks.linkedin}
+                      onChange={(e) =>
+                        setSocialLinks((prev) => ({ ...prev, linkedin: e.target.value }))
+                      }
+                      placeholder="https://linkedin.com/company/hospital"
+                      leftIcon={<Globe className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="hospital-social-youtube"
+                      label="YouTube URL"
+                      type="url"
+                      value={socialLinks.youtube}
+                      onChange={(e) =>
+                        setSocialLinks((prev) => ({ ...prev, youtube: e.target.value }))
+                      }
+                      placeholder="https://youtube.com/@yourhospital"
+                      leftIcon={<Globe className="w-4 h-4" />}
+                    />
+                  </DSFormGrid>
+                </div>
+              </div>
+            </FormCard>
+
+            {/* Card 3: Publishing */}
+            <FormCard
+              title="Publishing"
+              subtitle="Unpublished hospitals show a Coming Soon page on all public links."
+              headerRight={
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none min-h-[40px] px-3 rounded-xl border border-ink-divider bg-cream-50">
+                  <input
+                    type="checkbox"
+                    checked={isPublished}
+                    disabled={!isPublished && !canPublishNow}
+                    onChange={(e) => setIsPublished(e.target.checked)}
+                    className="w-4 h-4 rounded border-ink-border text-accent focus:ring-accent disabled:opacity-50"
+                  />
+                  <span className="text-sm font-semibold text-ink whitespace-nowrap">
+                    {isPublished ? 'Published (Live)' : 'Coming Soon'}
+                  </span>
+                </label>
+              }
+            >
+              <div className="p-4 rounded-xl bg-cream-50 border border-ink-divider space-y-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                  Publish Readiness Checklist
+                </p>
+                <ul className="space-y-2">
+                  {effectiveChecklist.map((item) => (
+                    <li key={item.key} className="flex items-center gap-2.5 text-sm">
+                      {item.met ? (
+                        <CheckCircle2
+                          className="w-4 h-4 text-status-successInk shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Circle
+                          className="w-4 h-4 text-status-warningInk shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span
+                        className={
+                          item.met ? 'text-ink' : 'text-status-warningInk font-medium'
+                        }
+                      >
+                        {item.label}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                {!canPublishNow && (
+                  <p className="text-xs text-status-warningInk pt-1">
+                    Missing before publishing: {missingItems.join(', ')}.
+                  </p>
+                )}
+              </div>
+            </FormCard>
+          </form>
+
+          {/* Card 4: Separate Login & Security Card */}
+          <form onSubmit={handleSaveSecurity}>
+            <FormCard
+              id="security-management-card"
+              title="Login & Security"
+              subtitle="Update your admin login username, email address, and account password."
+              headerRight={
+                <button
+                  type="button"
+                  disabled={isGeneratingReset || !secEmail}
+                  onClick={handleGenerateResetLink}
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1.5 min-h-[36px]"
+                >
+                  <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>
+                    {isGeneratingReset ? 'Generating...' : 'Forgot password? Generate reset link'}
+                  </span>
+                </button>
+              }
+            >
+              <div className="space-y-5">
+                {securityError && (
+                  <div
+                    role="alert"
+                    className="px-3.5 py-2.5 rounded-xl bg-status-dangerBg border border-[#FECACA] text-sm text-status-dangerInk flex items-start gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{securityError}</span>
+                  </div>
+                )}
+
+                {securitySuccess && (
+                  <div className="px-3.5 py-2.5 rounded-xl bg-status-successBg border border-[#86EFAC] text-sm text-status-successInk flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>{securitySuccess}</span>
+                  </div>
+                )}
+
+                {generatedResetUrl && (
+                  <div className="p-3.5 rounded-xl bg-cream-50 border border-ink-divider space-y-2 text-xs">
+                    <p className="font-semibold text-ink">
+                      24-Hour Password Reset Link Generated:
+                    </p>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <code className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-ink-divider rounded-lg text-xs font-mono text-ink truncate">
+                        {generatedResetUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(generatedResetUrl);
+                          showToast({
+                            type: 'success',
+                            title: 'Reset Link Copied',
+                            message: generatedResetUrl,
+                          });
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white border border-ink-divider hover:bg-cream-100 font-semibold text-ink inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Copy</span>
+                      </button>
+                      <a
+                        href={generatedResetUrl}
+                        className="px-3 py-1.5 rounded-xl bg-accent text-white font-semibold hover:bg-accent-hover shrink-0"
+                      >
+                        Open
+                      </a>
+                    </div>
+                  </div>
+                )}
+
+                <DSFormGrid>
+                  <DSInput
+                    id="security-username"
+                    label="Login Username"
+                    type="text"
+                    value={secUsername}
+                    onChange={(e) => setSecUsername(e.target.value)}
+                    placeholder="e.g. apollo.admin"
+                    leftIcon={<User className="w-4 h-4" />}
+                  />
+                  <DSInput
+                    id="security-email"
+                    label="Login Email"
+                    type="email"
+                    required
+                    value={secEmail}
+                    onChange={(e) => setSecEmail(e.target.value)}
+                    placeholder="admin@hospital.in"
+                    leftIcon={<Mail className="w-4 h-4" />}
+                  />
+                </DSFormGrid>
+
+                <div className="pt-4 border-t border-ink-divider space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
+                      Change Password (Optional)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setShowPasswords((v) => !v)}
+                      className="text-xs font-medium text-ink-muted hover:text-ink inline-flex items-center gap-1.5"
+                    >
+                      {showPasswords ? (
+                        <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>{showPasswords ? 'Hide passwords' : 'Show passwords'}</span>
+                    </button>
+                  </div>
+
+                  <DSFormGrid columns={3}>
+                    <DSInput
+                      id="security-current-password"
+                      label="Current Password"
+                      type={showPasswords ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Current password"
+                      leftIcon={<Lock className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="security-new-password"
+                      label="New Password"
+                      type={showPasswords ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 8 characters"
+                      leftIcon={<Lock className="w-4 h-4" />}
+                    />
+                    <DSInput
+                      id="security-confirm-password"
+                      label="Confirm Password"
+                      type={showPasswords ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Confirm password"
+                      leftIcon={<Lock className="w-4 h-4" />}
+                    />
+                  </DSFormGrid>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <DSButton
+                    type="submit"
+                    variant="secondary"
+                    size="md"
+                    isLoading={isSavingSecurity}
+                    icon={<Shield className="w-4 h-4" />}
+                  >
+                    {isSavingSecurity ? 'Updating...' : 'Save Security Settings'}
+                  </DSButton>
+                </div>
+              </div>
+            </FormCard>
+          </form>
+        </div>
+
+        {/* RIGHT COLUMN: Sticky Live Landing Page Preview (moves below on mobile) */}
+        <PreviewCard
+          hospital={{
+            id: String(hospitalId),
+            name: hospitalName || 'Hospital Name',
+            slug: hospitalSlug || 'hospital',
+            logo_url: logoUrl || null,
+            quote: quote || null,
+            about: about || null,
+            hero_image_url: heroImageUrl || null,
+            contact_email: contactEmail || null,
+            contact_phone: contactPhone || null,
+            social_links: socialLinks,
+            city: hospitalCity || null,
+            state: hospitalState || null,
+            landing_template: landingTemplate,
+          }}
+          branches={branches}
+        />
+      </div>
+
+      {/* Sticky Bottom Save Bar */}
+      <StickySaveBar
+        isDirty={isDirty}
+        isSaving={isSaving}
+        onReset={handleReset}
+        formId="hospital-profile-form"
+      />
     </div>
   );
 };

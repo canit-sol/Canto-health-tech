@@ -27,6 +27,7 @@ from catalyst_auth import (
 )
 from hospital_profile_utils import (
     strip_html_preserve_breaks,
+    validate_hospital_quote,
     validate_hero_layout,
     validate_landing_template,
     validate_https_image_url,
@@ -378,7 +379,7 @@ class CatalystHealthService:
             if field in update_data and update_data[field] is not None:
                 payload[field] = update_data[field]
         if "quote" in update_data and update_data["quote"] is not None:
-            payload["quote"] = strip_html_preserve_breaks(update_data["quote"]) or None
+            payload["quote"] = validate_hospital_quote(update_data["quote"]) or None
         if "about" in update_data and update_data["about"] is not None:
             payload["about"] = strip_html_preserve_breaks(update_data["about"]) or None
         if "hero_image_url" in update_data and update_data["hero_image_url"] is not None:
@@ -442,7 +443,7 @@ class CatalystHealthService:
         payload: Dict[str, Any] = {"ROWID": effective_hosp_id}
         pending_quote: Optional[str] = hosp.get("quote")
         if "quote" in update_data and update_data["quote"] is not None:
-            cleaned_quote = strip_html_preserve_breaks(update_data["quote"])
+            cleaned_quote = validate_hospital_quote(update_data["quote"])
             payload["quote"] = cleaned_quote or None
             pending_quote = cleaned_quote
         if "about" in update_data and update_data["about"] is not None:
@@ -516,8 +517,24 @@ class CatalystHealthService:
             "is_active": False
         })
 
+    def _enforce_single_hospital_doctor(self, doctor_id: int, target_hospital_id: int) -> None:
+        """Enforces that one doctor belongs to strictly one hospital across the platform."""
+        doc_hb_map = self._doctor_hospital_branch_map(int(doctor_id))
+        existing_hospitals = {int(hid) for hid in doc_hb_map.keys() if hid}
+        if existing_hospitals and int(target_hospital_id) not in existing_hospitals:
+            raise HTTPException(
+                status_code=409,
+                detail="A doctor can belong to only one hospital and cannot be assigned across multiple hospitals.",
+            )
+
     # 4. Doctor Assignments & Calendars
     def assign_doctor_to_branch(self, doctor_rowid: int, branch_dept_rowid: int, fee: float, mode: str = "in_person") -> dict:
+        bd_check = self.client.table("branch_departments").get_row(branch_dept_rowid)
+        branch_check = self.client.table("branches").get_row(bd_check["branch_id"]) if bd_check else None
+        if not bd_check or not branch_check:
+            raise HTTPException(status_code=404, detail="Branch department not found.")
+        self._enforce_single_hospital_doctor(int(doctor_rowid), int(branch_check["hospital_id"]))
+
         comp_key = f"{doctor_rowid}_{branch_dept_rowid}"
         assignment = self.client.table("doctor_assignments").insert_row({
             "doctor_id": doctor_rowid,
@@ -3272,6 +3289,7 @@ class CatalystHealthService:
                         status_code=403,
                         detail=f"Access forbidden: Doctor cannot self-affiliate to hospital ID {target_hosp_id}."
                     )
+            self._enforce_single_hospital_doctor(int(doctor_id), target_hosp_id)
 
             for branch_item in hosp_aff.get("branches", []):
                 branch_id = int(branch_item.get("branch_id", 0))
@@ -3905,6 +3923,8 @@ class CatalystHealthService:
         doc = self.client.table("doctors").get_row(doctor_id)
         if not doc:
             raise HTTPException(status_code=404, detail="Doctor not found in central registry.")
+
+        self._enforce_single_hospital_doctor(int(doctor_id), int(hospital_id))
 
         # Resolve or create branch department
         bdept_res = self.client.execute_query(f"SELECT ROWID FROM branch_departments WHERE branch_id = {branch_id} LIMIT 1")
