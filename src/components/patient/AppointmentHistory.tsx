@@ -45,10 +45,10 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-8 py-10">
-      <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between mb-8 pb-4 border-b border-canto-border">
+      <div className="flex flex-col sm:flex-row items-start sm:items-end justify-between mb-8 pb-4 border-b border-ink-divider">
         <div>
-          <h1 className="text-3xl font-bold text-canto-primary tracking-tight">Your Care Records & History</h1>
-          <p className="text-sm text-canto-secondary mt-1">
+          <h1 className="text-3xl font-bold text-ink tracking-tight">Your Care Records & History</h1>
+          <p className="text-sm text-ink-muted mt-1">
             Active consultation passes, digital queue status, and past visit summaries.
           </p>
         </div>
@@ -58,10 +58,10 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
       </div>
 
       {appointments.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-lg border border-canto-border p-8">
-          <Calendar className="w-10 h-10 text-canto-secondary/50 mx-auto mb-3" />
-          <h3 className="text-base font-bold text-canto-primary">No appointments scheduled</h3>
-          <p className="text-xs text-canto-secondary mt-1 max-w-sm mx-auto">
+        <div className="text-center py-16 bg-white rounded-lg border border-ink-divider p-8">
+          <Calendar className="w-10 h-10 text-ink-muted mx-auto mb-3" />
+          <h3 className="text-base font-bold text-ink">No appointments scheduled</h3>
+          <p className="text-xs text-ink-muted mt-1 max-w-sm mx-auto">
             You don't have any booked appointments yet. Explore verified doctors to reserve a consultation slot.
           </p>
           <Button variant="primary" size="sm" onClick={onBookNew} className="mt-4">
@@ -75,55 +75,55 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
             return (
               <div
                 key={appt.id}
-                className="bg-white p-5 rounded-lg border border-canto-border shadow-subtle hover:border-canto-border/90 transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
+                className="bg-white p-5 rounded-lg border border-ink-divider shadow-subtle hover:border-ink-divider transition-all flex flex-col md:flex-row items-start md:items-center justify-between gap-5"
               >
                 <div className="flex items-start gap-4">
-                  <div className="w-12 h-12 rounded-full bg-canto-soft-teal text-canto-teal flex items-center justify-center font-bold text-sm shrink-0 border border-canto-teal/20">
+                  <div className="w-12 h-12 rounded-full bg-accent-soft text-accent flex items-center justify-center font-bold text-sm shrink-0 border border-accent">
                     {appt.doctor?.profile.first_name[4] || 'Dr'}
                   </div>
 
                   <div className="space-y-1">
                     <div className="flex items-center gap-2.5">
-                      <h3 className="text-base font-bold text-canto-primary">
+                      <h3 className="text-base font-bold text-ink">
                         {appt.doctor?.profile.first_name} {appt.doctor?.profile.last_name}
                       </h3>
                       <Badge variant={appt.status === 'booked' ? 'booked' : appt.status === 'completed' ? 'completed' : 'cancelled'}>
                         {appt.status.toUpperCase()}
                       </Badge>
-                      <span className="text-xs font-mono font-medium text-canto-secondary">
+                      <span className="text-xs tabular-nums font-medium text-ink-muted">
                         {appt.booking_reference}
                       </span>
                     </div>
 
-                    <p className="text-xs text-canto-secondary font-medium">
+                    <p className="text-xs text-ink-muted font-medium">
                       {appt.doctor?.specialities[0]?.name} &bull; {appt.branch?.name}
                     </p>
 
-                    <div className="flex flex-wrap items-center gap-4 text-xs text-canto-secondary pt-1">
-                      <span className="flex items-center gap-1 font-semibold text-canto-primary">
-                        <Calendar className="w-3.5 h-3.5 text-canto-teal" />
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-ink-muted pt-1">
+                      <span className="flex items-center gap-1 font-semibold text-ink">
+                        <Calendar className="w-3.5 h-3.5 text-accent" />
                         {appt.appointment_date}
                       </span>
-                      <span className="flex items-center gap-1 font-semibold text-canto-primary">
-                        <Clock className="w-3.5 h-3.5 text-canto-teal" />
+                      <span className="flex items-center gap-1 font-semibold text-ink">
+                        <Clock className="w-3.5 h-3.5 text-accent" />
                         {appt.start_time} - {appt.end_time}
                       </span>
                       <span className="flex items-center gap-1 capitalize">
                         {appt.consultation_type === 'in_person' ? (
                           <>
-                            <MapPin className="w-3.5 h-3.5 text-canto-teal" /> In-Person Care Hub
+                            <MapPin className="w-3.5 h-3.5 text-accent" /> In-Person Care Hub
                           </>
                         ) : (
                           <>
-                            <Video className="w-3.5 h-3.5 text-canto-teal" /> HD Video Call
+                            <Video className="w-3.5 h-3.5 text-accent" /> HD Video Call
                           </>
                         )}
                       </span>
                     </div>
 
                     {appt.chief_complaint && (
-                      <p className="text-xs text-canto-secondary pt-1">
-                        <strong className="text-canto-primary font-medium">Reason:</strong> {appt.chief_complaint}
+                      <p className="text-xs text-ink-muted pt-1">
+                        <strong className="text-ink font-medium">Reason:</strong> {appt.chief_complaint}
                       </p>
                     )}
 
@@ -136,7 +136,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-2.5 w-full md:w-auto justify-end border-t md:border-t-0 pt-3 md:pt-0 border-canto-border">
+                <div className="flex items-center gap-2.5 w-full md:w-auto justify-end border-t md:border-t-0 pt-3 md:pt-0 border-ink-divider">
                   <Button
                     variant="secondary"
                     size="sm"
@@ -173,7 +173,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
       >
         {selectedApptForCancel && (
           <div className="space-y-4">
-            <div className="p-3 bg-amber-50 rounded border border-amber-200 text-xs text-amber-800">
+            <div className="p-3 bg-status-warningBg rounded border border-amber-200 text-xs text-amber-800">
               <p className="font-semibold">Important:</p>
               <p className="mt-0.5">
                 Cancelling will release slot <strong>{selectedApptForCancel.start_time}</strong> on <strong>{selectedApptForCancel.appointment_date}</strong>. 
@@ -182,7 +182,7 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
             </div>
 
             <div>
-              <label className="text-xs font-semibold text-canto-primary block mb-1">
+              <label className="text-xs font-semibold text-ink block mb-1">
                 Reason for Cancellation (Required)
               </label>
               <input
@@ -190,11 +190,11 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
                 value={cancelReason}
                 onChange={(e) => setCancelReason(e.target.value)}
                 placeholder="e.g. Schedule clash, symptom resolved, emergency..."
-                className="w-full px-3 py-2 text-sm canto-input rounded-md"
+                className="w-full px-3 py-2 text-sm bg-white border border-ink-border rounded-xl text-ink focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 rounded-md"
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-canto-border">
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-ink-divider">
               <Button variant="ghost" size="sm" onClick={() => setSelectedApptForCancel(null)}>
                 Keep Appointment
               </Button>
@@ -222,11 +222,11 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
       >
         {viewPassAppt && (
           <div className="space-y-4 text-center py-2">
-            <div className="p-5 rounded-lg bg-canto-surface border border-canto-border text-left space-y-3 font-sans">
-              <div className="flex items-center justify-between pb-3 border-b border-canto-border">
+            <div className="p-5 rounded-lg bg-canvas border border-ink-divider text-left space-y-3 font-sans">
+              <div className="flex items-center justify-between pb-3 border-b border-ink-divider">
                 <div>
-                  <span className="text-[11px] uppercase tracking-wider text-canto-secondary block">Pass Reference</span>
-                  <span className="text-base font-mono font-bold text-canto-teal tracking-wide">
+                  <span className="text-[11px] uppercase tracking-wider text-ink-muted block">Pass Reference</span>
+                  <span className="text-base tabular-nums font-bold text-accent tracking-wide">
                     {viewPassAppt.booking_reference}
                   </span>
                 </div>
@@ -237,26 +237,26 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
 
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <span className="text-canto-secondary block">Patient</span>
-                  <span className="font-semibold text-canto-primary">{viewPassAppt.patient?.profile.first_name} {viewPassAppt.patient?.profile.last_name}</span>
+                  <span className="text-ink-muted block">Patient</span>
+                  <span className="font-semibold text-ink">{viewPassAppt.patient?.profile.first_name} {viewPassAppt.patient?.profile.last_name}</span>
                 </div>
                 <div>
-                  <span className="text-canto-secondary block">Practitioner</span>
-                  <span className="font-semibold text-canto-primary">{viewPassAppt.doctor?.profile.first_name} {viewPassAppt.doctor?.profile.last_name}</span>
+                  <span className="text-ink-muted block">Practitioner</span>
+                  <span className="font-semibold text-ink">{viewPassAppt.doctor?.profile.first_name} {viewPassAppt.doctor?.profile.last_name}</span>
                 </div>
                 <div>
-                  <span className="text-canto-secondary block">Date & Time</span>
-                  <span className="font-semibold text-canto-primary">{viewPassAppt.appointment_date} ({viewPassAppt.start_time})</span>
+                  <span className="text-ink-muted block">Date & Time</span>
+                  <span className="font-semibold text-ink">{viewPassAppt.appointment_date} ({viewPassAppt.start_time})</span>
                 </div>
                 <div>
-                  <span className="text-canto-secondary block">Location</span>
-                  <span className="font-semibold text-canto-primary">{viewPassAppt.branch?.name}</span>
+                  <span className="text-ink-muted block">Location</span>
+                  <span className="font-semibold text-ink">{viewPassAppt.branch?.name}</span>
                 </div>
               </div>
 
-              <div className="pt-2 border-t border-canto-border text-[11px] text-canto-secondary flex items-center justify-between">
-                <span>Payment: <strong className="text-canto-primary uppercase">{viewPassAppt.payment_status}</strong></span>
-                <span>Type: <strong className="text-canto-primary capitalize">{viewPassAppt.consultation_type.replace('_', ' ')}</strong></span>
+              <div className="pt-2 border-t border-ink-divider text-[11px] text-ink-muted flex items-center justify-between">
+                <span>Payment: <strong className="text-ink uppercase">{viewPassAppt.payment_status}</strong></span>
+                <span>Type: <strong className="text-ink capitalize">{viewPassAppt.consultation_type.replace('_', ' ')}</strong></span>
               </div>
             </div>
 

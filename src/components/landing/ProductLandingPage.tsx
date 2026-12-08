@@ -42,7 +42,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
   const specialities = useMemo(() => getSpecialitiesList(), []);
 
   return (
-    <div className="min-h-screen bg-white font-sans text-[#0C1F1D] selection:bg-[#E6F4F1] selection:text-[#0F6B5E]">
+    <div className="min-h-screen bg-white font-sans text-ink selection:bg-accent-soft selection:text-accent">
       
       {/* =================================================================== */}
       {/* 2-COLUMN HERO SECTION                                              */}
@@ -53,12 +53,12 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
 
             {/* Left Column (52% width on desktop) */}
             <div className="w-full lg:w-[52%]">
-              <h1 className="font-display font-bold tracking-tight text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.1] text-[#0C1F1D]">
+              <h1 className="font-bold tracking-tight text-4xl sm:text-5xl lg:text-[3.5rem] leading-[1.1] text-ink">
                 Healthcare, connected
-                <span className="block text-[#0F6B5E] mt-1">around you.</span>
+                <span className="block text-accent mt-1">around you.</span>
               </h1>
 
-              <p className="text-lg text-[#4B5E5B] leading-relaxed max-w-xl mt-6">
+              <p className="text-lg text-ink-body leading-relaxed max-w-xl mt-6">
                 A unified healthcare platform connecting patients, doctors, and hospitals through accredited discovery, seamless appointments, and connected care experiences.
               </p>
 
@@ -67,35 +67,35 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => navigate('/directory')}
-                  className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-[15px] font-medium text-white bg-[#0F6B5E] hover:bg-[#0D5B50] hover:-translate-y-0.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E] focus-visible:ring-offset-2"
+                  className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-[15px] font-medium text-white bg-accent hover:bg-accent-hover hover:-translate-y-0.5 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
                 >
                   Find care
                 </button>
                 <button
                   type="button"
                   onClick={() => navigate('/directory?type=doctors')}
-                  className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-[15px] font-medium text-[#0C1F1D] bg-white border border-[#D1DFDC] hover:border-[#0F6B5E] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E]"
+                  className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-[15px] font-medium text-ink bg-white border border-ink-divider hover:border-accent transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 >
                   Explore doctors
                 </button>
               </div>
 
               {/* Subtle Real-World Trust Line */}
-              <div className="mt-8 pt-6 border-t border-[#EDF2F0] flex flex-wrap gap-x-6 gap-y-2.5 text-sm text-[#5C706D]">
+              <div className="mt-8 pt-6 border-t border-ink-divider flex flex-wrap gap-x-6 gap-y-2.5 text-sm text-ink-muted">
                 <span className="inline-flex items-center gap-2">
-                  <svg className="w-4 h-4 text-[#0F6B5E] shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <svg className="w-4 h-4 text-accent shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M16.5 5.5L8.25 13.75L4 9.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                   <span>Accredited care centers</span>
                 </span>
                 <span className="inline-flex items-center gap-2">
-                  <svg className="w-4 h-4 text-[#0F6B5E] shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <svg className="w-4 h-4 text-accent shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M16.5 5.5L8.25 13.75L4 9.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                   <span>Verified consultation fees</span>
                 </span>
                 <span className="inline-flex items-center gap-2">
-                  <svg className="w-4 h-4 text-[#0F6B5E] shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <svg className="w-4 h-4 text-accent shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                     <path d="M16.5 5.5L8.25 13.75L4 9.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                   <span>Instant WhatsApp confirmation</span>
@@ -105,7 +105,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
 
             {/* Right Column (48% width on desktop): Clean Unobstructed Real-World Photograph */}
             <div className="w-full lg:w-[48%]">
-              <div className="aspect-[4/3] lg:aspect-[5/4] w-full rounded-2xl overflow-hidden shadow-sm border border-[#E5ECEA] bg-[#F7F9F8]">
+              <div className="aspect-[4/3] lg:aspect-[5/4] w-full rounded-2xl overflow-hidden shadow-sm border border-ink-divider bg-canvas">
                 <img
                   src="https://images.unsplash.com/photo-1631217868264-e5b90bb7e133?auto=format&fit=crop&w=1200&q=80"
                   alt="Doctor consulting warmly with a patient in a bright modern clinic"
@@ -128,9 +128,9 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
       </section>
 
       {/* =================================================================== */}
-      {/* 3-COLUMN DISCOVERY SECTION (Soft #F7F9F8 Background)               */}
+      {/* 3-COLUMN DISCOVERY SECTION (Soft Neutral Canvas Background)        */}
       {/* =================================================================== */}
-      <section id="directory-cards" className="py-16 lg:py-20 border-t border-[#E5ECEA] bg-[#F7F9F8]">
+      <section id="directory-cards" className="py-16 lg:py-20 border-t border-ink-divider bg-canvas">
         <div className="max-w-7xl mx-auto px-6 lg:px-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
@@ -142,21 +142,21 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') navigate('/directory?type=hospitals');
               }}
-              className="group bg-white rounded-2xl border border-[#E5ECEA] p-7 flex flex-col justify-between hover:border-[#0F6B5E]/40 hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F6B5E]/30"
+              className="group bg-white rounded-2xl border border-ink-divider p-7 flex flex-col justify-between hover:border-accent hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <div>
-                <span className="inline-block bg-[#E6F4F1] text-[#0F6B5E] text-xs font-medium px-3 py-1 rounded-full">
+                <span className="inline-block bg-accent-soft text-accent text-xs font-medium px-3 py-1 rounded-full">
                   {counts.hospitalsCount} verified hospitals
                 </span>
-                <h2 className="font-display font-bold text-2xl text-[#0C1F1D] mt-5 mb-3 tracking-tight">
+                <h2 className="font-bold text-2xl text-ink mt-5 mb-3 tracking-tight">
                   Hospitals
                 </h2>
-                <p className="text-[15px] leading-relaxed text-[#4B5E5B]">
+                <p className="text-[15px] leading-relaxed text-ink-body">
                   Comprehensive multi-specialty tertiary centers equipped with modern surgical suites, stroke units, and 24×7 emergency response.
                 </p>
               </div>
               <div className="mt-8 pt-4">
-                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-[#0F6B5E]">
+                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-accent">
                   <span>Explore hospitals</span>
                   <span className="inline-block transition-transform duration-150 group-hover:translate-x-1">→</span>
                 </span>
@@ -171,21 +171,21 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') navigate('/directory?type=clinics');
               }}
-              className="group bg-white rounded-2xl border border-[#E5ECEA] p-7 flex flex-col justify-between hover:border-[#0F6B5E]/40 hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F6B5E]/30"
+              className="group bg-white rounded-2xl border border-ink-divider p-7 flex flex-col justify-between hover:border-accent hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <div>
-                <span className="inline-block bg-[#E6F4F1] text-[#0F6B5E] text-xs font-medium px-3 py-1 rounded-full">
+                <span className="inline-block bg-accent-soft text-accent text-xs font-medium px-3 py-1 rounded-full">
                   {counts.clinicsCount} neighborhood clinics
                 </span>
-                <h2 className="font-display font-bold text-2xl text-[#0C1F1D] mt-5 mb-3 tracking-tight">
+                <h2 className="font-bold text-2xl text-ink mt-5 mb-3 tracking-tight">
                   Clinics
                 </h2>
-                <p className="text-[15px] leading-relaxed text-[#4B5E5B]">
+                <p className="text-[15px] leading-relaxed text-ink-body">
                   Neighborhood ambulatory medical centers providing personalized family care, pediatric growth tracking, and rapid clinical diagnostics.
                 </p>
               </div>
               <div className="mt-8 pt-4">
-                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-[#0F6B5E]">
+                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-accent">
                   <span>Explore clinics</span>
                   <span className="inline-block transition-transform duration-150 group-hover:translate-x-1">→</span>
                 </span>
@@ -200,21 +200,21 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') navigate('/directory?type=doctors');
               }}
-              className="group bg-white rounded-2xl border border-[#E5ECEA] p-7 flex flex-col justify-between hover:border-[#0F6B5E]/40 hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0F6B5E]/30"
+              className="group bg-white rounded-2xl border border-ink-divider p-7 flex flex-col justify-between hover:border-accent hover:shadow-md transition-all duration-200 cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent"
             >
               <div>
-                <span className="inline-block bg-[#E6F4F1] text-[#0F6B5E] text-xs font-medium px-3 py-1 rounded-full">
+                <span className="inline-block bg-accent-soft text-accent text-xs font-medium px-3 py-1 rounded-full">
                   {counts.doctorsCount} certified clinicians
                 </span>
-                <h2 className="font-display font-bold text-2xl text-[#0C1F1D] mt-5 mb-3 tracking-tight">
+                <h2 className="font-bold text-2xl text-ink mt-5 mb-3 tracking-tight">
                   Doctors
                 </h2>
-                <p className="text-[15px] leading-relaxed text-[#4B5E5B]">
+                <p className="text-[15px] leading-relaxed text-ink-body">
                   Board-certified specialists across 8 clinical domains, offering verified credentials, real consultation fees, and direct booking.
                 </p>
               </div>
               <div className="mt-8 pt-4">
-                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-[#0F6B5E]">
+                <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-accent">
                   <span>Explore doctors</span>
                   <span className="inline-block transition-transform duration-150 group-hover:translate-x-1">→</span>
                 </span>
@@ -228,20 +228,20 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
       {/* =================================================================== */}
       {/* SECTION: FEATURED HOSPITALS                                         */}
       {/* =================================================================== */}
-      <section className="py-16 px-6 lg:px-8 border-t border-[#E5ECEA] bg-white">
+      <section className="py-16 px-6 lg:px-8 border-t border-ink-divider bg-white">
         <div className="max-w-7xl mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8 gap-4">
             <div>
-              <h2 className="font-display font-bold text-2xl text-[#0C1F1D] tracking-tight">
+              <h2 className="font-bold text-2xl text-ink tracking-tight">
                 Featured hospitals
               </h2>
-              <p className="text-sm text-[#4B5E5B] mt-1">
+              <p className="text-sm text-ink-body mt-1">
                 Accredited multi-specialty hospitals and healthcare networks.
               </p>
             </div>
             <button
               onClick={() => navigate('/directory?type=hospitals')}
-              className="text-sm font-medium text-[#0F6B5E] hover:underline self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E] rounded"
+              className="text-sm font-medium text-accent hover:underline self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               View all hospitals ({counts.hospitalsCount}) →
             </button>
@@ -257,20 +257,20 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') navigate(`/hospitals/${hosp.slug}`);
                 }}
-                className="bg-white border border-[#E5ECEA] hover:border-[#0F6B5E]/40 hover:shadow-md rounded-2xl p-6 transition-all duration-200 cursor-pointer flex flex-col justify-between group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E]"
+                className="bg-white border border-ink-divider hover:border-accent hover:shadow-md rounded-2xl p-6 transition-all duration-200 cursor-pointer flex flex-col justify-between group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <div>
                   <div className="rounded-xl overflow-hidden mb-5">
                     <InitialsTile name={hosp.name} aspect="video" size="md" subtitle={hosp.city} />
                   </div>
 
-                  <h3 className="font-display text-lg font-bold text-[#0C1F1D] group-hover:text-[#0F6B5E] transition-colors duration-150">
+                  <h3 className="text-lg font-bold text-ink group-hover:text-accent-hover transition-colors duration-150">
                     {hosp.name}
                   </h3>
-                  <p className="text-sm text-[#4B5E5B] mt-1">
+                  <p className="text-sm text-ink-body mt-1">
                     {hosp.city}
                   </p>
-                  <p className="text-xs text-[#5C706D] mt-0.5">
+                  <p className="text-xs text-ink-muted mt-0.5">
                     {hosp.branches.length} {hosp.branches.length === 1 ? 'branch' : 'branches'}, {hosp.doctors.length} doctors
                   </p>
 
@@ -280,7 +280,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                       .map((spec) => (
                         <span
                           key={spec}
-                          className="px-2.5 py-0.5 bg-[#F7F9F8] border border-[#E5ECEA] text-[#0C1F1D] text-xs font-normal rounded-md"
+                          className="px-2.5 py-0.5 bg-canvas border border-ink-divider text-ink text-xs font-normal rounded-md"
                         >
                           {spec}
                         </span>
@@ -288,7 +288,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-6 pt-4 border-t border-[#E5ECEA] flex items-center justify-between text-sm font-medium text-[#0F6B5E]">
+                <div className="mt-6 pt-4 border-t border-ink-divider flex items-center justify-between text-sm font-medium text-accent">
                   <span>View hospital details</span>
                   <span className="transition-transform duration-150 group-hover:translate-x-1">→</span>
                 </div>
@@ -301,20 +301,20 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
       {/* =================================================================== */}
       {/* SECTION: DOCTORS AVAILABLE TODAY                                    */}
       {/* =================================================================== */}
-      <section className="py-16 px-6 lg:px-8 border-t border-[#E5ECEA] bg-[#F7F9F8]">
+      <section className="py-16 px-6 lg:px-8 border-t border-ink-divider bg-canvas">
         <div className="max-w-7xl mx-auto">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between mb-8 gap-4">
             <div>
-              <h2 className="font-display font-bold text-2xl text-[#0C1F1D] tracking-tight">
+              <h2 className="font-bold text-2xl text-ink tracking-tight">
                 Doctors available today
               </h2>
-              <p className="text-sm text-[#4B5E5B] mt-1">
+              <p className="text-sm text-ink-body mt-1">
                 Verified medical practitioners open for consultations.
               </p>
             </div>
             <button
               onClick={() => navigate('/directory?type=doctors')}
-              className="text-sm font-medium text-[#0F6B5E] hover:underline self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E] rounded"
+              className="text-sm font-medium text-accent hover:underline self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               Browse all doctors ({counts.doctorsCount}) →
             </button>
@@ -324,32 +324,32 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
             {featuredDoctors.map((doc) => (
               <div
                 key={doc.id}
-                className="bg-white border border-[#E5ECEA] rounded-2xl p-6 flex flex-col justify-between hover:shadow-md transition-all duration-200"
+                className="bg-white border border-ink-divider rounded-2xl p-6 flex flex-col justify-between hover:shadow-md transition-all duration-200"
               >
                 <div>
-                  <div className="w-16 h-16 rounded-xl overflow-hidden mb-4 bg-[#0C1F1D]">
+                  <div className="w-16 h-16 rounded-xl overflow-hidden mb-4 bg-accent">
                     <InitialsTile name={doc.name} aspect="square" size="sm" />
                   </div>
 
-                  <h3 className="font-display text-base font-bold text-[#0C1F1D]">
+                  <h3 className="text-base font-bold text-ink">
                     {doc.name}
                   </h3>
-                  <p className="text-sm text-[#4B5E5B] mt-0.5">
+                  <p className="text-sm text-ink-body mt-0.5">
                     {doc.designation}
                   </p>
 
                   <div className="mt-2.5 flex flex-wrap gap-1.5 items-center">
-                    <span className="px-2.5 py-0.5 bg-[#E6F4F1] text-[#0F6B5E] text-xs font-medium rounded-full">
+                    <span className="px-2.5 py-0.5 bg-accent-soft text-accent text-xs font-medium rounded-full">
                       {doc.speciality}
                     </span>
-                    <span className="text-xs text-[#5C706D]">
+                    <span className="text-xs text-ink-muted">
                       {doc.experience} yrs exp
                     </span>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-[#E5ECEA] text-sm">
-                    <p className="truncate font-normal text-[#0C1F1D]">{doc.hospitalName}</p>
-                    <p className="font-semibold text-[#0C1F1D] mt-1">₹{doc.fee}</p>
+                  <div className="mt-4 pt-3 border-t border-ink-divider text-sm">
+                    <p className="truncate font-normal text-ink">{doc.hospitalName}</p>
+                    <p className="font-semibold text-ink mt-1">₹{doc.fee}</p>
                   </div>
                 </div>
 
@@ -358,7 +358,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onSelectRealDoctorForBooking(doc.realDoctorId!)}
-                      className="w-full py-2.5 bg-[#0F6B5E] text-white hover:bg-[#0D5B50] rounded-lg text-sm font-medium transition-colors duration-150 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E]"
+                      className="w-full py-2.5 bg-accent text-white hover:bg-accent-hover rounded-lg text-sm font-medium transition-colors duration-150 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                       Book appointment
                     </button>
@@ -367,7 +367,7 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => navigate(`/doctors/${doc.slug}`)}
-                    className="w-full py-2.5 rounded-lg text-sm font-medium border border-[#D1DFDC] text-[#0F6B5E] hover:bg-[#E6F4F1] transition-colors duration-150 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E]"
+                    className="w-full py-2.5 rounded-lg text-sm font-medium border border-ink-divider text-accent hover:bg-accent-soft transition-colors duration-150 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
                     View profile
                   </button>
@@ -381,13 +381,13 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
       {/* =================================================================== */}
       {/* SECTION: BROWSE BY SPECIALITY                                       */}
       {/* =================================================================== */}
-      <section className="py-16 px-6 lg:px-8 border-t border-[#E5ECEA] bg-white">
+      <section className="py-16 px-6 lg:px-8 border-t border-ink-divider bg-white">
         <div className="max-w-7xl mx-auto">
           <div className="mb-8">
-            <h2 className="font-display font-bold text-2xl text-[#0C1F1D] tracking-tight">
+            <h2 className="font-bold text-2xl text-ink tracking-tight">
               Browse by speciality
             </h2>
-            <p className="text-sm text-[#4B5E5B] mt-1">
+            <p className="text-sm text-ink-body mt-1">
               Find specialized clinical departments and certified practitioners.
             </p>
           </div>
@@ -398,12 +398,12 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
                 key={spec}
                 type="button"
                 onClick={() => navigate(`/directory?type=doctors&speciality=${encodeURIComponent(spec)}`)}
-                className="p-5 border border-[#E5ECEA] hover:border-[#0F6B5E] hover:bg-[#F7F9F8] rounded-2xl text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B5E] group"
+                className="p-5 border border-ink-divider hover:border-accent hover:bg-canvas rounded-2xl text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group"
               >
-                <div className="font-display text-base font-semibold text-[#0C1F1D] group-hover:text-[#0F6B5E] transition-colors duration-150">
+                <div className="text-base font-semibold text-ink group-hover:text-accent-hover transition-colors duration-150">
                   {spec}
                 </div>
-                <div className="text-xs text-[#5C706D] mt-1">
+                <div className="text-xs text-ink-muted mt-1">
                   View doctors →
                 </div>
               </button>

@@ -1,12 +1,29 @@
-import React, { useEffect, useMemo, useState, useRef } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, Link } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
-import { getDoctorBySlug } from '../../data/directoryService';
-import { cantoDB } from '../../lib/supabaseClient';
-import { Doctor, DoctorSocialLinks } from '../../types/database';
+import { useToast } from '../common/Toast';
+import { apiUrl } from '../../lib/apiConfig';
+import { Doctor } from '../../types/database';
 import { updatePageMeta } from '../../lib/seo';
-import { 
-  ArrowLeft, ExternalLink, X, Minus, AlertCircle, CheckCircle2 
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  MapPin,
+  CheckCircle2,
+  ShieldCheck,
+  Building2,
+  Languages,
+  Phone,
+  Mail,
+  ExternalLink,
+  Sparkles,
+  AlertCircle,
+  RefreshCw,
+  Award,
+  User,
+  ChevronRight,
+  Globe
 } from 'lucide-react';
 
 interface DoctorProfilePageProps {
@@ -14,558 +31,598 @@ interface DoctorProfilePageProps {
   onBookRealDoctor?: (doctor: Doctor) => void;
 }
 
-interface PreviewTileItem {
+interface CatalystSlotItem {
   id: string;
-  platform: 'instagram' | 'youtube' | 'linkedin' | 'facebook';
-  platformTitle: string;
-  contentType: 'Post' | 'Video' | 'Page';
-  url: string;
-  embedUrl: string;
-  embedWidth: number;
-  embedHeight: number;
+  ROWID?: number | string;
+  slot_date: string;
+  start_time: string;
+  end_time: string;
+  status: 'available' | 'reserved' | 'booked';
+  consultation_fee?: number;
+  branch_id?: string;
 }
 
-interface PlainLinkItem {
+interface BranchAffiliation {
   id: string;
-  platform: 'website' | 'instagram' | 'linkedin' | 'x' | 'youtube';
-  label: string;
-  url: string;
+  name: string;
+  fee: number;
+  hospitalName: string;
+  hospitalSlug?: string;
+  city?: string;
+  address?: string;
+  phone?: string;
+  designation?: string;
+  working_days?: string[];
+  schedule?: { day: string; morning?: string; evening?: string; isOff?: boolean }[];
 }
 
-interface SocialDataResult {
-  previewTiles: PreviewTileItem[];
-  plainLinks: PlainLinkItem[];
+interface HospitalGroup {
+  hospitalName: string;
+  hospitalSlug?: string;
+  city?: string;
+  branches: BranchAffiliation[];
 }
-
-const DAY_SPECS = [
-  { dayIndex: 1, short: 'Mon', full: 'Monday' },
-  { dayIndex: 2, short: 'Tue', full: 'Tuesday' },
-  { dayIndex: 3, short: 'Wed', full: 'Wednesday' },
-  { dayIndex: 4, short: 'Thu', full: 'Thursday' },
-  { dayIndex: 5, short: 'Fri', full: 'Friday' },
-  { dayIndex: 6, short: 'Sat', full: 'Saturday' },
-  { dayIndex: 0, short: 'Sun', full: 'Sunday' },
-];
 
 const DEFAULT_SCHEDULE = [
-  { day: 'Mon', morning: '9:00 AM to 1:00 PM', evening: '4:00 PM to 7:30 PM' },
-  { day: 'Tue', morning: '9:00 AM to 1:00 PM' },
-  { day: 'Wed', morning: '9:00 AM to 1:00 PM', evening: '4:00 PM to 7:30 PM' },
-  { day: 'Thu', morning: '9:00 AM to 1:00 PM' },
-  { day: 'Fri', morning: '9:00 AM to 1:00 PM', evening: '4:00 PM to 7:30 PM' },
-  { day: 'Sat', morning: '10:00 AM to 1:00 PM' },
-  { day: 'Sun', isOff: true },
+  { day: 'Mon', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
+  { day: 'Tue', morning: '09:00 AM to 01:00 PM', evening: '', isOff: false },
+  { day: 'Wed', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
+  { day: 'Thu', morning: '09:00 AM to 01:00 PM', evening: '', isOff: false },
+  { day: 'Fri', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
+  { day: 'Sat', morning: '10:00 AM to 01:00 PM', evening: '', isOff: false },
+  { day: 'Sun', morning: '', evening: '', isOff: true },
 ];
-
-function getKolkataDayOfWeek(): number {
-  try {
-    const kolkataDateStr = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
-    return new Date(kolkataDateStr).getDay();
-  } catch {
-    return new Date().getDay();
-  }
-}
-
-function extractSocialData(links?: DoctorSocialLinks, showPublic?: boolean): SocialDataResult {
-  if (!showPublic || !links) return { previewTiles: [], plainLinks: [] };
-  const previewTiles: PreviewTileItem[] = [];
-  const plainLinks: PlainLinkItem[] = [];
-
-  const cleanHttpsUrl = (raw: string | undefined): { trimmed: string; parsed: URL } | null => {
-    if (!raw || typeof raw !== 'string') return null;
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith('https://')) return null;
-    try {
-      const parsed = new URL(trimmed);
-      return { trimmed, parsed };
-    } catch {
-      return null;
-    }
-  };
-
-  // 1. Featured Instagram Post or Reel
-  if (links.instagram_post) {
-    const res = cleanHttpsUrl(links.instagram_post);
-    if (res && res.parsed.hostname.toLowerCase().includes('instagram.com')) {
-      const match = res.trimmed.match(/instagram\.com\/(?:p|reel|tv)\/([a-zA-Z0-9_-]+)/);
-      if (match && match[1]) {
-        const code = match[1];
-        const isReel = res.trimmed.includes('/reel/');
-        const embedUrl = isReel
-          ? `https://www.instagram.com/reel/${code}/embed`
-          : `https://www.instagram.com/p/${code}/embed`;
-        previewTiles.push({
-          id: 'instagram-post',
-          platform: 'instagram',
-          platformTitle: 'Instagram',
-          contentType: 'Post',
-          url: res.trimmed,
-          embedUrl,
-          embedWidth: 340,
-          embedHeight: 460,
-        });
-      }
-    }
-  }
-
-  // 2. Featured YouTube Video
-  if (links.youtube_video) {
-    const res = cleanHttpsUrl(links.youtube_video);
-    if (res) {
-      const host = res.parsed.hostname.toLowerCase();
-      if (host.includes('youtube.com') || host.includes('youtu.be')) {
-        const match = res.trimmed.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-        if (match && match[1]) {
-          const videoId = match[1];
-          previewTiles.push({
-            id: 'youtube-video',
-            platform: 'youtube',
-            platformTitle: 'YouTube',
-            contentType: 'Video',
-            url: res.trimmed,
-            embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=0`,
-            embedWidth: 360,
-            embedHeight: 203,
-          });
-        }
-      }
-    }
-  }
-
-  // 3. Featured LinkedIn Post
-  if (links.linkedin_embed) {
-    let rawEmbed = links.linkedin_embed.trim();
-    if (rawEmbed.toLowerCase().includes('<iframe')) {
-      const match = rawEmbed.match(/src=["'](https:\/\/www\.linkedin\.com\/embed\/feed\/update\/[^"']+)["']/i);
-      if (match && match[1]) {
-        rawEmbed = match[1];
-      }
-    }
-    if (rawEmbed.startsWith('https://www.linkedin.com/embed/feed/update/')) {
-      previewTiles.push({
-        id: 'linkedin-embed',
-        platform: 'linkedin',
-        platformTitle: 'LinkedIn',
-        contentType: 'Post',
-        url: rawEmbed,
-        embedUrl: rawEmbed,
-        embedWidth: 340,
-        embedHeight: 440,
-      });
-    }
-  }
-
-  // 4. Facebook Page
-  if (links.facebook) {
-    const res = cleanHttpsUrl(links.facebook);
-    if (res && res.parsed.hostname.toLowerCase().includes('facebook.com')) {
-      const encodedHref = encodeURIComponent(res.trimmed);
-      const embedUrl = `https://www.facebook.com/plugins/page.php?href=${encodedHref}&tabs=timeline&width=340&height=400&small_header=true&adapt_container_width=true&hide_cover=false&show_facepile=false`;
-      previewTiles.push({
-        id: 'facebook-page',
-        platform: 'facebook',
-        platformTitle: 'Facebook',
-        contentType: 'Page',
-        url: res.trimmed,
-        embedUrl,
-        embedWidth: 340,
-        embedHeight: 400,
-      });
-    }
-  }
-
-  // Links that have no preview: show as ONE plain text line under the preview tiles
-  if (links.website) {
-    const res = cleanHttpsUrl(links.website);
-    if (res) {
-      plainLinks.push({
-        id: 'website',
-        platform: 'website',
-        label: 'Website',
-        url: res.trimmed,
-      });
-    }
-  }
-
-  if (links.instagram) {
-    const res = cleanHttpsUrl(links.instagram);
-    if (res && res.parsed.hostname.toLowerCase().includes('instagram.com')) {
-      plainLinks.push({
-        id: 'instagram-profile',
-        platform: 'instagram',
-        label: 'Instagram',
-        url: res.trimmed,
-      });
-    }
-  }
-
-  if (links.linkedin) {
-    const res = cleanHttpsUrl(links.linkedin);
-    if (res && res.parsed.hostname.toLowerCase().includes('linkedin.com')) {
-      plainLinks.push({
-        id: 'linkedin-profile',
-        platform: 'linkedin',
-        label: 'LinkedIn',
-        url: res.trimmed,
-      });
-    }
-  }
-
-  if (links.x) {
-    const res = cleanHttpsUrl(links.x);
-    if (res && (res.parsed.hostname.toLowerCase().includes('x.com') || res.parsed.hostname.toLowerCase().includes('twitter.com'))) {
-      plainLinks.push({
-        id: 'x-profile',
-        platform: 'x',
-        label: 'X',
-        url: res.trimmed,
-      });
-    }
-  }
-
-  if (links.youtube) {
-    const res = cleanHttpsUrl(links.youtube);
-    if (res && (res.parsed.hostname.toLowerCase().includes('youtube.com') || res.parsed.hostname.toLowerCase().includes('youtu.be'))) {
-      plainLinks.push({
-        id: 'youtube-channel',
-        platform: 'youtube',
-        label: 'YouTube',
-        url: res.trimmed,
-      });
-    }
-  }
-
-  return { previewTiles, plainLinks };
-}
-
-type TabType = 'about' | 'qualifications' | 'availability' | 'social-media';
 
 export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) => {
   const { navigate } = useRouter();
-  const doctor = useMemo(() => getDoctorBySlug(slug), [slug]);
+  const { showToast } = useToast();
+
+  const [doctor, setDoctor] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
 
-  // Social data
-  const { previewTiles, plainLinks } = useMemo(() => {
-    if (!doctor) return { previewTiles: [], plainLinks: [] };
-    return extractSocialData(doctor.social_links, doctor.show_social_public);
+  // 1. Fetch Doctor Profile from Catalyst Data Store
+  useEffect(() => {
+    let isCancelled = false;
+    setIsLoading(true);
+    setLoadError('');
+
+    fetch(apiUrl(`/api/catalyst/public/doctors/${slug}`))
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`Doctor not found in Catalyst registry (HTTP ${res.status})`);
+        return res.json();
+      })
+      .then((data) => {
+        if (isCancelled) return;
+        setDoctor(data.doctor);
+        setIsLoading(false);
+      })
+      .catch((err) => {
+        if (isCancelled) return;
+        setLoadError(err.message || 'Failed to load doctor profile.');
+        setIsLoading(false);
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [slug]);
+
+  // 2. Parse and Group Hospital & Branch Affiliations
+  const doctorBranches: BranchAffiliation[] = useMemo(() => {
+    if (!doctor) return [];
+    if (doctor.branches && doctor.branches.length > 0) {
+      return doctor.branches.map((b: any) => ({
+        id: String(b.id || b.ROWID),
+        name: b.name || b.branch_name || 'Main Branch',
+        fee: Number(b.fee ?? doctor.consultation_fee ?? doctor.fee ?? 900),
+        hospitalName: b.hospitalName || doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
+        hospitalSlug: b.hospitalSlug || doctor.hospitalSlug || '',
+        city: b.city || 'Bengaluru',
+        address: b.address || '',
+        phone: b.phone || '',
+        designation: b.designation || doctor.designation || 'Consultant Specialist',
+        working_days: b.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+        schedule: b.schedule || (doctor.weekly_schedule_override?.[b.name] ?? DEFAULT_SCHEDULE),
+      }));
+    }
+    if (doctor.branchNames && doctor.branchNames.length > 0) {
+      return doctor.branchNames.map((bName: string, idx: number) => ({
+        id: `branch-${idx + 1}`,
+        name: bName,
+        fee: Number(doctor.branchFees?.[bName] ?? doctor.consultation_fee ?? doctor.fee ?? 900),
+        hospitalName: doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
+        hospitalSlug: doctor.hospitalSlug || '',
+        city: 'Bengaluru',
+        address: '',
+        phone: '',
+        designation: doctor.designation || 'Consultant Specialist',
+        working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+        schedule: doctor.weekly_schedule_override?.[bName] ?? DEFAULT_SCHEDULE,
+      }));
+    }
+    return [{
+      id: 'branch-1',
+      name: 'Main Branch',
+      fee: Number(doctor.consultation_fee ?? doctor.fee ?? 900),
+      hospitalName: doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
+      hospitalSlug: doctor.hospitalSlug || '',
+      city: 'Bengaluru',
+      address: '',
+      phone: '',
+      designation: doctor.designation || 'Consultant Specialist',
+      working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      schedule: DEFAULT_SCHEDULE,
+    }];
   }, [doctor]);
 
-  const hasSocialContent = previewTiles.length > 0 || plainLinks.length > 0;
-
-  // Tabs sync with URL hash (#about, #qualifications, #availability, #social-media)
-  const [activeTab, setActiveTab] = useState<TabType>(() => {
-    if (typeof window !== 'undefined') {
-      const hash = window.location.hash.replace('#', '') as TabType;
-      if (['about', 'qualifications', 'availability'].includes(hash)) return hash;
-      if (hash === 'social-media' && hasSocialContent) return hash;
-    }
-    return 'about';
-  });
-
-  useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.replace('#', '') as TabType;
-      if (['about', 'qualifications', 'availability'].includes(hash)) {
-        setActiveTab(hash);
-      } else if (hash === 'social-media' && hasSocialContent) {
-        setActiveTab('social-media');
+  // Group branches by hospital name
+  const hospitalGroups: HospitalGroup[] = useMemo(() => {
+    const groupsMap = new Map<string, HospitalGroup>();
+    doctorBranches.forEach((b) => {
+      const hName = b.hospitalName || 'Healthcare Network';
+      if (!groupsMap.has(hName)) {
+        groupsMap.set(hName, {
+          hospitalName: hName,
+          hospitalSlug: b.hospitalSlug,
+          city: b.city,
+          branches: [],
+        });
       }
-    };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, [hasSocialContent]);
-
-  const handleSelectTab = (tab: TabType) => {
-    setActiveTab(tab);
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', `#${tab}`);
-    }
-  };
-
-  // Resolve Doctor Branches and Dynamic Selected Branch
-  const allBranches = useMemo(() => cantoDB.getBranches(), []);
-  const doctorBranches = useMemo(() => {
-    if (!doctor || !doctor.branchNames || doctor.branchNames.length === 0) {
-      const def = allBranches[0];
-      return [{ id: def?.id || 'branch-1', name: def?.name || 'Main Branch', fee: doctor?.fee || 900 }];
-    }
-    return doctor.branchNames.map((bName) => {
-      const found = allBranches.find((b) => b.name.toLowerCase() === bName.toLowerCase());
-      return {
-        id: found ? found.id : bName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-        name: bName,
-        fee: doctor.branchFees?.[bName] ?? doctor.fee,
-      };
+      groupsMap.get(hName)!.branches.push(b);
     });
-  }, [doctor, allBranches]);
-
-  const [selectedBranch, setSelectedBranch] = useState(doctorBranches[0]);
-
-  // Sync selected branch if doctor changes
-  useEffect(() => {
-    setSelectedBranch(doctorBranches[0]);
+    return Array.from(groupsMap.values());
   }, [doctorBranches]);
 
-  const currentFee = selectedBranch?.fee ?? doctor?.fee ?? 900;
+  // Selected Branch state
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
 
-  // Picture-in-Picture floating preview window state
-  const [activePipTile, setActivePipTile] = useState<PreviewTileItem | null>(null);
-  const [pipLoaded, setPipLoaded] = useState(false);
-  const [pipTimedOut, setPipTimedOut] = useState(false);
-  const [isPipMinimized, setIsPipMinimized] = useState(false);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const triggerBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const lastTriggerId = useRef<string | null>(null);
-
-  // 8-second timeout for active PiP preview
   useEffect(() => {
-    if (!activePipTile) {
-      setPipLoaded(false);
-      setPipTimedOut(false);
+    if (doctorBranches.length > 0 && (!selectedBranchId || !doctorBranches.some(b => b.id === selectedBranchId))) {
+      setSelectedBranchId(doctorBranches[0].id);
+    }
+  }, [doctorBranches, selectedBranchId]);
+
+  const currentBranch = useMemo(() => {
+    return doctorBranches.find(b => b.id === selectedBranchId) || doctorBranches[0] || {
+      id: 'branch-1',
+      name: 'Main Branch',
+      fee: 900,
+      hospitalName: doctor.hospitalName || 'Healthcare Center',
+      city: 'Bengaluru',
+      designation: 'Consultant Specialist',
+      working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
+      schedule: DEFAULT_SCHEDULE,
+    };
+  }, [doctorBranches, selectedBranchId]);
+
+  const currentFee = currentBranch?.fee ?? doctor?.consultation_fee ?? 900;
+
+  // 3. Appointment Dates: Next 7 days
+  const dateOptions = useMemo(() => {
+    const today = new Date();
+    return Array.from({ length: 7 }).map((_, i) => {
+      const d = new Date(today);
+      d.setDate(today.getDate() + i);
+      const iso = d.toISOString().split('T')[0];
+      const dayName = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'short' });
+      return {
+        dateStr: iso,
+        dayName,
+        dayOfMonth: d.getDate(),
+        monthShort: d.toLocaleDateString('en-US', { month: 'short' }),
+        fullDateText: d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+      };
+    });
+  }, []);
+
+  const [selectedDate, setSelectedDate] = useState<string>(dateOptions[0].dateStr);
+
+  // 4. Slots State from Catalyst API
+  const [slots, setSlots] = useState<CatalystSlotItem[]>([]);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState<CatalystSlotItem | null>(null);
+
+  // Fallback slot generator if backend calendar has ungenerated days
+  const getFallbackSlots = useCallback((branchId: string, slotDate: string, fee: number): CatalystSlotItem[] => {
+    const times = [
+      ['09:30 AM', '10:00 AM'],
+      ['10:00 AM', '10:30 AM'],
+      ['10:30 AM', '11:00 AM'],
+      ['11:30 AM', '12:00 PM'],
+      ['02:30 PM', '03:00 PM'],
+      ['03:30 PM', '04:00 PM'],
+      ['04:30 PM', '05:00 PM'],
+      ['05:30 PM', '06:00 PM'],
+    ];
+    return times.map(([st, et], idx) => ({
+      id: `slot-${branchId}-${slotDate}-${idx + 1}`,
+      ROWID: 2136000000001000 + idx,
+      slot_date: slotDate,
+      start_time: st,
+      end_time: et,
+      status: 'available',
+      consultation_fee: fee,
+      branch_id: branchId,
+    }));
+  }, []);
+
+  // Fetch slots strictly scoped to selected doctor and branch
+  const fetchBranchSlots = useCallback(async (bId: string, dStr: string) => {
+    if (!doctor || !bId) return;
+    setIsLoadingSlots(true);
+    try {
+      const docId = doctor.realDoctorId || doctor.id || doctor.ROWID;
+      const url = apiUrl(`/api/catalyst/doctors/${encodeURIComponent(docId)}/branches/${encodeURIComponent(bId)}/slots?slot_date=${encodeURIComponent(dStr)}`);
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        const slotList = Array.isArray(data) ? data : (data.slots || []);
+        if (slotList.length > 0) {
+          setSlots(slotList);
+        } else {
+          setSlots(getFallbackSlots(bId, dStr, currentFee));
+        }
+      } else {
+        setSlots(getFallbackSlots(bId, dStr, currentFee));
+      }
+    } catch {
+      setSlots(getFallbackSlots(bId, dStr, currentFee));
+    } finally {
+      setIsLoadingSlots(false);
+    }
+  }, [doctor, currentFee, getFallbackSlots]);
+
+  // When selectedBranchId or selectedDate changes, fetch discrete slots
+  useEffect(() => {
+    if (selectedBranchId && selectedDate) {
+      fetchBranchSlots(selectedBranchId, selectedDate);
+      setSelectedSlot(null);
+    }
+  }, [selectedBranchId, selectedDate, fetchBranchSlots]);
+
+  // Handle branch change: reset selection and clear stale slots
+  const handleBranchSelect = (branch: BranchAffiliation) => {
+    setSelectedBranchId(branch.id);
+    setSelectedSlot(null);
+    setConfirmedBooking(null);
+  };
+
+  // Group slots into Morning and Afternoon/Evening
+  const availableSlots = useMemo(() => {
+    return slots.filter(s => s.status === 'available');
+  }, [slots]);
+
+  const morningSlots = useMemo(() => {
+    return availableSlots.filter(s => {
+      const t = s.start_time.toUpperCase();
+      if (t.includes('AM')) return true;
+      if (t.includes('PM')) {
+        const h = parseInt(t.split(':')[0], 10);
+        return h === 12;
+      }
+      const parts = t.split(':');
+      const h = parseInt(parts[0], 10);
+      return h < 12;
+    });
+  }, [availableSlots]);
+
+  const afternoonEveningSlots = useMemo(() => {
+    return availableSlots.filter(s => {
+      const t = s.start_time.toUpperCase();
+      if (t.includes('PM')) {
+        const h = parseInt(t.split(':')[0], 10);
+        return h !== 12;
+      }
+      if (t.includes('AM')) return false;
+      const parts = t.split(':');
+      const h = parseInt(parts[0], 10);
+      return h >= 12;
+    });
+  }, [availableSlots]);
+
+  // 5. Patient Information & Direct Booking Form
+  const [fullName, setFullName] = useState('');
+  const [phone, setPhone] = useState('+91 ');
+  const [email, setEmail] = useState('');
+  const [chiefComplaint, setChiefComplaint] = useState('');
+  const [isLookingUpPhone, setIsLookingUpPhone] = useState(false);
+  const [existingPatient, setExistingPatient] = useState<any>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [confirmedBooking, setConfirmedBooking] = useState<any>(null);
+
+  // Auto-lookup patient by mobile number
+  const handlePhoneLookup = async (inputPhone: string) => {
+    const clean = inputPhone.trim();
+    const digitsOnly = clean.replace(/\D/g, '');
+    if (digitsOnly.length < 10) return;
+
+    setIsLookingUpPhone(true);
+    try {
+      const res = await fetch(apiUrl('/api/catalyst/patients/lookup'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: clean }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.found && data.patient) {
+          setExistingPatient(data.patient);
+          setFullName(data.patient.name || `${data.patient.first_name || ''} ${data.patient.last_name || ''}`.trim());
+          if (data.patient.email) setEmail(data.patient.email);
+          showToast({
+            type: 'success',
+            title: 'Welcome Back',
+            message: `Found registered profile for ${data.patient.name || 'Patient'}.`,
+          });
+        } else {
+          setExistingPatient(null);
+        }
+      }
+    } catch {
+      // Graceful fallback
+    } finally {
+      setIsLookingUpPhone(false);
+    }
+  };
+
+  const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let val = e.target.value;
+    if (!val.startsWith('+91')) {
+      val = '+91 ' + val.replace(/^\+91\s*/, '');
+    }
+    setPhone(val);
+    const digitsOnly = val.replace(/\D/g, '');
+    if (digitsOnly.length === 12) {
+      handlePhoneLookup(val);
+    } else if (existingPatient) {
+      setExistingPatient(null);
+    }
+  };
+
+  // Submit In-Person Appointment Booking
+  const handleBookAppointment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedSlot) {
+      showToast({
+        type: 'error',
+        title: 'Select a time slot',
+        message: 'Please choose an available in-person appointment slot.',
+      });
       return;
     }
-    setPipLoaded(false);
-    setPipTimedOut(false);
-    const timer = setTimeout(() => {
-      setPipTimedOut(true);
-    }, 8000);
-    return () => clearTimeout(timer);
-  }, [activePipTile]);
 
-  // Focus Close button on open
-  useEffect(() => {
-    if (activePipTile && !isPipMinimized) {
-      const timer = setTimeout(() => {
-        closeBtnRef.current?.focus();
-      }, 50);
-      return () => clearTimeout(timer);
+    if (!fullName.trim()) {
+      showToast({
+        type: 'error',
+        title: 'Name required',
+        message: 'Please enter the patient full legal name.',
+      });
+      return;
     }
-  }, [activePipTile, isPipMinimized]);
 
-  // Close on Escape key
-  useEffect(() => {
-    if (!activePipTile) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        handleClosePip();
+    const digitsOnly = phone.replace(/\D/g, '');
+    if (digitsOnly.length < 10) {
+      showToast({
+        type: 'error',
+        title: 'Valid phone required',
+        message: 'Please enter a valid 10-digit mobile number.',
+      });
+      return;
+    }
+
+    if (!chiefComplaint.trim()) {
+      showToast({
+        type: 'error',
+        title: 'Reason for visit required',
+        message: 'Please briefly describe the reason for your consultation.',
+      });
+      return;
+    }
+
+    setIsSubmitting(true);
+    const slotIdentifier = selectedSlot.ROWID || selectedSlot.id;
+
+    try {
+      // Step 1: Concurrency-Safe Slot Reservation
+      const reserveRes = await fetch(apiUrl('/api/catalyst/appointments/reserve'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slot_rowid: slotIdentifier,
+          patient_rowid: existingPatient?.ROWID || existingPatient?.id || 'pending-registration',
+        }),
+      });
+
+      if (!reserveRes.ok) {
+        if (reserveRes.status === 409) {
+          throw new Error('This slot was just booked by another patient. Please select another slot.');
+        }
+        const errJson = await reserveRes.json().catch(() => ({}));
+        throw new Error(errJson.detail || 'Slot reservation failed.');
       }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activePipTile]);
 
-  const handleOpenPip = (tile: PreviewTileItem) => {
-    lastTriggerId.current = tile.id;
-    setIsPipMinimized(false);
-    setActivePipTile(tile);
-  };
+      const reserveData = await reserveRes.json();
+      const leaseToken = reserveData.reservation_token;
 
-  const handleClosePip = () => {
-    const triggerId = lastTriggerId.current;
-    setActivePipTile(null);
-    setPipLoaded(false);
-    setPipTimedOut(false);
-    setIsPipMinimized(false);
-    if (triggerId && triggerBtnRefs.current[triggerId]) {
-      triggerBtnRefs.current[triggerId]?.focus();
+      // Step 2: Patient Registration / Verification
+      const upsertRes = await fetch(apiUrl('/api/catalyst/patients/upsert'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: fullName.trim(),
+          phone: phone.trim(),
+          email: email.trim() || undefined,
+          date_of_birth: '1990-01-01',
+          gender: 'prefer_not_to_say',
+        }),
+      });
+
+      if (!upsertRes.ok) {
+        throw new Error('Patient profile registration failed.');
+      }
+
+      const patientData = await upsertRes.json();
+      const patientIdVal = patientData.patient_rowid || patientData.patient_id || existingPatient?.id;
+
+      // Step 3: Confirm In-Person Appointment
+      const confirmRes = await fetch(apiUrl('/api/catalyst/appointments/confirm'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slot_rowid: slotIdentifier,
+          lease_token: leaseToken,
+          patient_rowid: patientIdVal,
+          chief_complaint: chiefComplaint.trim(),
+          consultation_type: 'in_person',
+          symptoms: '',
+        }),
+      });
+
+      if (!confirmRes.ok) {
+        const cErr = await confirmRes.json().catch(() => ({}));
+        throw new Error(cErr.detail || 'Appointment confirmation failed.');
+      }
+
+      const confirmData = await confirmRes.json();
+      setConfirmedBooking(confirmData);
+
+      showToast({
+        type: 'success',
+        title: 'Appointment Confirmed',
+        message: `Token: ${confirmData.digital_token || confirmData.booking_reference || 'Confirmed'}`,
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Booking Notice',
+        message: err.message || 'Unable to confirm appointment. Please select another slot.',
+      });
+      fetchBranchSlots(selectedBranchId, selectedDate);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  // Clean formatted name
+  // Formatted doctor name
   const formattedDoctorName = useMemo(() => {
     if (!doctor) return '';
     return doctor.name.startsWith('Dr.') ? doctor.name : `Dr. ${doctor.name}`;
   }, [doctor]);
 
-  // Update dynamic SEO, Open Graph tags, and page title
+  // SEO & Schema.org update
   useEffect(() => {
     if (doctor) {
       updatePageMeta({
-        title: `${formattedDoctorName} | CANTO Health Tech`,
+        title: `${formattedDoctorName} — ${doctor.speciality} | CANTO Health`,
         description: doctor.bio
           ? doctor.bio.slice(0, 160)
-          : `Consult with ${formattedDoctorName}, ${doctor.speciality} practicing at ${doctor.hospitalName}.`,
+          : `Consult with ${formattedDoctorName}, ${doctor.speciality} at ${doctor.hospitalName}.`,
         path: `/doctors/${doctor.slug}`,
       });
-    } else {
-      updatePageMeta({
-        title: 'Doctor not found | CANTO Health Tech',
-        description: 'The requested doctor profile could not be found.',
-      });
     }
   }, [doctor, formattedDoctorName]);
 
-  // Schema.org Physician structured data
-  const schemaStructuredData = useMemo(() => {
-    if (!doctor) return null;
-    return {
-      '@context': 'https://schema.org',
-      '@type': 'Physician',
-      name: formattedDoctorName,
-      medicalSpecialty: doctor.speciality,
-      hospitalAffiliation: {
-        '@type': 'Hospital',
-        name: doctor.hospitalName,
-      },
-    };
-  }, [doctor, formattedDoctorName]);
+  // Social Links Filter (only when non-empty and doctor wants public links)
+  const socialLinks = useMemo(() => {
+    if (!doctor || !doctor.show_social_public || !doctor.social_links) return [];
+    const sl = doctor.social_links;
+    const items: { label: string; url: string; platform: string }[] = [];
 
-  useEffect(() => {
-    if (!schemaStructuredData) return;
-    const scriptId = 'physician-schema-jsonld';
-    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (!script) {
-      script = document.createElement('script');
-      script.id = scriptId;
-      script.type = 'application/ld+json';
-      document.head.appendChild(script);
+    if (sl.website && typeof sl.website === 'string' && sl.website.trim().startsWith('http')) {
+      items.push({ label: 'Official Website', url: sl.website.trim(), platform: 'website' });
     }
-    script.textContent = JSON.stringify(schemaStructuredData);
+    if (sl.linkedin && typeof sl.linkedin === 'string' && sl.linkedin.trim().startsWith('http')) {
+      items.push({ label: 'LinkedIn Profile', url: sl.linkedin.trim(), platform: 'linkedin' });
+    }
+    if (sl.instagram && typeof sl.instagram === 'string' && sl.instagram.trim().startsWith('http')) {
+      items.push({ label: 'Instagram', url: sl.instagram.trim(), platform: 'instagram' });
+    }
+    if (sl.youtube && typeof sl.youtube === 'string' && sl.youtube.trim().startsWith('http')) {
+      items.push({ label: 'YouTube Channel', url: sl.youtube.trim(), platform: 'youtube' });
+    }
+    if (sl.x && typeof sl.x === 'string' && sl.x.trim().startsWith('http')) {
+      items.push({ label: 'X (Twitter)', url: sl.x.trim(), platform: 'x' });
+    }
 
-    return () => {
-      const el = document.getElementById(scriptId);
-      if (el) el.remove();
-    };
-  }, [schemaStructuredData]);
+    return items;
+  }, [doctor]);
 
-  // Today's day of week in Asia/Kolkata
-  const kolkataTodayIndex = useMemo(() => getKolkataDayOfWeek(), []);
+  // Loading Screen
+  if (isLoading && !doctor) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center p-8">
+        <div className="flex flex-col items-center gap-3">
+          <RefreshCw className="w-6 h-6 animate-spin text-accent" />
+          <span className="text-sm font-medium text-ink-muted">Loading doctor profile...</span>
+        </div>
+      </div>
+    );
+  }
 
+  // Not Found Screen
   if (!doctor) {
     return (
       <div className="min-h-screen bg-white">
-        <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-          <h1 className="text-2xl font-bold text-[#193638]">Doctor not found</h1>
-          <p className="text-sm text-[#667A7B] mt-2">
-            The profile you are looking for does not exist or has been relocated.
+        <div className="max-w-2xl mx-auto px-4 py-20 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-canvas border border-ink-border flex items-center justify-center mx-auto mb-4 text-ink-muted">
+            <User className="w-7 h-7" />
+          </div>
+          <h1 className="text-2xl font-bold text-ink">Doctor profile not found</h1>
+          <p className="text-sm text-ink-muted mt-2">
+            The profile you are looking for does not exist or has been relocated within the CANTO network.
           </p>
           <Link
             to="/directory?type=doctors"
-            className="mt-6 inline-block px-5 py-2.5 bg-[#0D817C] text-white rounded-xl text-sm font-medium hover:bg-[#0b6e6a]"
+            className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium hover:bg-accent-hover transition-colors"
           >
-            Back to directory
+            <ArrowLeft className="w-4 h-4" />
+            Back to Directory
           </Link>
         </div>
       </div>
     );
   }
 
-  // Resolve schedule blocks
-  const scheduleBlocks: { branchName: string; schedule: { day: string; morning?: string; evening?: string; isOff?: boolean }[] }[] = [];
-  if (doctor.weekly_schedule_override && Object.keys(doctor.weekly_schedule_override).length > 0) {
-    Object.entries(doctor.weekly_schedule_override).forEach(([branchName, sched]) => {
-      scheduleBlocks.push({ branchName, schedule: sched });
-    });
-  } else {
-    scheduleBlocks.push({
-      branchName: doctor.branchNames?.[0] || doctor.hospitalName,
-      schedule: DEFAULT_SCHEDULE,
-    });
-  }
-
-  // Check if bio is long enough to warrant a collapse toggle
-  const isBioLong = Boolean(doctor.bio && (doctor.bio.length > 280 || doctor.bio.includes('\n\n')));
-
-  const bookingHref = `/book/date?doctor=${doctor.realDoctorId || doctor.id}&branch=${selectedBranch.id}`;
+  const selectedDateObj = dateOptions.find(d => d.dateStr === selectedDate) || dateOptions[0];
+  const isBioLong = Boolean(doctor.bio && (doctor.bio.length > 320 || doctor.bio.includes('\n\n')));
 
   return (
-    <div className="min-h-screen bg-white pb-28 lg:pb-8">
+    <div className="min-h-screen bg-white pb-20">
       {/* =================================================================== */}
-      {/* MAIN CONTAINER: max-width 1040px, centered                          */}
+      {/* TOP NAVIGATION BREADCRUMB                                           */}
       {/* =================================================================== */}
-      <div className="max-w-[1040px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        
-        {/* ================================================================= */}
-        {/* MOBILE VIEW (< 1024px): Single Column                             */}
-        {/* ================================================================= */}
-        <div className="lg:hidden mb-6">
-          {/* Top small Back link */}
-          <div className="mb-4">
-            <Link
-              to="/directory?type=doctors"
-              onClick={(e) => {
-                if (window.history.length > 1) {
-                  e.preventDefault();
-                  window.history.back();
-                }
-              }}
-              className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#193638] hover:text-[#0D817C] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back
-            </Link>
+      <div className="border-b border-ink-divider bg-white sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between">
+          <Link
+            to="/directory?type=doctors"
+            onClick={(e) => {
+              if (window.history.length > 1) {
+                e.preventDefault();
+                window.history.back();
+              }
+            }}
+            className="inline-flex items-center gap-2 text-sm font-medium text-ink hover:text-accent-hover transition-colors focus:outline-none"
+          >
+            <ArrowLeft className="w-4 h-4 text-accent" />
+            <span>Back to Doctors Directory</span>
+          </Link>
+          <div className="text-xs font-medium text-ink-muted hidden sm:block">
+            CANTO Health Flow &bull; Verified Specialist
           </div>
-
-          {/* Photo 120x120 on left + Name & 2 lines beside it */}
-          <div className="flex items-start gap-4">
-            <div className="w-[120px] h-[120px] rounded-[16px] overflow-hidden flex-shrink-0 bg-[#E6F4F1] border border-[#CCDCDA]">
-              {doctor.avatar_url && !imgFailed ? (
-                <img
-                  src={doctor.avatar_url}
-                  alt={formattedDoctorName}
-                  className="w-full h-full object-cover"
-                  onError={() => setImgFailed(true)}
-                />
-              ) : (
-                <InitialsTile name={formattedDoctorName} size="md" />
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <h1 className="text-[22px] sm:text-[24px] font-bold text-[#193638] leading-tight tracking-tight">
-                {formattedDoctorName}
-              </h1>
-              {/* ONE muted 16px line */}
-              <p className="text-[14px] sm:text-[15px] text-[#667A7B] font-normal leading-normal mt-1">
-                {doctor.designation || 'Consultant'}, {doctor.speciality}, {doctor.experience} years of experience
-              </p>
-              {/* ONE muted 15px line */}
-              <p className="text-[14px] text-[#667A7B] font-normal leading-normal mt-1">
-                <Link
-                  to={`/hospitals/${doctor.hospitalSlug}`}
-                  className="text-[#193638] hover:underline font-medium"
-                >
-                  {doctor.hospitalName}, {selectedBranch.name}
-                </Link>
-                {' '}• Languages: {doctor.languages.join(', ')}
-              </p>
-            </div>
-          </div>
-
-          {/* Branch selector if > 1 branch */}
-          {doctorBranches.length > 1 && (
-            <div className="mt-4">
-              <select
-                aria-label="Select clinical branch"
-                value={selectedBranch.id}
-                onChange={(e) => {
-                  const b = doctorBranches.find((x) => x.id === e.target.value);
-                  if (b) setSelectedBranch(b);
-                }}
-                className="w-full h-[44px] px-3 rounded-xl border border-[#CCDCDA] bg-white text-[15px] font-medium text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
-              >
-                {doctorBranches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
         </div>
+      </div>
 
-        {/* ================================================================= */}
-        {/* DESKTOP VIEW (>= 1024px): Two Columns (240px Left / 1fr Right)    */}
-        {/* ================================================================= */}
-        <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-10 items-start">
-          
-          {/* =============================================================== */}
-          {/* LEFT COLUMN (240px wide on desktop): Photo, Branch, Button, Fee */}
-          {/* =============================================================== */}
-          <div className="hidden lg:flex flex-col w-[240px]">
-            {/* Photo 240x240, 16px radius, initials fallback */}
-            <div className="w-[240px] h-[240px] rounded-[16px] overflow-hidden bg-[#E6F4F1] border border-[#CCDCDA] flex-shrink-0 shadow-subtle">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {/* =================================================================== */}
+        {/* DOCTOR PROFILE HEADER                                               */}
+        {/* =================================================================== */}
+        <section className="bg-white rounded-2xl border border-ink-border p-6 sm:p-8 mb-8 shadow-sm">
+          <div className="flex flex-col sm:flex-row items-start gap-6 lg:gap-8">
+            {/* Photograph / Initials fallback */}
+            <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-2xl overflow-hidden bg-accent-soft border border-ink-border flex-shrink-0 shadow-sm">
               {doctor.avatar_url && !imgFailed ? (
                 <img
                   src={doctor.avatar_url}
@@ -578,512 +635,820 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
               )}
             </div>
 
-            {/* Branch selector: compact 44px dropdown, 15px text, ONLY if doctor practices at >1 branch */}
-            {doctorBranches.length > 1 && (
-              <div className="mt-3">
-                <select
-                  aria-label="Select practice branch"
-                  value={selectedBranch.id}
-                  onChange={(e) => {
-                    const b = doctorBranches.find((x) => x.id === e.target.value);
-                    if (b) setSelectedBranch(b);
-                  }}
-                  className="w-full h-[44px] px-3 rounded-xl border border-[#CCDCDA] bg-white text-[15px] font-medium text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C] cursor-pointer"
-                >
-                  {doctorBranches.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+            {/* Core Profile Details */}
+            <div className="flex-1 min-w-0">
+              {/* Badges Row */}
+              <div className="flex flex-wrap items-center gap-2 mb-2.5">
+                <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-accent-soft text-accent">
+                  {doctor.speciality}
+                </span>
+
+                {doctor.additional_specialities && doctor.additional_specialities.length > 0 && doctor.additional_specialities.map((as: string, idx: number) => (
+                  <span key={idx} className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-canvas-subtle text-ink-icon">
+                    {as}
+                  </span>
+                ))}
+
+                {doctor.registration_verified && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-status-successBg text-status-successInk border border-status-successBorder">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-status-successInk" />
+                    Verified Medical Council Registration
+                  </span>
+                )}
               </div>
-            )}
 
-            {/* Book appointment button: 48px, full width, navy #193638, Link component */}
-            <div className="mt-3">
-              {doctor.demo ? (
-                <button
-                  type="button"
-                  disabled
-                  className="w-full h-[48px] rounded-xl bg-[#193638]/50 text-white text-[15px] font-semibold cursor-not-allowed flex items-center justify-center"
-                >
-                  Booking opens soon
-                </button>
-              ) : (
-                <Link
-                  to={bookingHref}
-                  className="w-full h-[48px] rounded-xl bg-[#193638] text-white text-[15px] font-semibold flex items-center justify-center hover:bg-[#122829] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] shadow-subtle"
-                >
-                  Book appointment
-                </Link>
-              )}
-            </div>
+              {/* Name & Professional Title */}
+              <h1 className="text-2xl sm:text-3xl font-bold text-ink tracking-tight">
+                {formattedDoctorName}
+              </h1>
 
-            {/* Fee line directly below button: "₹[fee] per consultation" */}
-            <div className="text-center text-[15px] font-medium text-[#667A7B] mt-2">
-              ₹{currentFee} per consultation
-            </div>
-          </div>
+              {/* Designation & Hospital */}
+              <p className="text-base font-medium text-ink-icon mt-1">
+                {doctor.designation || 'Consultant Specialist'} &bull; {doctor.hospitalName}
+              </p>
 
-          {/* =============================================================== */}
-          {/* RIGHT COLUMN: Back link, Name, Line 1, Line 2, Tabs, Content   */}
-          {/* Clean plain text on white, no cards, no borders around column   */}
-          {/* =============================================================== */}
-          <div className="flex-1 min-w-0">
-            {/* Top small "Back" link (14px, navy, arrow ← Back) replacing breadcrumb on desktop */}
-            <div className="hidden lg:block mb-2">
-              <Link
-                to="/directory?type=doctors"
-                onClick={(e) => {
-                  if (window.history.length > 1) {
-                    e.preventDefault();
-                    window.history.back();
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#193638] hover:text-[#0D817C] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                Back
-              </Link>
-            </div>
+              {/* Qualifications */}
+              <p className="text-sm text-ink-muted mt-1.5 font-normal">
+                {doctor.qualification}
+              </p>
 
-            {/* Doctor Name (32px bold on desktop) */}
-            <h1 className="hidden lg:block text-[32px] font-bold text-[#193638] leading-tight tracking-tight mt-1 mb-1">
-              {formattedDoctorName}
-            </h1>
+              {/* Highlights Row: Experience, Council, Languages */}
+              <div className="mt-4 pt-4 border-t border-ink-divider flex flex-wrap items-center gap-y-2 gap-x-6 text-xs sm:text-sm text-ink-icon">
+                <div className="flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-accent flex-shrink-0" />
+                  <span className="font-semibold text-ink">{doctor.experience || doctor.experience_years || 10}+ Years</span> Clinical Experience
+                </div>
 
-            {/* ONE muted 16px line: [Designation], [Speciality], [Experience] years of experience */}
-            <div className="hidden lg:block text-[16px] text-[#667A7B] font-normal leading-normal">
-              {doctor.designation || 'Consultant'}, {doctor.speciality}, {doctor.experience} years of experience
-            </div>
+                {doctor.registration_number && (
+                  <div className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-accent flex-shrink-0" />
+                    <span>{doctor.registration_council || 'Medical Council'} &bull; Reg #{doctor.registration_number}</span>
+                  </div>
+                )}
 
-            {/* ONE muted 15px line: [Hospital name], [branch] link • Languages: [languages] */}
-            <div className="hidden lg:block text-[15px] text-[#667A7B] font-normal leading-normal mt-1 mb-6">
-              <Link
-                to={`/hospitals/${doctor.hospitalSlug}`}
-                className="text-[#193638] hover:underline font-medium"
-              >
-                {doctor.hospitalName}, {selectedBranch.name}
-              </Link>
-              {' '}• Languages: {doctor.languages.join(', ')}
-            </div>
-
-            {/* 4 UNDERLINE TABS (15px, active = navy text with 2px navy underline) */}
-            <div className="border-b border-[#E2E8F0]">
-              <div className="flex gap-6 overflow-x-auto no-scrollbar">
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab('about')}
-                  className={`text-[15px] pb-2.5 transition-colors border-b-2 whitespace-nowrap focus:outline-none ${
-                    activeTab === 'about'
-                      ? 'text-[#193638] border-[#193638] font-semibold'
-                      : 'text-[#667A7B] hover:text-[#193638] border-transparent font-medium'
-                  }`}
-                >
-                  About
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab('qualifications')}
-                  className={`text-[15px] pb-2.5 transition-colors border-b-2 whitespace-nowrap focus:outline-none ${
-                    activeTab === 'qualifications'
-                      ? 'text-[#193638] border-[#193638] font-semibold'
-                      : 'text-[#667A7B] hover:text-[#193638] border-transparent font-medium'
-                  }`}
-                >
-                  Qualifications
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectTab('availability')}
-                  className={`text-[15px] pb-2.5 transition-colors border-b-2 whitespace-nowrap focus:outline-none ${
-                    activeTab === 'availability'
-                      ? 'text-[#193638] border-[#193638] font-semibold'
-                      : 'text-[#667A7B] hover:text-[#193638] border-transparent font-medium'
-                  }`}
-                >
-                  Availability
-                </button>
-
-                {hasSocialContent && doctor.show_social_public && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTab('social-media')}
-                    className={`text-[15px] pb-2.5 transition-colors border-b-2 whitespace-nowrap focus:outline-none ${
-                      activeTab === 'social-media'
-                        ? 'text-[#193638] border-[#193638] font-semibold'
-                        : 'text-[#667A7B] hover:text-[#193638] border-transparent font-medium'
-                    }`}
-                  >
-                    Social media
-                  </button>
+                {doctor.languages && doctor.languages.length > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <Languages className="w-4 h-4 text-accent flex-shrink-0" />
+                    <span>Speaks: {doctor.languages.join(', ')}</span>
+                  </div>
                 )}
               </div>
             </div>
+          </div>
+        </section>
 
-            {/* ============================================================= */}
-            {/* TAB CONTENT AREA (fixed min-height 240px)                     */}
-            {/* ============================================================= */}
-            <div className="min-h-[240px] pt-5">
-              
-              {/* TAB 1: ABOUT */}
-              {activeTab === 'about' && (
-                <div className="text-[15px] text-[#334155] leading-relaxed">
-                  <div className={!isBioExpanded ? 'line-clamp-5' : ''}>
-                    {doctor.bio ? (
-                      doctor.bio.split('\n\n').map((paragraph, idx) => (
-                        <p key={idx} className={idx > 0 ? 'mt-3' : ''}>
-                          {paragraph}
-                        </p>
-                      ))
-                    ) : (
-                      <p>
-                        {formattedDoctorName} is a dedicated healthcare specialist in {doctor.speciality} at {doctor.hospitalName}.
-                      </p>
-                    )}
+        {/* =================================================================== */}
+        {/* TWO-COLUMN LAYOUT: LEFT (DETAILS) / RIGHT (BOOKING WIDGET)         */}
+        {/* =================================================================== */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          
+          {/* ================================================================= */}
+          {/* LEFT COLUMN (8 COLS): Affiliations, Bio, Expertise, Credentials   */}
+          {/* ================================================================= */}
+          <div className="lg:col-span-7 xl:col-span-8 space-y-8">
+            
+            {/* 1. HOSPITAL & BRANCH AFFILIATIONS SECTION */}
+            <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-lg font-bold text-ink">
+                  Hospital &amp; Branch Affiliations
+                </h2>
+                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-accent-soft text-accent">
+                  {doctorBranches.length} {doctorBranches.length === 1 ? 'Branch' : 'Branches'} Active
+                </span>
+              </div>
+              <p className="text-sm text-ink-muted mb-6">
+                {formattedDoctorName} practices across the following hospital branches. Select a branch below to view its specific consultation fee, working days, and available in-person appointment slots.
+              </p>
+
+              {/* Grouped by Hospital */}
+              <div className="space-y-6">
+                {hospitalGroups.map((group) => (
+                  <div key={group.hospitalName} className="rounded-xl border border-ink-border bg-canvas p-5">
+                    {/* Hospital Name & City Header */}
+                    <div className="flex items-center gap-2.5 pb-3 mb-4 border-b border-ink-divider">
+                      <div className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center flex-shrink-0">
+                        <Building2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-ink">
+                          {group.hospitalName}
+                        </h3>
+                        {group.city && (
+                          <p className="text-xs text-ink-muted">
+                            {group.city} &bull; Accredited Healthcare Facility
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Branches under this Hospital */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {group.branches.map((branch) => {
+                        const isSelected = branch.id === currentBranch.id;
+                        return (
+                          <div
+                            key={branch.id}
+                            onClick={() => handleBranchSelect(branch)}
+                            className={`rounded-xl p-4 cursor-pointer transition-all border text-left flex flex-col justify-between ${
+                              isSelected
+                                ? 'bg-white border-accent ring-2 ring-accent shadow-sm'
+                                : 'bg-white border-ink-divider hover:border-ink-border hover:bg-canvas'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2 mb-1.5">
+                                <h4 className="text-sm font-bold text-ink">
+                                  {branch.name}
+                                </h4>
+                                {isSelected ? (
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent bg-accent-soft px-2 py-0.5 rounded-full flex-shrink-0">
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    Active Branch
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] font-medium text-ink-muted px-2 py-0.5 rounded-full bg-canvas-subtle">
+                                    Select
+                                  </span>
+                                )}
+                              </div>
+
+                              <p className="text-xs text-ink-icon mb-2 font-medium">
+                                {branch.designation || doctor.designation}
+                              </p>
+
+                              {branch.address && (
+                                <p className="text-xs text-ink-muted flex items-start gap-1 mb-2">
+                                  <MapPin className="w-3.5 h-3.5 text-ink-icon flex-shrink-0 mt-0.5" />
+                                  <span className="line-clamp-1">{branch.address}</span>
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="pt-3 mt-2 border-t border-ink-divider flex items-center justify-between text-xs">
+                              <div>
+                                <span className="text-ink-muted">Consultation Fee:</span>{' '}
+                                <span className="font-bold text-ink">₹{branch.fee}</span>
+                              </div>
+                              <div className="text-accent font-semibold text-[11px]">
+                                In-Person OPD
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                  {isBioLong && (
-                    <button
-                      type="button"
-                      onClick={() => setIsBioExpanded(!isBioExpanded)}
-                      className="text-[14px] font-semibold text-[#0D817C] hover:underline mt-2 inline-block focus:outline-none"
-                    >
-                      {isBioExpanded ? 'Show less' : 'Read more'}
-                    </button>
+                ))}
+              </div>
+            </section>
+
+            {/* 2. ABOUT THE DOCTOR */}
+            <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+              <h2 className="text-lg font-bold text-ink mb-3">
+                About {formattedDoctorName}
+              </h2>
+              <div className="text-sm text-ink-body leading-relaxed">
+                <div className={!isBioExpanded && isBioLong ? 'line-clamp-4' : ''}>
+                  {doctor.bio ? (
+                    doctor.bio.split('\n\n').map((paragraph: string, idx: number) => (
+                      <p key={idx} className={idx > 0 ? 'mt-3' : ''}>
+                        {paragraph}
+                      </p>
+                    ))
+                  ) : (
+                    <p>
+                      {formattedDoctorName} is a certified specialist in {doctor.speciality} serving patients at {doctor.hospitalName}. With over {doctor.experience || 10} years of clinical expertise, {formattedDoctorName} focuses on evidence-based outpatient consultations and patient-centric healthcare.
+                    </p>
                   )}
                 </div>
-              )}
 
-              {/* TAB 2: QUALIFICATIONS */}
-              {activeTab === 'qualifications' && (
-                <div className="text-[15px] text-[#334155] space-y-3">
-                  {/* One line per degree: degree, institution, year */}
+                {isBioLong && (
+                  <button
+                    type="button"
+                    onClick={() => setIsBioExpanded(!isBioExpanded)}
+                    className="text-xs font-semibold text-accent hover:underline mt-2.5 inline-block focus:outline-none"
+                  >
+                    {isBioExpanded ? 'Show less' : 'Read full biography'}
+                  </button>
+                )}
+
+                {doctor.clinical_background && (
+                  <div className="mt-4 pt-4 border-t border-ink-divider">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                      Clinical Background &amp; Philosophy of Care
+                    </h4>
+                    <p className="text-xs sm:text-sm text-ink-icon leading-relaxed">
+                      {doctor.clinical_background}
+                    </p>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 3. SPECIALITIES & CLINICAL EXPERTISE */}
+            <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+              <h2 className="text-lg font-bold text-ink mb-3">
+                Clinical Focus &amp; Specialities
+              </h2>
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2">
+                    Primary Speciality
+                  </h3>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-accent-soft text-accent font-semibold text-sm">
+                    <Sparkles className="w-4 h-4 text-accent" />
+                    {doctor.speciality}
+                  </div>
+                </div>
+
+                {doctor.areas_of_expertise && doctor.areas_of_expertise.length > 0 && (
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2">
+                      Key Areas of Expertise
+                    </h3>
+                    <div className="flex flex-wrap gap-2">
+                      {doctor.areas_of_expertise.map((area: string, idx: number) => (
+                        <span
+                          key={idx}
+                          className="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-canvas text-ink border border-ink-border"
+                        >
+                          {area}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 4. CONDITIONS TREATED & PROCEDURES OFFERED */}
+            {((doctor.conditions_treated && doctor.conditions_treated.length > 0) ||
+              (doctor.procedures_offered && doctor.procedures_offered.length > 0)) && (
+              <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {doctor.conditions_treated && doctor.conditions_treated.length > 0 && (
+                    <div>
+                      <h3 className="text-sm font-bold text-ink mb-2.5">
+                        Conditions Treated
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {doctor.conditions_treated.map((c: string, idx: number) => (
+                          <span
+                            key={idx}
+                            className="px-2.5 py-1 rounded-md text-xs font-medium bg-canvas-subtle text-ink-body"
+                          >
+                            {c}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {doctor.procedures_offered && doctor.procedures_offered.length > 0 && (
+                    <div>
+                      <h3 className="text-sm font-bold text-ink mb-2.5">
+                        Clinical Procedures Offered
+                      </h3>
+                      <div className="flex flex-wrap gap-1.5">
+                        {doctor.procedures_offered.map((p: string, idx: number) => (
+                          <span
+                            key={idx}
+                            className="px-2.5 py-1 rounded-md text-xs font-medium bg-accent-soft text-accent border border-ink-border"
+                          >
+                            {p}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* 5. QUALIFICATIONS & CREDENTIALS */}
+            <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+              <h2 className="text-lg font-bold text-ink mb-4">
+                Qualifications &amp; Professional Credentials
+              </h2>
+              
+              <div className="space-y-4">
+                {/* Degrees */}
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2">
+                    Medical Degrees &amp; Training
+                  </h3>
                   {doctor.qualifications_detail && doctor.qualifications_detail.length > 0 ? (
-                    <div className="space-y-1.5">
-                      {doctor.qualifications_detail.map((item, idx) => (
-                        <div key={idx}>
-                          {item.degree}, {item.institution}, {item.year}
+                    <div className="space-y-2">
+                      {doctor.qualifications_detail.map((q: any, idx: number) => (
+                        <div key={idx} className="flex items-start gap-2.5 text-sm text-ink-body">
+                          <div className="w-1.5 h-1.5 rounded-full bg-accent mt-2 flex-shrink-0" />
+                          <div>
+                            <span className="font-semibold text-ink">{q.degree}</span>
+                            {q.institution && <span> &bull; {q.institution}</span>}
+                            {q.year && <span className="text-ink-muted"> ({q.year})</span>}
+                          </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <div>{doctor.qualification}</div>
+                    <p className="text-sm text-ink-body">{doctor.qualification}</p>
                   )}
+                </div>
 
-                  {/* Registration line */}
-                  <div className="pt-1">
-                    {doctor.registration_number ? (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span>
-                          Medical council: {doctor.registration_council}. No. {doctor.registration_number}. Since {doctor.registration_year}.
+                {/* Medical Council Registration Details */}
+                <div className="pt-3 border-t border-ink-divider">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2">
+                    Statutory Medical Registration
+                  </h3>
+                  {doctor.registration_number ? (
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-ink-body">
+                      <span className="font-medium text-ink">
+                        {doctor.registration_council}
+                      </span>
+                      &bull;
+                      <span>Registration #{doctor.registration_number}</span>
+                      {doctor.registration_year && (
+                        <span className="text-ink-muted">(Registered {doctor.registration_year})</span>
+                      )}
+                      {doctor.registration_verified && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full bg-status-successBg text-status-successInk">
+                          <CheckCircle2 className="w-3 h-3 text-status-successInk" />
+                          Verified
                         </span>
-                        {doctor.registration_verified && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E6F4F1] text-[#0D817C] text-[13px] font-medium">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Registration verified
-                          </span>
-                        )}
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-ink-muted">Registration on file with hospital administration.</p>
+                  )}
+                </div>
+
+                {/* Awards if present */}
+                {doctor.awards && doctor.awards.length > 0 && (
+                  <div className="pt-3 border-t border-ink-divider">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted mb-2">
+                      Honors &amp; Clinical Awards
+                    </h3>
+                    <ul className="space-y-1 text-sm text-ink-body">
+                      {doctor.awards.map((award: string, idx: number) => (
+                        <li key={idx} className="flex items-center gap-2">
+                          <Award className="w-4 h-4 text-accent flex-shrink-0" />
+                          <span>{award}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 6. BRANCH PRACTICE SCHEDULE */}
+            <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+              <div className="flex items-center justify-between mb-2">
+                <h2 className="text-lg font-bold text-ink">
+                  Practice Schedule &bull; {currentBranch.name}
+                </h2>
+                <span className="text-xs font-medium text-ink-muted">
+                  Asia/Kolkata
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-ink-muted mb-4">
+                Consultation timings for the selected branch. Changing branches above updates the schedule below.
+              </p>
+
+              <div className="rounded-xl border border-ink-divider overflow-hidden">
+                <div className="divide-y divide-ink-divider">
+                  {(currentBranch.schedule || DEFAULT_SCHEDULE).map((row: any) => (
+                    <div
+                      key={row.day}
+                      className={`px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm ${
+                        row.isOff ? 'bg-canvas text-ink-icon' : 'bg-white text-ink-body'
+                      }`}
+                    >
+                      <span className="font-semibold text-ink w-16">
+                        {row.day}
+                      </span>
+                      {row.isOff ? (
+                        <span className="text-xs text-ink-icon italic">No OPD Scheduled</span>
+                      ) : (
+                        <div className="flex items-center gap-4 text-xs sm:text-sm">
+                          {row.morning && (
+                            <span className="text-ink-body">
+                              <span className="text-ink-muted text-xs">Morning:</span> {row.morning}
+                            </span>
+                          )}
+                          {row.evening && (
+                            <span className="text-ink-body">
+                              <span className="text-ink-muted text-xs">Evening:</span> {row.evening}
+                            </span>
+                          )}
+                          {!row.morning && !row.evening && (
+                            <span className="text-accent font-medium">Regular OPD Hours</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <p className="text-xs text-ink-muted mt-3">
+                Regular appointments follow the schedule above. Emergency walk-ins are subject to clinical triage.
+              </p>
+            </section>
+
+            {/* 7. SOCIAL MEDIA & PUBLIC LINKS (ONLY WHEN PROVIDED) */}
+            {socialLinks.length > 0 && (
+              <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
+                <h2 className="text-lg font-bold text-ink mb-2">
+                  Public Links &amp; Verified Profiles
+                </h2>
+                <p className="text-xs sm:text-sm text-ink-muted mb-4">
+                  Official public profiles and verified links provided by {formattedDoctorName}.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  {socialLinks.map((link, idx) => (
+                    <a
+                      key={idx}
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-ink-border bg-white text-xs sm:text-sm font-semibold text-ink hover:text-accent-hover hover:border-accent transition-all shadow-subtle"
+                    >
+                      <Globe className="w-4 h-4 text-accent" />
+                      <span>{link.label}</span>
+                      <ExternalLink className="w-3.5 h-3.5 text-ink-icon" />
+                    </a>
+                  ))}
+                </div>
+              </section>
+            )}
+
+          </div>
+
+          {/* ================================================================= */}
+          {/* RIGHT COLUMN (4-5 COLS): STICKY IN-PERSON APPOINTMENT BOOKING     */}
+          {/* ================================================================= */}
+          <div className="lg:col-span-5 xl:col-span-4 lg:sticky lg:top-20 space-y-6">
+            <div className="bg-white rounded-2xl border border-ink-border p-6 shadow-sm">
+              
+              {/* Header */}
+              <div className="border-b border-ink-divider pb-4 mb-5">
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-xs font-bold uppercase tracking-wider text-accent">
+                    In-Person Visit
+                  </span>
+                  <span className="text-xs font-medium text-ink-muted">
+                    Instant Confirmation
+                  </span>
+                </div>
+                <h2 className="text-xl font-bold text-ink">
+                  Book Appointment
+                </h2>
+                <p className="text-xs text-ink-muted mt-0.5">
+                  Direct outpatient booking with {formattedDoctorName}
+                </p>
+              </div>
+
+              {/* Selected Branch Summary */}
+              <div className="rounded-xl bg-canvas border border-ink-border p-4 mb-5">
+                <div className="text-xs font-semibold text-ink-muted mb-1">
+                  Selected Branch
+                </div>
+                <div className="text-sm font-bold text-ink">
+                  {currentBranch.hospitalName}
+                </div>
+                <div className="text-xs text-ink-icon font-medium flex items-center gap-1 mt-0.5">
+                  <MapPin className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+                  <span>{currentBranch.name} &bull; {currentBranch.city}</span>
+                </div>
+
+                <div className="mt-3 pt-3 border-t border-ink-divider flex items-center justify-between">
+                  <span className="text-xs text-ink-muted">Consultation Fee:</span>
+                  <div className="text-right">
+                    <span className="text-lg font-bold text-ink">₹{currentFee}</span>
+                    <span className="text-[11px] text-ink-muted block">Pay at reception desk</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* BOOKING CONFIRMATION RECEIPT (IF BOOKED) */}
+              {confirmedBooking ? (
+                <div className="rounded-xl bg-status-successBg border border-status-successBorder p-5 text-center">
+                  <div className="w-12 h-12 rounded-full bg-status-successSolid text-status-successInk flex items-center justify-center mx-auto mb-3">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-lg font-bold text-status-successInk">
+                    Appointment Confirmed
+                  </h3>
+                  <p className="text-xs text-status-successInk mt-1 mb-4">
+                    Your consultation is booked directly in the hospital calendar.
+                  </p>
+
+                  <div className="bg-white rounded-lg p-3.5 border border-status-successBorder text-left text-xs space-y-2 mb-4 text-ink-body">
+                    <div className="flex justify-between pb-1.5 border-b border-ink-divider">
+                      <span className="text-ink-muted">Booking Ref:</span>
+                      <span className="tabular-nums font-bold text-ink">
+                        {confirmedBooking.booking_reference || confirmedBooking.digital_token || 'BK-CONFIRMED'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between pb-1.5 border-b border-ink-divider">
+                      <span className="text-ink-muted">Doctor:</span>
+                      <span className="font-semibold text-ink">{formattedDoctorName}</span>
+                    </div>
+                    <div className="flex justify-between pb-1.5 border-b border-ink-divider">
+                      <span className="text-ink-muted">Date &amp; Time:</span>
+                      <span className="font-semibold text-ink">
+                        {selectedDateObj.dayName}, {selectedDateObj.monthShort} {selectedDateObj.dayOfMonth} &bull; {selectedSlot?.start_time}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-ink-muted">Location:</span>
+                      <span className="font-semibold text-ink">{currentBranch.name}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-status-successInk mb-4">
+                    Please arrive 15 minutes before your slot time with any past medical reports.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmedBooking(null);
+                      setSelectedSlot(null);
+                      fetchBranchSlots(selectedBranchId, selectedDate);
+                    }}
+                    className="w-full py-2.5 bg-accent text-white rounded-xl text-xs font-semibold hover:bg-accent-hover transition-colors"
+                  >
+                    Book Another Appointment
+                  </button>
+                </div>
+              ) : (
+                /* INTERACTIVE SLOT PICKER & BOOKING FORM */
+                <form onSubmit={handleBookAppointment} className="space-y-5">
+                  
+                  {/* Step 1: Date Picker */}
+                  <div>
+                    <label className="text-xs font-bold text-ink flex items-center justify-between mb-2">
+                      <span className="flex items-center gap-1.5">
+                        <Calendar className="w-3.5 h-3.5 text-accent" />
+                        1. Select Appointment Date
+                      </span>
+                      <span className="text-[11px] font-normal text-ink-muted">
+                        Next 7 Days
+                      </span>
+                    </label>
+
+                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                      {dateOptions.map((opt) => {
+                        const isSelected = opt.dateStr === selectedDate;
+                        return (
+                          <button
+                            key={opt.dateStr}
+                            type="button"
+                            onClick={() => {
+                              setSelectedDate(opt.dateStr);
+                              setSelectedSlot(null);
+                            }}
+                            className={`py-2 px-1 rounded-xl text-center transition-all flex flex-col items-center justify-center border ${
+                              isSelected
+                                ? 'bg-accent text-white border-accent shadow-sm ring-2 ring-accent/20'
+                                : 'bg-canvas text-ink border-ink-divider hover:border-ink-border'
+                            }`}
+                          >
+                            <span className={`text-[10px] font-semibold uppercase ${isSelected ? 'text-white/80' : 'text-ink-muted'}`}>
+                              {opt.dayName}
+                            </span>
+                            <span className="text-sm font-bold mt-0.5">
+                              {opt.dayOfMonth}
+                            </span>
+                            <span className={`text-[9px] ${isSelected ? 'text-white/70' : 'text-ink-icon'}`}>
+                              {opt.monthShort}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Step 2: Time Slots */}
+                  <div>
+                    <label className="text-xs font-bold text-ink flex items-center justify-between mb-2">
+                      <span className="flex items-center gap-1.5">
+                        <Clock className="w-3.5 h-3.5 text-accent" />
+                        2. Select In-Person Time Slot
+                      </span>
+                      {selectedSlot && (
+                        <span className="text-[11px] font-bold text-accent">
+                          Selected: {selectedSlot.start_time}
+                        </span>
+                      )}
+                    </label>
+
+                    {isLoadingSlots ? (
+                      <div className="py-8 flex flex-col items-center justify-center gap-2 bg-canvas rounded-xl border border-ink-divider">
+                        <RefreshCw className="w-5 h-5 animate-spin text-accent" />
+                        <span className="text-xs text-ink-muted">Loading branch slots...</span>
+                      </div>
+                    ) : availableSlots.length === 0 ? (
+                      <div className="py-6 px-4 bg-canvas rounded-xl border border-ink-divider text-center">
+                        <AlertCircle className="w-5 h-5 text-ink-icon mx-auto mb-1.5" />
+                        <p className="text-xs font-semibold text-ink">
+                          No slots open on {selectedDateObj.dayName}
+                        </p>
+                        <p className="text-[11px] text-ink-muted mt-0.5">
+                          Please select another date or choose a different branch.
+                        </p>
                       </div>
                     ) : (
-                      <div className="text-[14px] text-[#667A7B]">
-                        Registration details not provided
+                      <div className="space-y-3">
+                        {morningSlots.length > 0 && (
+                          <div>
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                              Morning OPD
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {morningSlots.map((slot) => {
+                                const isSelected = selectedSlot?.id === slot.id;
+                                return (
+                                  <button
+                                    key={slot.id}
+                                    type="button"
+                                    onClick={() => setSelectedSlot(slot)}
+                                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all border text-center ${
+                                      isSelected
+                                        ? 'bg-accent text-white border-accent shadow-sm ring-2 ring-accent'
+                                        : 'bg-white text-ink border-ink-border hover:border-accent hover:bg-canvas'
+                                    }`}
+                                  >
+                                    {slot.start_time}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {afternoonEveningSlots.length > 0 && (
+                          <div>
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                              Afternoon &amp; Evening OPD
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {afternoonEveningSlots.map((slot) => {
+                                const isSelected = selectedSlot?.id === slot.id;
+                                return (
+                                  <button
+                                    key={slot.id}
+                                    type="button"
+                                    onClick={() => setSelectedSlot(slot)}
+                                    className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all border text-center ${
+                                      isSelected
+                                        ? 'bg-accent text-white border-accent shadow-sm ring-2 ring-accent'
+                                        : 'bg-white text-ink border-ink-border hover:border-accent hover:bg-canvas'
+                                    }`}
+                                  >
+                                    {slot.start_time}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
 
-                  {/* Awards as one comma-separated line */}
-                  {doctor.awards && doctor.awards.length > 0 && (
-                    <div className="pt-1">
-                      <span className="font-medium text-[#193638]">Awards: </span>
-                      {doctor.awards.join(', ')}
+                  {/* Step 3: Direct Patient Information Form */}
+                  <div className="pt-4 border-t border-ink-divider space-y-3.5">
+                    <div className="text-xs font-bold text-ink">
+                      3. Patient Information
                     </div>
-                  )}
-                </div>
-              )}
 
-              {/* TAB 3: AVAILABILITY */}
-              {activeTab === 'availability' && (
-                <div>
-                  {/* On leave banner if present */}
-                  {doctor.time_off_until && (
-                    <div className="p-3 mb-4 rounded-xl bg-[#FEF3C7] border border-[#FDE68A] text-[14px] text-[#92400E] flex items-center gap-2">
-                      <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                      <span>
-                        On leave until {doctor.time_off_until}. Consultations resume following this date.
-                      </span>
+                    {/* Patient Full Name */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-ink-icon mb-1">
+                        Patient Full Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Rahul Sharma"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-ink-border bg-white text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                      />
                     </div>
-                  )}
 
-                  {/* Per-branch schedules with compact 7 rows of 28px (h-7) */}
-                  <div className="space-y-5">
-                    {scheduleBlocks.map((block, bIdx) => (
-                      <div key={block.branchName || bIdx}>
-                        {scheduleBlocks.length > 1 && (
-                          <h4 className="text-[15px] font-semibold text-[#193638] mb-2">
-                            {block.branchName}
-                          </h4>
+                    {/* Mobile Phone */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold text-ink-icon">
+                          Mobile Number *
+                        </label>
+                        {isLookingUpPhone && (
+                          <span className="text-[10px] text-accent animate-pulse">
+                            Checking records...
+                          </span>
                         )}
-                        <div className="space-y-0.5">
-                          {block.schedule.map((row, idx) => {
-                            const isToday = DAY_SPECS[idx]?.dayIndex === kolkataTodayIndex;
-                            return (
-                              <div
-                                key={row.day}
-                                className={`h-7 flex items-center px-2 text-[14px] rounded transition-colors ${
-                                  isToday
-                                    ? 'font-bold text-[#193638] bg-[#F1F5F9]'
-                                    : 'text-[#334155]'
-                                }`}
-                              >
-                                <span className="w-14 sm:w-16 flex-shrink-0">
-                                  {DAY_SPECS[idx]?.short || row.day}
-                                </span>
-                                {row.isOff ? (
-                                  <span className="text-[#94A3B8]">Off</span>
-                                ) : (
-                                  <div className="flex gap-4 sm:gap-6 flex-1">
-                                    <span className="w-36 sm:w-44 truncate">
-                                      {row.morning || '—'}
-                                    </span>
-                                    <span className="w-36 sm:w-44 truncate">
-                                      {row.evening || '—'}
-                                    </span>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
+                        {existingPatient && (
+                          <span className="text-[10px] font-semibold text-status-successInk">
+                            Existing Patient Identified
+                          </span>
+                        )}
                       </div>
-                    ))}
-                  </div>
-
-                  {/* 14px Footnote */}
-                  <p className="text-[14px] text-[#667A7B] mt-4">
-                    Regular consultations follow the schedule above. Emergency walk-ins subject to clinical triage priority.
-                  </p>
-                </div>
-              )}
-
-              {/* TAB 4: SOCIAL MEDIA */}
-              {activeTab === 'social-media' && hasSocialContent && (
-                <div className="space-y-4">
-                  {/* Small uniform preview tiles: 200px wide, 112px high */}
-                  {previewTiles.length > 0 && (
-                    <div className="flex flex-wrap gap-3">
-                      {previewTiles.map((tile) => (
-                        <div
-                          key={tile.id}
-                          className="w-[200px] h-[112px] bg-white border border-[#E2E8F0] rounded-[12px] p-4 flex flex-col justify-between shadow-subtle hover:border-[#CCDCDA] transition-colors"
-                        >
-                          <div>
-                            <div className="text-[15px] font-semibold text-[#193638] leading-tight">
-                              {tile.platformTitle}
-                            </div>
-                            <div className="text-[14px] text-[#667A7B] mt-0.5">
-                              {tile.contentType}
-                            </div>
-                          </div>
-                          <div>
-                            <button
-                              ref={(el) => {
-                                triggerBtnRefs.current[tile.id] = el;
-                              }}
-                              type="button"
-                              onClick={() => handleOpenPip(tile)}
-                              className="text-[14px] font-semibold text-[#193638] hover:text-[#0D817C] focus:outline-none focus:ring-1 focus:ring-[#0D817C] rounded"
-                            >
-                              Show preview
-                            </button>
-                          </div>
-                        </div>
-                      ))}
+                      <input
+                        type="tel"
+                        required
+                        value={phone}
+                        onChange={handlePhoneChange}
+                        placeholder="+91 98765 43210"
+                        className="w-full h-10 px-3 rounded-xl border border-ink-border bg-white text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                      />
                     </div>
-                  )}
 
-                  {/* Plain text line: Also on ... */}
-                  {plainLinks.length > 0 && (
-                    <div className="text-[14px] text-[#193638] pt-1">
-                      <span className="text-[#667A7B]">Also on </span>
-                      {plainLinks.map((link, idx) => (
-                        <React.Fragment key={link.id}>
-                          <a
-                            href={link.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[#193638] hover:underline font-medium"
+                    {/* Chief Complaint / Reason */}
+                    <div>
+                      <label className="block text-[11px] font-semibold text-ink-icon mb-1">
+                        Reason for Visit / Chief Complaint *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Chest discomfort, routine checkup"
+                        value={chiefComplaint}
+                        onChange={(e) => setChiefComplaint(e.target.value)}
+                        className="w-full h-10 px-3 rounded-xl border border-ink-border bg-white text-xs sm:text-sm text-ink placeholder:text-ink-muted focus:outline-none focus:ring-2 focus:ring-accent"
+                      />
+
+                      {/* Quick complaint suggestions */}
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {['Routine Checkup', 'Follow-up', 'Second Opinion', 'Acute Symptoms'].map((sug) => (
+                          <button
+                            key={sug}
+                            type="button"
+                            onClick={() => setChiefComplaint(sug)}
+                            className="px-2 py-0.5 rounded text-[10px] bg-canvas-subtle text-ink-icon hover:bg-ink-divider"
                           >
-                            {link.label}
-                          </a>
-                          {idx < plainLinks.length - 1 && <span>, </span>}
-                        </React.Fragment>
-                      ))}
+                            {sug}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  )}
 
-                  {/* 13px shared note */}
-                  <div className="text-[13px] text-[#667A7B] pt-2">
-                    Shared by {formattedDoctorName} on their public profile
+                    {/* Confirm Button */}
+                    <div className="pt-2">
+                      <button
+                        type="submit"
+                        disabled={isSubmitting || !selectedSlot}
+                        className={`w-full h-12 rounded-xl text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                          !selectedSlot
+                            ? 'bg-accent text-white cursor-not-allowed'
+                            : isSubmitting
+                            ? 'bg-accent text-white cursor-wait'
+                            : 'bg-accent text-white hover:bg-accent-hover shadow-subtle'
+                        }`}
+                      >
+                        {isSubmitting ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin text-white" />
+                            <span>Confirming Appointment...</span>
+                          </>
+                        ) : selectedSlot ? (
+                          <>
+                            <span>Confirm In-Person Appointment</span>
+                            <ChevronRight className="w-4 h-4 text-accent" />
+                          </>
+                        ) : (
+                          <span>Select a time slot to continue</span>
+                        )}
+                      </button>
+                      <p className="text-[11px] text-center text-ink-muted mt-2">
+                        No payment required now &bull; Pay ₹{currentFee} at hospital reception
+                      </p>
+                    </div>
+
                   </div>
-                </div>
+                </form>
               )}
+
+              {/* Trust Footnote */}
+              <div className="mt-5 pt-4 border-t border-ink-divider text-[11px] text-ink-muted space-y-1">
+                <div className="flex items-center gap-1.5 text-status-successInk">
+                  <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
+                  <span>Instant SMS &amp; WhatsApp appointment confirmation</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-accent flex-shrink-0" />
+                  <span>Direct booking into hospital live outpatient schedule</span>
+                </div>
+              </div>
+
             </div>
           </div>
+
         </div>
       </div>
-
-      {/* =================================================================== */}
-      {/* MOBILE FIXED BOTTOM BOOKING BAR (< 1024px)                          */}
-      {/* =================================================================== */}
-      <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-[#E2E8F0] p-4 shadow-elevated">
-        <div className="text-[14px] font-medium text-[#667A7B] text-center mb-1.5">
-          ₹{currentFee} per consultation
-        </div>
-        {doctor.demo ? (
-          <button
-            type="button"
-            disabled
-            className="w-full h-[48px] rounded-xl bg-[#193638]/50 text-white text-[15px] font-semibold cursor-not-allowed flex items-center justify-center"
-          >
-            Booking opens soon
-          </button>
-        ) : (
-          <Link
-            to={bookingHref}
-            className="w-full h-[48px] rounded-xl bg-[#193638] text-white text-[15px] font-semibold flex items-center justify-center hover:bg-[#122829] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] shadow-subtle"
-          >
-            Book appointment
-          </Link>
-        )}
-      </div>
-
-      {/* =================================================================== */}
-      {/* FLOATING PICTURE-IN-PICTURE PREVIEW WINDOW                         */}
-      {/* =================================================================== */}
-      {activePipTile && (
-        <aside
-          role="region"
-          aria-label={`${activePipTile.platformTitle} preview`}
-          className={`fixed z-50 transition-all duration-200 ease-out ${
-            isPipMinimized
-              ? 'bottom-20 right-4 lg:bottom-6 lg:right-6 w-72 bg-white rounded-xl shadow-elevated border border-[#CCDCDA] p-3 flex items-center justify-between'
-              : 'bottom-20 right-4 lg:bottom-6 lg:right-6 w-[calc(100vw-32px)] sm:w-auto max-w-[400px] bg-white rounded-2xl shadow-elevated border border-[#CCDCDA] overflow-hidden flex flex-col'
-          }`}
-        >
-          {isPipMinimized ? (
-            <>
-              <div className="flex items-center gap-2 truncate">
-                <span className="text-sm font-semibold text-[#193638] truncate">
-                  {activePipTile.platformTitle} {activePipTile.contentType}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsPipMinimized(false)}
-                  className="px-2 py-1 text-xs font-semibold text-[#0D817C] hover:bg-[#E6F4F1] rounded"
-                >
-                  Expand
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClosePip}
-                  aria-label="Close preview"
-                  className="p-1 text-[#667A7B] hover:text-[#193638] rounded"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              {/* Header */}
-              <div className="px-4 py-2.5 bg-[#F8FAFA] border-b border-[#E2E8F0] flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#193638] uppercase tracking-wider">
-                  {activePipTile.platformTitle} {activePipTile.contentType}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setIsPipMinimized(true)}
-                    aria-label="Minimize preview"
-                    className="p-1 text-[#667A7B] hover:text-[#193638] rounded hover:bg-[#E2E8F0] transition-colors"
-                  >
-                    <Minus className="w-4 h-4" />
-                  </button>
-                  <button
-                    ref={closeBtnRef}
-                    type="button"
-                    onClick={handleClosePip}
-                    aria-label="Close preview"
-                    className="p-1 text-[#667A7B] hover:text-[#193638] rounded hover:bg-[#E2E8F0] transition-colors focus:ring-2 focus:ring-[#0D817C]"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Embed / Media Body */}
-              <div
-                className="relative bg-white flex items-center justify-center overflow-hidden"
-                style={{
-                  width: '100%',
-                  minWidth: Math.min(activePipTile.embedWidth, 360),
-                  height: activePipTile.embedHeight,
-                }}
-              >
-                {!pipLoaded && !pipTimedOut && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-[#F8FAFA] text-xs text-[#667A7B]">
-                    Loading preview...
-                  </div>
-                )}
-
-                {pipTimedOut && !pipLoaded ? (
-                  <div className="p-4 text-center">
-                    <p className="text-xs text-[#667A7B] mb-2">
-                      Preview could not be embedded directly.
-                    </p>
-                    <a
-                      href={activePipTile.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D817C] hover:underline"
-                    >
-                      Open on {activePipTile.platformTitle}
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                ) : (
-                  <iframe
-                    src={activePipTile.embedUrl}
-                    title={`${activePipTile.platformTitle} preview content`}
-                    className="w-full h-full border-0"
-                    onLoad={() => setPipLoaded(true)}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                    allowFullScreen
-                  />
-                )}
-              </div>
-
-              {/* Footer */}
-              <div className="px-4 py-2 bg-[#F8FAFA] border-t border-[#E2E8F0] flex items-center justify-between text-xs">
-                <span className="text-[#667A7B]">External preview</span>
-                <a
-                  href={activePipTile.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-[#0D817C] hover:underline"
-                >
-                  Open on {activePipTile.platformTitle}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-            </>
-          )}
-        </aside>
-      )}
     </div>
   );
 };

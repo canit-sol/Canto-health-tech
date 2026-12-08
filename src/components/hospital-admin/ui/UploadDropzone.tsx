@@ -160,7 +160,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
       />
 
       {hasImage ? (
-        <div className="rounded-2xl border border-ink-divider bg-cream-50/70 p-3.5 space-y-3">
+        <div className="rounded-2xl border border-ink-divider bg-white p-3.5 space-y-3">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
               className={`shrink-0 overflow-hidden border border-ink-divider bg-white flex items-center justify-center ${
@@ -178,7 +178,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
               <p className="text-sm font-semibold text-ink leading-snug">
                 {label} uploaded
               </p>
-              <p className="text-xs text-ink-muted font-mono break-all mt-0.5">
+              <p className="text-xs text-ink-muted tabular-nums break-all mt-0.5">
                 {value.split('/').pop()}
               </p>
             </div>
@@ -186,7 +186,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
 
           {isUploading && (
             <div className="space-y-1" role="status" aria-live="polite">
-              <div className="h-1.5 w-full rounded-full bg-cream-200 overflow-hidden">
+              <div className="h-1.5 w-full rounded-full bg-canvas-subtle overflow-hidden">
                 <div
                   className="h-full bg-accent transition-all duration-200"
                   style={{ width: `${uploadProgress}%` }}
@@ -201,7 +201,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
               type="button"
               disabled={isUploading}
               onClick={() => inputRef.current?.click()}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-ink-divider bg-white hover:bg-cream-100 text-xs font-semibold text-ink inline-flex items-center gap-1.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-ink-divider bg-white hover:bg-canvas text-xs font-semibold text-ink inline-flex items-center gap-1.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
             >
               {isUploading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
@@ -218,7 +218,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
                 setError(null);
                 onChange('');
               }}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-ink-divider bg-white hover:bg-status-dangerBg hover:border-[#FECACA] text-xs font-semibold text-ink-body hover:text-status-dangerInk inline-flex items-center gap-1.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-ink-divider bg-white hover:bg-status-dangerBg hover:border-status-dangerBorder text-xs font-semibold text-ink-body hover:text-status-dangerInk inline-flex items-center gap-1.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-50"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Delete</span>
@@ -253,14 +253,14 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
               ? 'border-status-dangerSolid bg-status-dangerBg/30'
               : isDragging
               ? 'border-accent bg-accent-soft/45'
-              : 'border-ink-border/60 bg-cream-50/70 hover:border-accent hover:bg-accent-soft/20'
+              : 'border-ink-border/60 bg-white hover:border-accent hover:bg-accent-soft/20'
           }`}
         >
           {isUploading ? (
             <>
               <Loader2 className="w-7 h-7 text-accent animate-spin" aria-hidden="true" />
               <p className="text-sm font-semibold text-ink mt-1">Uploading...</p>
-              <div className="w-32 h-1.5 rounded-full bg-cream-200 overflow-hidden mt-1">
+              <div className="w-32 h-1.5 rounded-full bg-canvas-subtle overflow-hidden mt-1">
                 <div
                   className="h-full bg-accent transition-all duration-200"
                   style={{ width: `${uploadProgress}%` }}

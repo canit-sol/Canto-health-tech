@@ -24,7 +24,7 @@ export const DSTableHead: React.FC<React.HTMLAttributes<HTMLTableSectionElement>
   ...props
 }) => (
   <thead
-    className={`bg-cream-50 border-b border-ink-divider text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted ${className}`}
+    className={`bg-white border-b border-ink-divider text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-muted ${className}`}
     {...props}
   >
     {children}
@@ -46,7 +46,7 @@ export const DSTableRow: React.FC<React.HTMLAttributes<HTMLTableRowElement>> = (
   className = '',
   ...props
 }) => (
-  <tr className={`hover:bg-cream-50/80 transition-colors ${className}`} {...props}>
+  <tr className={`hover:bg-white transition-colors ${className}`} {...props}>
     {children}
   </tr>
 );

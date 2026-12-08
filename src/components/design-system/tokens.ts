@@ -1,51 +1,43 @@
 /**
- * CANTO Health Tech — Unified Design System Tokens
- * Adapted from DESIGN.md for accessible clinical healthcare workflows:
- * - Warm cream canvas (#FAF7F2)
- * - WCAG AAA deep navy primary accent (#021245 / hover #0F2F7A, decorative #2F4FA8, soft tint #E6ECFA)
- * - Calming soft mint secondary surfaces (#E2F6EF / #C8EFE3)
- * - DM Sans across all headings (weight 600), body (14px floor), captions (13px floor), and controls (16px mobile)
+ * CANTO Health Tech — Unified Navy & White Design System Tokens
+ * - Cool neutral page background (#F7F9FC) and pure white cards (#FFFFFF)
+ * - Clean slate hairline borders (#E3E8EF, strong #CBD3DF)
+ * - Deep navy primary accent (#021245 / hover #0F2F7A) and soft highlight (#E8EEFB + navy text)
+ * - Slate icons (#475569, navy #021245 when active)
+ * - Status colors strictly reserved for statuses (success, warning, danger)
+ * - Single font: DM Sans across every screen (headings weight 600, ~32px page title, ~20px card title)
  */
 
 export const DESIGN_TOKENS = {
   colors: {
     canvas: {
-      cream: '#FAF7F2',
-      creamElevated: '#FDFCFA',
-      white: '#FFFFFF',
-      subtle: '#F5F1EA',
+      page: '#F7F9FC',
+      surface: '#FFFFFF',
+      subtle: '#F1F5F9',
     },
     accent: {
-      primary: '#021245',       // 17.87:1 WCAG AAA with #FFFFFF text; 16.72:1 on cream
+      primary: '#021245',       // 17.87:1 WCAG AAA with #FFFFFF text
       primaryHover: '#0F2F7A',  // 12.30:1 WCAG AAA with #FFFFFF text
-      vivid: '#2F4FA8',         // Mid blue decorative borders & icons
-      soft: '#E6ECFA',          // 15.10:1 WCAG AAA with #021245 text
-      border: '#647FCF',        // 3.10:1+ WCAG 1.4.11 UI border contrast
-    },
-    mint: {
-      surface: '#E2F6EF',       // 10.01:1 WCAG AAA with #134237 text
-      raised: '#C8EFE3',        // 9.20:1 WCAG AAA with #134237 text
-      border: '#9CDACA',
-      ink: '#134237',
+      soft: '#E8EEFB',          // Soft highlight surface with #021245 navy text
+      border: '#B8C8EC',        // Soft highlight border
     },
     ink: {
-      primary: '#1E2420',       // 14.79:1 on cream, 15.81:1 on white
-      body: '#363D38',          // 10.8:1 on cream/white
-      muted: '#575C58',         // 6.2:1+ on cream/white
-      controlBorder: '#8C857B', // 3.41:1+ WCAG 1.4.11 UI border contrast
-      divider: '#E6DFD5',
+      primary: '#0B1220',       // Headings & high-contrast labels
+      body: '#334155',          // Standard body copy
+      muted: '#556274',         // Subtitles, helper text, metadata
+      icon: '#475569',          // Default slate icon color (navy when active)
+      border: '#E3E8EF',        // Standard borders & dividers
+      borderStrong: '#CBD3DF',  // Stronger control borders
     },
     status: {
-      success: { bg: '#DCFCE7', ink: '#166534', border: '#86EFAC' },
-      warning: { bg: '#FEF9C3', ink: '#854D0E', border: '#FDE047' },
+      success: { bg: '#DCFCE7', ink: '#166534', border: '#BBF7D0', solid: '#15803D' },
+      warning: { bg: '#FEFCE8', ink: '#854D0E', border: '#FDE047', solid: '#CA8A04' },
       danger: { bg: '#FEF2F2', ink: '#991B1B', border: '#FECACA', solid: '#B91C1C' },
-      info: { bg: '#DBEAFE', ink: '#1E40AF', border: '#93C5FD' },
+      info: { bg: '#E8EEFB', ink: '#021245', border: '#B8C8EC' },
     },
   },
   fonts: {
-    display: '"DM Sans", system-ui, -apple-system, sans-serif',
     sans: '"DM Sans", system-ui, -apple-system, sans-serif',
-    mono: '"Geist Mono", ui-monospace, monospace',
   },
   typeScale: {
     hero: 'clamp(1.75rem, 3vw, 2.125rem) / 1.14 · DM Sans 600 · -0.02em',
@@ -59,7 +51,7 @@ export const DESIGN_TOKENS = {
     overline: '0.6875rem (11px) / 1.35 · DM Sans 600 · +0.08em uppercase',
   },
   spacing: {
-    maxWidth: '1120px',
+    maxWidth: '1200px',
     cardPadding: '20px (1.25rem)',
     baseStep: '20px (1.25rem)',
     buttonHeight: '40px desktop / 44px mobile',
@@ -67,8 +59,8 @@ export const DESIGN_TOKENS = {
   },
   radii: {
     control: '12px',
-    card: '20px',
-    cardLarge: '24px',
+    card: '16px',
+    cardLarge: '20px',
     pill: '9999px',
   },
 } as const;

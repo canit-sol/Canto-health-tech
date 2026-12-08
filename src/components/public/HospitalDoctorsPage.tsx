@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
 import { getHospitalOrClinicBySlug } from '../../data/directoryService';
-import { DirectoryDoctor } from '../../data/demo-directory';
+import { DirectoryDoctor } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
 
 interface HospitalDoctorsPageProps {
@@ -44,10 +44,10 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
     return (
       <div className="min-h-screen bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
-          <h1 className="text-2xl font-bold text-[#193638]">Hospital not found</h1>
+          <h1 className="text-2xl font-bold text-ink">Hospital not found</h1>
           <button
             onClick={() => navigate('/directory?type=hospitals')}
-            className="mt-4 px-5 py-2.5 bg-[#0D817C] text-white rounded-xl text-sm font-medium hover:bg-[#0b6e6a] transition-colors duration-150"
+            className="mt-4 px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium hover:bg-accent-hover transition-colors duration-150"
           >
             Back to directory
           </button>
@@ -128,24 +128,24 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
   return (
     <div className="min-h-screen bg-white">
       {/* Breadcrumb Row */}
-      <div className="border-b border-[#E2E8F0] bg-white">
+      <div className="border-b border-ink-divider bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
-          <nav aria-label="Breadcrumb" className="text-sm text-[#667A7B]">
+          <nav aria-label="Breadcrumb" className="text-sm text-ink-muted">
             <button
               onClick={() => navigate('/directory?type=' + (hospital.type === 'clinic' ? 'clinics' : 'hospitals'))}
-              className="hover:text-[#193638] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
+              className="hover:text-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               Directory
             </button>
             <span className="mx-2">/</span>
             <button
               onClick={() => navigate(`/hospitals/${hospital.slug}`)}
-              className="hover:text-[#193638] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
+              className="hover:text-ink transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               {hospital.name}
             </button>
             <span className="mx-2">/</span>
-            <span className="text-[#193638] font-medium">Doctors</span>
+            <span className="text-ink font-medium">Doctors</span>
           </nav>
         </div>
       </div>
@@ -154,16 +154,16 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Title */}
         <div className="mb-6">
-          <h1 className="text-2xl font-bold text-[#193638] leading-tight">
+          <h1 className="text-2xl font-bold text-ink leading-tight">
             Doctors at {hospital.name}
           </h1>
-          <p className="text-sm text-[#667A7B] mt-1">
+          <p className="text-sm text-ink-muted mt-1">
             Browse clinicians practicing at {hospital.name} across its facilities.
           </p>
         </div>
 
         {/* Filters Box */}
-        <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 mb-8">
+        <div className="bg-white border border-ink-divider rounded-2xl p-6 mb-8">
           {/* Search Input */}
           <div className="mb-6">
             <input
@@ -171,21 +171,21 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Search doctors by name or speciality"
-              className="w-full h-11 px-4 text-sm text-[#193638] bg-white border border-[#E2E8F0] rounded-xl placeholder-[#667A7B] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C]"
+              className="w-full h-11 px-4 text-sm text-ink bg-white border border-ink-divider rounded-xl placeholder:text-ink-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             />
           </div>
 
           {/* Branch Chips Filter (wrapping, no scroll bar) */}
           {hospital.branches.length > 1 && (
             <div className="mb-6">
-              <p className="text-sm font-medium text-[#193638] mb-2.5">Filter by branch:</p>
+              <p className="text-sm font-medium text-ink mb-2.5">Filter by branch:</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={() => handleBranchClick('')}
-                  className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+                  className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                     selectedBranchSlug === ''
-                      ? 'bg-[#0D817C] text-white'
-                      : 'bg-[#F7FAF9] text-[#193638] border border-[#E2E8F0] hover:border-[#CCDCDA]'
+                      ? 'bg-accent text-white'
+                      : 'bg-canvas text-ink border border-ink-divider hover:border-ink-border'
                   }`}
                 >
                   All branches ({hospital.branches.length})
@@ -194,10 +194,10 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
                   <button
                     key={b.id}
                     onClick={() => handleBranchClick(b.slug)}
-                    className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+                    className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       selectedBranchSlug === b.slug
-                        ? 'bg-[#0D817C] text-white'
-                        : 'bg-[#F7FAF9] text-[#193638] border border-[#E2E8F0] hover:border-[#CCDCDA]'
+                        ? 'bg-accent text-white'
+                        : 'bg-canvas text-ink border border-ink-divider hover:border-ink-border'
                     }`}
                   >
                     {b.name}
@@ -209,14 +209,14 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
 
           {/* Speciality Chips Filter (wrapping, no scroll bar) */}
           <div>
-            <p className="text-sm font-medium text-[#193638] mb-2.5">Filter by speciality:</p>
+            <p className="text-sm font-medium text-ink mb-2.5">Filter by speciality:</p>
             <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleSpecialityClick('')}
-                className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+                className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   selectedSpeciality === ''
-                    ? 'bg-[#0D817C] text-white'
-                    : 'bg-[#F7FAF9] text-[#193638] border border-[#E2E8F0] hover:border-[#CCDCDA]'
+                    ? 'bg-accent text-white'
+                    : 'bg-canvas text-ink border border-ink-divider hover:border-ink-border'
                 }`}
               >
                 All specialities ({allSpecialities.length})
@@ -225,10 +225,10 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
                 <button
                   key={spec}
                   onClick={() => handleSpecialityClick(spec)}
-                  className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+                  className={`px-3.5 py-1.5 rounded-full text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                     selectedSpeciality === spec
-                      ? 'bg-[#0D817C] text-white'
-                      : 'bg-[#F7FAF9] text-[#193638] border border-[#E2E8F0] hover:border-[#CCDCDA]'
+                      ? 'bg-accent text-white'
+                      : 'bg-canvas text-ink border border-ink-divider hover:border-ink-border'
                   }`}
                 >
                   {spec}
@@ -240,14 +240,14 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
 
         {/* Counter & Clear Action */}
         <div className="flex items-center justify-between mb-6">
-          <p className="text-sm font-medium text-[#193638]">
+          <p className="text-sm font-medium text-ink">
             {filteredDoctors.length} {filteredDoctors.length === 1 ? 'doctor' : 'doctors'} found
           </p>
 
           {(selectedBranchSlug || selectedSpeciality || searchQuery) && (
             <button
               onClick={handleClearFilters}
-              className="text-sm font-medium text-[#0D817C] hover:text-[#0b6e6a] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
+              className="text-sm font-medium text-accent hover:text-accent-hover transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               Clear filters
             </button>
@@ -256,16 +256,16 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
 
         {/* Empty State */}
         {filteredDoctors.length === 0 && (
-          <div className="border border-[#E2E8F0] rounded-2xl p-12 text-center bg-white my-6">
-            <p className="text-base font-semibold text-[#193638]">
+          <div className="border border-ink-divider rounded-2xl p-12 text-center bg-white my-6">
+            <p className="text-base font-semibold text-ink">
               No doctors found matching your criteria
             </p>
-            <p className="text-sm text-[#667A7B] mt-2 max-w-md mx-auto">
+            <p className="text-sm text-ink-muted mt-2 max-w-md mx-auto">
               Try selecting a different branch, clearing the speciality filter, or searching with another name.
             </p>
             <button
               onClick={handleClearFilters}
-              className="mt-6 px-5 py-2.5 bg-[#0D817C] text-white hover:bg-[#0b6e6a] rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C]"
+              className="mt-6 px-5 py-2.5 bg-accent text-white hover:bg-accent-hover rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               Clear filters
             </button>
@@ -313,7 +313,7 @@ const DoctorCardItem: React.FC<DoctorCardItemProps> = ({ doctor }) => {
           handleClick();
         }
       }}
-      className="group bg-white border border-[#E2E8F0] hover:border-[#CCDCDA] rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:ring-offset-2"
+      className="group bg-white border border-ink-divider hover:border-ink-border rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
     >
       <div>
         {/* 1:1 Reserved Space Photo Container */}
@@ -321,36 +321,36 @@ const DoctorCardItem: React.FC<DoctorCardItemProps> = ({ doctor }) => {
           <InitialsTile name={doctor.name} aspect="square" size="md" />
         </div>
 
-        <h3 className="text-base font-semibold text-[#193638] leading-snug">
+        <h3 className="text-base font-semibold text-ink leading-snug">
           {doctor.name}
         </h3>
-        <p className="text-sm text-[#667A7B] mt-0.5">
+        <p className="text-sm text-ink-muted mt-0.5">
           {doctor.designation}
         </p>
 
-        <p className="text-sm font-medium text-[#0D817C] mt-2">
+        <p className="text-sm font-medium text-accent mt-2">
           {doctor.speciality}
         </p>
-        <p className="text-sm text-[#667A7B] mt-1">
+        <p className="text-sm text-ink-muted mt-1">
           {doctor.experience} years experience
         </p>
 
         {doctor.branchNames && doctor.branchNames.length > 0 && (
-          <p className="text-sm text-[#667A7B] mt-2">
+          <p className="text-sm text-ink-muted mt-2">
             Branches: {doctor.branchNames.join(', ')}
           </p>
         )}
 
-        <p className="text-sm font-semibold text-[#193638] mt-3">
+        <p className="text-sm font-semibold text-ink mt-3">
           ₹{doctor.fee} consultation fee
         </p>
       </div>
 
-      <div className="mt-6 pt-4 border-t border-[#E2E8F0]">
+      <div className="mt-6 pt-4 border-t border-ink-divider">
         <button
           type="button"
           tabIndex={-1}
-          className="w-full py-2.5 px-4 bg-white border border-[#0D817C] text-[#0D817C] group-hover:bg-[#0D817C] group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
+          className="w-full py-2.5 px-4 bg-white border border-accent text-accent group-hover:bg-accent-hover group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
         >
           View profile
         </button>

@@ -25,7 +25,7 @@ export const HospitalComingSoon: React.FC<HospitalComingSoonProps> = ({
   contactEmail,
 }) => {
   return (
-    <div className="min-h-screen bg-cream text-ink font-sans flex items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen bg-canvas text-ink font-sans flex items-center justify-center p-4 sm:p-6">
       <DSCard surface="white" padding="lg" className="w-full max-w-[480px] text-center space-y-5">
         {isSafeLogoUrl(logoUrl) ? (
           <img
@@ -48,7 +48,7 @@ export const HospitalComingSoon: React.FC<HospitalComingSoonProps> = ({
               {hospitalName}{city ? ` · ${city}` : ''}
             </DSSectionLabel>
           )}
-          <h1 className="font-display font-semibold text-ds-h1 text-ink tracking-[-0.02em]">
+          <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em]">
             Coming Soon
           </h1>
           <p className="text-sm text-ink-muted leading-relaxed">

@@ -36,20 +36,20 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="pointer-events-auto flex items-start gap-3 p-3.5 rounded-md bg-white border border-canto-border shadow-elevated transition-all transform translate-y-0"
+            className="pointer-events-auto flex items-start gap-3 p-4 rounded-2xl bg-white border border-ink-divider shadow-elevated transition-all transform translate-y-0"
           >
-            {toast.type === 'success' && <CheckCircle2 className="w-5 h-5 text-canto-teal shrink-0 mt-0.5" />}
-            {toast.type === 'error' && <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />}
-            {toast.type === 'info' && <Info className="w-5 h-5 text-sky-600 shrink-0 mt-0.5" />}
+            {toast.type === 'success' && <CheckCircle2 className="w-5 h-5 text-accent shrink-0 mt-0.5" />}
+            {toast.type === 'error' && <AlertCircle className="w-5 h-5 text-status-dangerSolid shrink-0 mt-0.5" />}
+            {toast.type === 'info' && <Info className="w-5 h-5 text-accent-vivid shrink-0 mt-0.5" />}
 
             <div className="flex-1 min-w-0">
-              <h4 className="text-sm font-semibold text-canto-primary">{toast.title}</h4>
-              {toast.message && <p className="text-xs text-canto-secondary mt-0.5">{toast.message}</p>}
+              <h4 className="text-sm font-semibold text-ink">{toast.title}</h4>
+              {toast.message && <p className="text-xs text-ink-muted mt-0.5">{toast.message}</p>}
             </div>
 
             <button
               onClick={() => removeToast(toast.id)}
-              className="text-canto-secondary hover:text-canto-primary p-0.5 rounded transition-colors"
+              className="text-ink-muted hover:text-ink p-1 rounded-lg hover:bg-canvas transition-colors"
             >
               <X className="w-4 h-4" />
             </button>

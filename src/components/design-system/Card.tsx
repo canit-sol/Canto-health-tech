@@ -18,9 +18,9 @@ export const DSCard: React.FC<DSCardProps> = ({
 }) => {
   const surfaceClasses = {
     white: 'bg-white border border-ink-divider',
-    cream: 'bg-cream-50 border border-ink-divider',
-    mint: 'bg-mint-100 border border-mint-300 text-mint-900',
-    'mint-raised': 'bg-mint-200 border border-mint-300 text-mint-900',
+    cream: 'bg-white border border-ink-divider',
+    mint: 'bg-accent-soft border border-accent-border text-accent',
+    'mint-raised': 'bg-accent-soft border border-accent-border text-accent',
     'accent-soft': 'bg-accent-soft border border-accent-border text-ink',
   }[surface];
 
@@ -64,7 +64,7 @@ export const DSCardTitle: React.FC<React.HTMLAttributes<HTMLHeadingElement>> = (
   className = '',
   ...props
 }) => (
-  <h3 className={`font-display font-semibold text-ds-h2 text-ink ${className}`} {...props}>
+  <h3 className={`font-semibold text-ds-h2 text-ink ${className}`} {...props}>
     {children}
   </h3>
 );
@@ -115,7 +115,7 @@ export const DSSectionCard: React.FC<DSSectionCardProps> = ({
             </p>
           )}
           {title && (
-            <h2 className="font-display font-semibold text-ds-h3 sm:text-ds-h2 text-ink leading-snug">
+            <h2 className="font-semibold text-ds-h3 sm:text-ds-h2 text-ink leading-snug">
               {title}
             </h2>
           )}

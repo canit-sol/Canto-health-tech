@@ -131,7 +131,7 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
       />
 
       {hasCustomImage ? (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-cream-50 border border-ink-divider">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-ink-divider">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src={value}
@@ -144,7 +144,7 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
               <p className="text-sm font-semibold text-ink leading-snug">
                 Image uploaded
               </p>
-              <p className="text-xs text-ink-muted font-mono break-all">
+              <p className="text-xs text-ink-muted tabular-nums break-all">
                 {value.split('/').pop()}
               </p>
             </div>
@@ -155,7 +155,7 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
               type="button"
               disabled={isUploading}
               onClick={() => inputRef.current?.click()}
-              className="px-3 py-1.5 min-h-[36px] rounded-xl border border-ink-divider bg-white hover:bg-cream-100 text-xs font-semibold text-ink transition-colors inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 min-h-[36px] rounded-xl border border-ink-divider bg-white hover:bg-canvas text-xs font-semibold text-ink transition-colors inline-flex items-center gap-1.5"
             >
               {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
               <span>Replace</span>
@@ -200,7 +200,7 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
           className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-dashed transition-colors cursor-pointer ${
             isDragging
               ? 'border-accent bg-accent-soft/40'
-              : 'border-ink-border/60 bg-cream-50 hover:border-accent-border hover:bg-cream-100/70'
+              : 'border-ink-border/60 bg-white hover:border-accent-border hover:bg-canvas'
           }`}
         >
           <div className="flex items-start sm:items-center gap-3 min-w-0">

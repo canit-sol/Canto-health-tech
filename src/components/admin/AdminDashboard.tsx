@@ -682,7 +682,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // --------------------------------------------------------------------------
   if (isVerifyingSession) {
     return (
-      <div className="min-h-screen bg-cream flex items-center justify-center p-4 sm:p-8 font-sans">
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-4 sm:p-8 font-sans">
         <div className="w-full max-w-4xl space-y-6">
           <DSSkeletonCard lines={2} />
           <DSSkeletonTable rows={3} />
@@ -709,9 +709,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // AUTHENTICATED INTERNAL CONSOLE LAYOUT
   // --------------------------------------------------------------------------
   return (
-    <div className="min-h-screen bg-cream flex flex-col font-sans select-none text-ink">
+    <div className="min-h-screen bg-canvas flex flex-col font-sans select-none text-ink">
       {/* 1. TOP HEADER BAR WITH COMPACT SEARCHABLE SWITCHER */}
-      <header className="h-16 bg-cream-50/95 backdrop-blur-md border-b border-ink-divider/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 shrink-0 z-30">
+      <header className="h-16 bg-white backdrop-blur-md border-b border-ink-divider/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 shrink-0 z-30">
         {/* Left: Mobile menu toggle + CANTO Logo + Identity */}
         <div className="flex items-center min-w-0">
           <button
@@ -754,7 +754,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ? 'bg-amber-500'
                   : currentHospital.status === 'archived' || !currentHospital.is_active
                   ? 'bg-slate-400'
-                  : 'bg-emerald-500'
+                  : 'bg-status-successSolid'
               }`} />
 
               <span className="truncate max-w-[110px] sm:max-w-[170px] font-medium text-ink">
@@ -776,7 +776,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     value={switcherSearch}
                     onChange={(e) => setSwitcherSearch(e.target.value)}
                     placeholder="Search hospitals..."
-                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-cream-50 border border-ink-divider rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/15 focus:border-accent"
+                    className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-ink-divider rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/15 focus:border-accent"
                   />
                 </div>
 
@@ -801,7 +801,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setIsHospitalDropdownOpen(false);
                           }}
                           className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center justify-between transition-colors ${
-                            isSelected ? 'bg-accent-soft text-accent font-semibold' : 'hover:bg-cream-100 text-ink-body'
+                            isSelected ? 'bg-accent-soft text-accent font-semibold' : 'hover:bg-canvas text-ink-body'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0 pr-2">
@@ -810,7 +810,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 ? 'bg-amber-500'
                                 : h.status === 'archived' || !h.is_active
                                 ? 'bg-slate-300'
-                                : 'bg-emerald-500'
+                                : 'bg-status-successSolid'
                             }`} />
                             <span className="truncate">{h.name}</span>
                           </div>
@@ -859,7 +859,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <span className="text-xs font-semibold text-ink block truncate">
                     {developerUser?.name || `${developerUser?.first_name || ''} ${developerUser?.last_name || ''}`.trim() || 'Super Administrator'}
                   </span>
-                  <span className="text-[11px] text-ink-muted font-mono block truncate">
+                  <span className="text-[11px] text-ink-muted tabular-nums block truncate">
                     {developerUser?.email || 'super_admin'}
                   </span>
                 </div>
@@ -872,7 +872,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       if (onExitToPublic) onExitToPublic();
                       else navigate('/');
                     }}
-                    className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium text-ink-body hover:bg-cream-100 inline-flex items-center gap-2 whitespace-nowrap"
+                    className="w-full text-left px-2.5 py-2 rounded-xl text-xs font-medium text-ink-body hover:bg-canvas inline-flex items-center gap-2 whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5 text-accent shrink-0" />
                     <span>Public Website</span>
@@ -895,14 +895,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* MOBILE NAVIGATION DRAWER (375px-767px) */}
       {isMobileNavOpen && (
-        <div className="md:hidden bg-cream-50 border-b border-ink-divider px-4 py-3 space-y-1.5 z-20">
+        <div className="md:hidden bg-white border-b border-ink-divider px-4 py-3 space-y-1.5 z-20">
           <button
             type="button"
             onClick={goToPlatformOverview}
             className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
               activeScope === 'platform' && platformTab === 'overview'
                 ? 'bg-accent-soft text-accent font-semibold'
-                : 'text-ink-body hover:bg-cream-200/60'
+                : 'text-ink-body hover:bg-canvas-subtle'
             }`}
           >
             <Home className="w-4 h-4 shrink-0" />
@@ -915,7 +915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
               activeScope === 'platform' && platformTab === 'hospitals'
                 ? 'bg-accent-soft text-accent font-semibold'
-                : 'text-ink-body hover:bg-cream-200/60'
+                : 'text-ink-body hover:bg-canvas-subtle'
             }`}
           >
             <span className="flex items-center gap-2.5">
@@ -940,7 +940,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium capitalize transition-colors ${
                     hospitalTab === tabKey
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:bg-cream-200/60'
+                      : 'text-ink-body hover:bg-canvas-subtle'
                   }`}
                 >
                   {tabKey === 'branches' ? 'Facilities' : tabKey === 'outbox' ? 'WhatsApp Outbox' : tabKey === 'logs' ? 'Logs & Audit' : tabKey}
@@ -954,7 +954,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* 2. MAIN HORIZONTAL LAYOUT: SIDEBAR + CONTENT AREA */}
       <div className="flex-1 flex overflow-hidden">
         {/* LEFT SIDEBAR NAVIGATION */}
-        <aside className="hidden md:flex w-60 bg-cream-50/80 border-r border-ink-divider/80 flex-col justify-between py-6 px-3.5 shrink-0 overflow-y-auto">
+        <aside className="hidden md:flex w-60 bg-white border-r border-ink-divider/80 flex-col justify-between py-6 px-3.5 shrink-0 overflow-y-auto">
           <div className="space-y-5">
             {/* PLATFORM NAVIGATION (ONLY 2 PERMANENT ITEMS) */}
             <div className="space-y-1">
@@ -968,7 +968,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                   activeScope === 'platform' && platformTab === 'overview'
                     ? 'bg-accent-soft text-accent font-semibold'
-                    : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                    : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                 }`}
               >
                 <Home className={`w-4 h-4 shrink-0 ${activeScope === 'platform' && platformTab === 'overview' ? 'text-accent' : 'text-ink-muted'}`} />
@@ -981,7 +981,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                   activeScope === 'platform' && platformTab === 'hospitals'
                     ? 'bg-accent-soft text-accent font-semibold'
-                    : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                    : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                 }`}
               >
                 <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
@@ -1012,7 +1012,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'overview'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <Home className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'overview' ? 'text-accent' : 'text-ink-muted'}`} />
@@ -1025,7 +1025,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'doctors'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
@@ -1043,7 +1043,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'branches'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
@@ -1061,7 +1061,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'appointments'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
@@ -1079,7 +1079,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'outbox'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <MessageSquare className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'outbox' ? 'text-accent' : 'text-ink-muted'}`} />
@@ -1092,7 +1092,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
                     activeScope === 'hospital' && hospitalTab === 'logs'
                       ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-cream-200/60'
+                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
                   }`}
                 >
                   <FileText className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'logs' ? 'text-accent' : 'text-ink-muted'}`} />
@@ -1121,7 +1121,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* PLATFORM HEADING */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
                 <div>
-                  <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                  <h1 className="text-2xl font-bold text-ink tracking-tight">
                     Platform Command Overview
                   </h1>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1144,7 +1144,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     variant="primary"
                     size="sm"
                     onClick={() => setIsAddHospitalOpen(true)}
-                    className="bg-[#0F6B5E] hover:bg-[#0D5B50] text-white text-xs inline-flex items-center gap-2 h-8 px-3 font-semibold rounded-md shadow-xs whitespace-nowrap"
+                    className="bg-accent hover:bg-accent-hover text-white text-xs inline-flex items-center gap-2 h-8 px-3 font-semibold rounded-md shadow-xs whitespace-nowrap"
                   >
                     <Plus className="w-3.5 h-3.5 shrink-0" />
                     <span>Add Hospital</span>
@@ -1157,13 +1157,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">Total Hospitals</span>
-                    <div className="text-xl font-bold text-[#193638] mt-0.5">{totalOnboardedHospitals}</div>
-                    <span className="text-[10px] text-emerald-600 font-medium">
+                    <div className="text-xl font-bold text-ink mt-0.5">{totalOnboardedHospitals}</div>
+                    <span className="text-[10px] text-status-successInk font-medium">
                       {allHospitals.filter(h => h.status === 'active' || h.is_active).length} active, {hospitalsOnboarding} onboarding
                     </span>
                   </div>
-                  <div className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-100 flex items-center justify-center shrink-0">
-                    <Building2 className="w-4 h-4 text-[#0D817C]" />
+                  <div className="w-8 h-8 rounded-lg bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
+                    <Building2 className="w-4 h-4 text-accent" />
                   </div>
                 </div>
 
@@ -1192,13 +1192,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">Platform Bookings</span>
-                    <div className="text-xl font-bold text-emerald-700 mt-0.5">{allAppointments.length}</div>
-                    <span className="text-[10px] text-emerald-600">
+                    <div className="text-xl font-bold text-status-successInk mt-0.5">{allAppointments.length}</div>
+                    <span className="text-[10px] text-status-successInk">
                       {confirmedAppointmentsTotal} booked, {completedAppointmentsTotal} completed
                     </span>
                   </div>
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
-                    <Calendar className="w-4 h-4 text-emerald-600" />
+                  <div className="w-8 h-8 rounded-lg bg-status-successBg border border-status-successBorder flex items-center justify-center shrink-0">
+                    <Calendar className="w-4 h-4 text-status-successInk" />
                   </div>
                 </div>
               </div>
@@ -1228,7 +1228,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={goToHospitalNetwork}
-                      className="text-xs font-medium text-[#0D817C] hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <span>View Full Fleet Management</span>
                       <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -1257,13 +1257,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                             <div className="min-w-0">
                               <div className="flex items-center gap-2">
-                                <span className="font-semibold text-sm text-[#193638] truncate">{h.name}</span>
+                                <span className="font-semibold text-sm text-ink truncate">{h.name}</span>
                                 <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
                                   h.status === 'onboarding'
-                                    ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                    ? 'bg-status-warningBg text-amber-800 border border-amber-200'
                                     : h.status === 'archived' || !h.is_active
                                     ? 'bg-slate-100 text-slate-500 border border-slate-200'
-                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : 'bg-status-successBg text-status-successInk border border-status-successBorder'
                                 }`}>
                                   {h.status ? h.status.toUpperCase() : 'ACTIVE'}
                                 </span>
@@ -1283,7 +1283,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               variant="primary"
                               size="sm"
                               onClick={() => openHospitalWorkspace(h.id, 'overview')}
-                              className="bg-[#0F6B5E] hover:bg-[#0D5B50] text-white text-xs h-7 px-3 font-semibold rounded-md shadow-xs inline-flex items-center gap-2 whitespace-nowrap"
+                              className="bg-accent hover:bg-accent-hover text-white text-xs h-7 px-3 font-semibold rounded-md shadow-xs inline-flex items-center gap-2 whitespace-nowrap"
                             >
                               <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                               <span>Open Workspace</span>
@@ -1311,7 +1311,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">All 33 ZCQL tables isolated</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Active
                     </span>
                   </div>
@@ -1324,7 +1324,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">idx_appointments_active_slot</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Active
                     </span>
                   </div>
@@ -1337,7 +1337,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">FastAPI backend connected</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Ready
                     </span>
                   </div>
@@ -1373,7 +1373,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -1382,27 +1382,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
               </div>
               {/* CLEAN UNIFIED WORKSPACE HEADING */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                    <h1 className="text-2xl font-bold text-ink tracking-tight">
                       {currentHospital.name}
                     </h1>
 
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                       currentHospital.status === 'onboarding'
-                        ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                        ? 'bg-status-warningBg text-amber-800 border border-amber-200'
                         : currentHospital.status === 'archived' || !currentHospital.is_active
                         ? 'bg-slate-100 text-slate-600 border border-slate-200'
-                        : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-status-successBg text-status-successInk border border-status-successBorder'
                     }`}>
                       {currentHospital.status ? currentHospital.status.toUpperCase() : 'ACTIVE'}
                     </span>
@@ -1415,7 +1415,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       href={`/${currentHospital.slug}`} 
                       target="_blank" 
                       rel="noopener noreferrer" 
-                      className="font-mono text-[#0D817C] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
+                      className="tabular-nums text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <span>/{currentHospital.slug}</span>
                       <ExternalLink className="w-3 h-3 shrink-0" />
@@ -1427,8 +1427,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     >
                       {copiedUrl === `/${currentHospital.slug}` ? (
                         <>
-                          <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                          <span className="text-emerald-700">Copied</span>
+                          <Check className="w-3 h-3 text-status-successInk shrink-0" />
+                          <span className="text-status-successInk">Copied</span>
                         </>
                       ) : (
                         <>
@@ -1462,7 +1462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">Total Appointments</span>
-                    <div className="text-xl font-bold text-[#193638] mt-0.5">{hospitalAppointments.length}</div>
+                    <div className="text-xl font-bold text-ink mt-0.5">{hospitalAppointments.length}</div>
                   </div>
                   <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
                     <Calendar className="w-4 h-4 text-slate-500" />
@@ -1472,10 +1472,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-medium text-slate-500 block">Booked</span>
-                    <div className="text-xl font-bold text-emerald-700 mt-0.5">{confirmedAppointments}</div>
+                    <div className="text-xl font-bold text-status-successInk mt-0.5">{confirmedAppointments}</div>
                   </div>
-                  <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-100 flex items-center justify-center shrink-0">
-                    <Check className="w-4 h-4 text-emerald-600" />
+                  <div className="w-8 h-8 rounded-lg bg-status-successBg border border-status-successBorder flex items-center justify-center shrink-0">
+                    <Check className="w-4 h-4 text-status-successInk" />
                   </div>
                 </div>
 
@@ -1505,7 +1505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
                   <div className="flex items-center gap-2">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">Facility Profile</h2>
-                    <span className="text-[11px] font-mono text-slate-400 font-medium">({currentHospital.license_number})</span>
+                    <span className="text-[11px] tabular-nums text-slate-400 font-medium">({currentHospital.license_number})</span>
                   </div>
                   <span className="text-xs text-slate-500">
                     <strong>{hospitalBranches.length}</strong> active {hospitalBranches.length === 1 ? 'branch' : 'branches'}
@@ -1552,7 +1552,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">All 33 tables isolated</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Active
                     </span>
                   </div>
@@ -1565,7 +1565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">Unique slot reservations</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Active
                     </span>
                   </div>
@@ -1578,7 +1578,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="text-[10px] text-slate-400">Zoho CPaaS ready</div>
                       </div>
                     </div>
-                    <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
                       Ready
                     </span>
                   </div>
@@ -1595,7 +1595,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {/* PAGE HEADING: CALM TYPOGRAPHY + ONE NAVY ADD HOSPITAL BUTTON */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h1 className="font-display text-3xl text-ink tracking-tight">
+                  <h1 className="text-3xl text-ink tracking-tight">
                     Hospital Network
                   </h1>
                   <p className="text-sm text-ink-muted mt-1">
@@ -1617,15 +1617,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4">
                 <div className="bg-white border border-ink-divider/80 rounded-[22px] p-4 sm:p-5 shadow-card">
                   <span className="text-ink-muted text-xs font-medium block">Onboarded Hospitals</span>
-                  <div className="font-display text-2xl sm:text-3xl text-ink mt-1">{totalOnboardedHospitals}</div>
+                  <div className="text-2xl sm:text-3xl text-ink mt-1">{totalOnboardedHospitals}</div>
                 </div>
                 <div className="bg-white border border-ink-divider/80 rounded-[22px] p-4 sm:p-5 shadow-card">
                   <span className="text-ink-muted text-xs font-medium block">Registered Clinicians</span>
-                  <div className="font-display text-2xl sm:text-3xl text-ink mt-1">{totalRegisteredDoctors}</div>
+                  <div className="text-2xl sm:text-3xl text-ink mt-1">{totalRegisteredDoctors}</div>
                 </div>
                 <div className="col-span-2 sm:col-span-1 bg-white border border-ink-divider/80 rounded-[22px] p-4 sm:p-5 shadow-card">
                   <span className="text-ink-muted text-xs font-medium block">In Onboarding</span>
-                  <div className="font-display text-2xl sm:text-3xl text-amber-700 mt-1">{hospitalsOnboarding}</div>
+                  <div className="text-2xl sm:text-3xl text-amber-700 mt-1">{hospitalsOnboarding}</div>
                 </div>
               </div>
 
@@ -1639,7 +1639,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                         fleetStatusFilter === 'all'
                           ? 'bg-accent text-white'
-                          : 'text-ink-muted hover:bg-cream-100'
+                          : 'text-ink-muted hover:bg-canvas'
                       }`}
                     >
                       All ({allHospitals.length})
@@ -1651,7 +1651,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                         fleetStatusFilter === 'active'
                           ? 'bg-accent text-white'
-                          : 'text-ink-muted hover:bg-cream-100'
+                          : 'text-ink-muted hover:bg-canvas'
                       }`}
                     >
                       Active ({allHospitals.filter(h => h.status === 'active' || (h.is_active && h.status !== 'onboarding')).length})
@@ -1663,7 +1663,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                         fleetStatusFilter === 'onboarding'
                           ? 'bg-amber-700 text-white'
-                          : 'text-amber-700 hover:bg-amber-50'
+                          : 'text-amber-700 hover:bg-status-warningBg'
                       }`}
                     >
                       Onboarding ({hospitalsOnboarding})
@@ -1675,7 +1675,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors ${
                         fleetStatusFilter === 'archived'
                           ? 'bg-ink text-white'
-                          : 'text-ink-muted hover:bg-cream-100'
+                          : 'text-ink-muted hover:bg-canvas'
                       }`}
                     >
                       Archived ({allHospitals.filter(h => h.status === 'archived' || !h.is_active).length})
@@ -1690,7 +1690,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         value={fleetSearch}
                         onChange={(e) => setFleetSearch(e.target.value)}
                         placeholder="Search network..."
-                        className="pl-8 pr-3 py-1.5 text-xs bg-cream-50 border border-ink-divider rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/15 focus:border-accent w-full sm:w-48"
+                        className="pl-8 pr-3 py-1.5 text-xs bg-white border border-ink-divider rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/15 focus:border-accent w-full sm:w-48"
                       />
                     </div>
 
@@ -1740,11 +1740,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       return (
                         <div 
                           key={hosp.id} 
-                          className="p-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-cream-50/70 transition-colors first:rounded-t-[22px] last:rounded-b-[22px]"
+                          className="p-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-white transition-colors first:rounded-t-[22px] last:rounded-b-[22px]"
                         >
                           {/* Calm Left Summary */}
                           <div className="flex items-center gap-3.5 min-w-0">
-                            <div className="w-11 h-11 rounded-2xl bg-cream-100 border border-ink-divider flex items-center justify-center shrink-0 overflow-hidden">
+                            <div className="w-11 h-11 rounded-2xl bg-canvas border border-ink-divider flex items-center justify-center shrink-0 overflow-hidden">
                               {hosp.logo_url && hosp.logo_url !== '/CANTO.png' ? (
                                 <img src={hosp.logo_url} alt={hosp.name} className="w-full h-full object-cover" />
                               ) : (
@@ -1761,7 +1761,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       ? 'bg-amber-500'
                                       : isArchived
                                       ? 'bg-slate-400'
-                                      : 'bg-emerald-500'
+                                      : 'bg-status-successSolid'
                                   }`}
                                   title={statusLabel}
                                 />
@@ -1775,12 +1775,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => handleCopy(`/${hosp.slug}`, 'Public Booking Link')}
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cream-100 hover:bg-accent-soft/80 text-xs font-mono text-ink-muted hover:text-accent transition-colors"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-canvas hover:bg-accent-soft/80 text-xs tabular-nums text-ink-muted hover:text-accent transition-colors"
                                   title={`Copy public booking link /${hosp.slug}`}
                                 >
                                   <span>/{hosp.slug}</span>
                                   {copiedUrl === `/${hosp.slug}` ? (
-                                    <Check className="w-3 h-3 text-emerald-600 shrink-0" />
+                                    <Check className="w-3 h-3 text-status-successInk shrink-0" />
                                   ) : (
                                     <Copy className="w-3 h-3 shrink-0 opacity-70" />
                                   )}
@@ -1806,7 +1806,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setActiveActionMenuId(activeActionMenuId === hosp.id ? null : hosp.id)}
-                                className="w-10 h-10 rounded-xl border border-ink-divider bg-white inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-cream-100 transition-colors shrink-0"
+                                className="w-10 h-10 rounded-xl border border-ink-divider bg-white inline-flex items-center justify-center text-ink-muted hover:text-ink hover:bg-canvas transition-colors shrink-0"
                                 title="Hospital Options"
                                 aria-label={`Options for ${hosp.name}`}
                               >
@@ -1822,7 +1822,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       setActiveActionMenuId(null);
                                       navigate(`/${hosp.slug}`);
                                     }}
-                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-cream-100 text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
+                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-canvas text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
                                   >
                                     <ExternalLink className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                                     <span>View Public Page</span>
@@ -1834,7 +1834,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       setActiveActionMenuId(null);
                                       handleCopy(`/${hosp.slug}`, 'Public Link');
                                     }}
-                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-cream-100 text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
+                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-canvas text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
                                   >
                                     <Copy className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                                     <span>Copy Public URL</span>
@@ -1847,7 +1847,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                       setEditingHospital(hosp);
                                       setIsEditHospitalOpen(true);
                                     }}
-                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-cream-100 text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
+                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-canvas text-ink-body inline-flex items-center gap-2 whitespace-nowrap"
                                   >
                                     <Edit className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                                     <span>Edit Details</span>
@@ -1902,7 +1902,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -1911,18 +1911,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
                 <span>/</span>
                 <span className="text-slate-600">Doctors</span>
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
                 <div>
-                  <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                  <h1 className="text-2xl font-bold text-ink tracking-tight">
                     Clinicians &amp; Roster
                   </h1>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1932,7 +1932,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Button
                   variant="primary"
                   onClick={() => setIsAddDoctorOpen(true)}
-                  className="bg-[#0F6B5E] hover:bg-[#0D5B50] text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
+                  className="bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Add Doctor</span>
@@ -1965,11 +1965,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           />
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="text-sm font-semibold text-[#193638]">
+                              <span className="text-sm font-semibold text-ink">
                                 {docName}
                               </span>
                               {d?.medical_license_number && (
-                                <span className="text-[10px] text-slate-400 font-mono">({d.medical_license_number})</span>
+                                <span className="text-[10px] text-slate-400 tabular-nums">({d.medical_license_number})</span>
                               )}
                             </div>
                             <p className="text-xs text-slate-500">
@@ -1980,7 +1980,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 href={docBookingUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="mt-1 inline-flex items-center gap-1 text-[11px] font-mono text-[#0D817C] hover:underline"
+                                className="mt-1 inline-flex items-center gap-1 text-[11px] tabular-nums text-accent hover:underline"
                               >
                                 <span>{docBookingUrl}</span>
                                 <ExternalLink className="w-2.5 h-2.5 shrink-0" />
@@ -2003,8 +2003,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             >
                               {copiedUrl === docBookingUrl ? (
                                 <>
-                                  <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                                  <span className="text-emerald-700">Copied</span>
+                                  <Check className="w-3 h-3 text-status-successInk shrink-0" />
+                                  <span className="text-status-successInk">Copied</span>
                                 </>
                               ) : (
                                 <>
@@ -2033,7 +2033,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -2042,18 +2042,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
                 <span>/</span>
                 <span className="text-slate-600">Facilities</span>
               </div>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
                 <div>
-                  <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                  <h1 className="text-2xl font-bold text-ink tracking-tight">
                     Facilities &amp; Hubs
                   </h1>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -2063,7 +2063,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Button
                   variant="primary"
                   onClick={() => setIsAddBranchOpen(true)}
-                  className="bg-[#0F6B5E] hover:bg-[#0D5B50] text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
+                  className="bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>Add Facility</span>
@@ -2083,8 +2083,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {hospitalBranches.map(b => (
                     <div key={b.id} className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-[#193638]">{b.name}</h3>
-                        <span className="text-[10px] font-mono font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
+                        <h3 className="text-sm font-bold text-ink">{b.name}</h3>
+                        <span className="text-[10px] tabular-nums font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
                           {b.code}
                         </span>
                       </div>
@@ -2093,7 +2093,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </p>
                       <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
                         <span>Phone: {b.phone}</span>
-                        <span className="text-emerald-700 font-medium flex items-center gap-1">
+                        <span className="text-status-successInk font-medium flex items-center gap-1">
                           <Check className="w-3 h-3" />
                           Operational
                         </span>
@@ -2115,7 +2115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -2124,17 +2124,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
                 <span>/</span>
                 <span className="text-slate-600">Appointments</span>
               </div>
               <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                <h1 className="text-2xl font-bold text-ink tracking-tight">
                   Appointments Ledger
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -2154,8 +2154,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div key={a.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-xs text-[#0D817C]">{a.booking_reference}</span>
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="tabular-nums font-bold text-xs text-accent">{a.booking_reference}</span>
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase bg-status-successBg text-status-successInk border border-status-successBorder">
                             {a.status}
                           </span>
                           <span className="text-slate-400">({a.consultation_type})</span>
@@ -2197,7 +2197,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -2206,17 +2206,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
                 <span>/</span>
                 <span className="text-slate-600">WhatsApp Outbox</span>
               </div>
               <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                <h1 className="text-2xl font-bold text-ink tracking-tight">
                   WhatsApp Outbox
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -2237,17 +2237,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-slate-800">{n.patient_phone}</span>
-                          <span className="font-mono text-[#0D817C] text-[10px]">({n.template_id})</span>
-                          <span className="bg-emerald-50 text-emerald-700 px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase">
+                          <span className="tabular-nums text-accent text-[10px]">({n.template_id})</span>
+                          <span className="bg-status-successBg text-status-successInk px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase">
                             {n.status}
                           </span>
                         </div>
                         <p className="text-slate-500 mt-0.5 text-[11px]">
-                          Ref: <strong className="font-mono text-slate-700">{n.template_params?.booking_reference || '—'}</strong> &bull; Patient: {n.template_params?.patient_name || 'Patient'}
+                          Ref: <strong className="tabular-nums text-slate-700">{n.template_params?.booking_reference || '—'}</strong> &bull; Patient: {n.template_params?.patient_name || 'Patient'}
                         </p>
                       </div>
 
-                      <div className="text-right text-slate-400 text-[10px] font-mono">
+                      <div className="text-right text-slate-400 text-[10px] tabular-nums">
                         <div>ID: {n.zoho_message_id}</div>
                         <div>Attempts: {n.attempt_count}</div>
                       </div>
@@ -2268,7 +2268,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToPlatformOverview}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Home className="w-3.5 h-3.5 shrink-0" />
                   <span>Platform</span>
@@ -2277,17 +2277,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button 
                   type="button" 
                   onClick={goToHospitalNetwork}
-                  className="hover:text-[#0D817C] text-slate-500 transition-colors whitespace-nowrap"
+                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
                 >
                   Hospital Network
                 </button>
                 <span>/</span>
-                <span className="font-semibold text-[#193638]">{currentHospital.name}</span>
+                <span className="font-semibold text-ink">{currentHospital.name}</span>
                 <span>/</span>
                 <span className="text-slate-600">Logs &amp; Audit</span>
               </div>
               <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-[#193638] tracking-tight">
+                <h1 className="text-2xl font-bold text-ink tracking-tight">
                   DevOps &amp; Audit Logs
                 </h1>
                 <p className="text-xs text-slate-500 mt-0.5">
@@ -2295,12 +2295,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
 
-              <div className="bg-[#0C1F1D] text-slate-200 p-4 rounded-xl font-mono text-xs space-y-2 overflow-x-auto shadow-xs">
-                <div>[2026-11-23 11:20:01 IST] <span className="text-emerald-400">INFO</span> [AppSail] Health check /api/health returned 200 OK</div>
-                <div>[2026-11-23 11:20:02 IST] <span className="text-emerald-400">INFO</span> [Data Store] Verified 33 ZCQL tables in schema cache</div>
-                <div>[2026-11-23 11:20:05 IST] <span className="text-emerald-400">INFO</span> [Isolation] Scoped queries to tenant '{currentHospital.slug}'</div>
-                <div>[2026-11-23 11:20:10 IST] <span className="text-emerald-400">INFO</span> [Concurrency] Unique index `idx_appointments_active_slot` active</div>
-                <div>[2026-11-23 11:20:15 IST] <span className="text-emerald-400">INFO</span> [CPaaS] Outbox runner executed: 0 pending</div>
+              <div className="bg-accent text-slate-200 p-4 rounded-xl tabular-nums text-xs space-y-2 overflow-x-auto shadow-xs">
+                <div>[2026-11-23 11:20:01 IST] <span className="text-status-successInk">INFO</span> [AppSail] Health check /api/health returned 200 OK</div>
+                <div>[2026-11-23 11:20:02 IST] <span className="text-status-successInk">INFO</span> [Data Store] Verified 33 ZCQL tables in schema cache</div>
+                <div>[2026-11-23 11:20:05 IST] <span className="text-status-successInk">INFO</span> [Isolation] Scoped queries to tenant '{currentHospital.slug}'</div>
+                <div>[2026-11-23 11:20:10 IST] <span className="text-status-successInk">INFO</span> [Concurrency] Unique index `idx_appointments_active_slot` active</div>
+                <div>[2026-11-23 11:20:15 IST] <span className="text-status-successInk">INFO</span> [CPaaS] Outbox runner executed: 0 pending</div>
               </div>
             </div>
           )}
@@ -2351,71 +2351,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <form onSubmit={handleCreateDoctor} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-[#193638] block mb-1">First Name *</label>
+              <label className="text-xs font-semibold text-ink block mb-1">First Name *</label>
               <input
                 type="text"
                 value={docFirstName}
                 onChange={(e) => setDocFirstName(e.target.value)}
                 placeholder="Dr. Rajesh"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-[#193638] block mb-1">Last Name *</label>
+              <label className="text-xs font-semibold text-ink block mb-1">Last Name *</label>
               <input
                 type="text"
                 value={docLastName}
                 onChange={(e) => setDocLastName(e.target.value)}
                 placeholder="Nair"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
                 required
               />
             </div>
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Email *</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Email *</label>
             <input
               type="email"
               value={docEmail}
               onChange={(e) => setDocEmail(e.target.value)}
               placeholder="dr.rajesh.nair@cantohealth.io"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
               required
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs font-semibold text-[#193638] block mb-1">Qualification</label>
+              <label className="text-xs font-semibold text-ink block mb-1">Qualification</label>
               <input
                 type="text"
                 value={docQualification}
                 onChange={(e) => setDocQualification(e.target.value)}
                 placeholder="MBBS, MD (Medicine)"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
             <div>
-              <label className="text-xs font-semibold text-[#193638] block mb-1">Consultation Fee (₹)</label>
+              <label className="text-xs font-semibold text-ink block mb-1">Consultation Fee (₹)</label>
               <input
                 type="number"
                 value={docFee}
                 onChange={(e) => setDocFee(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
               />
             </div>
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Bio</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Bio</label>
             <textarea
               value={docBio}
               onChange={(e) => setDocBio(e.target.value)}
               rows={2}
               placeholder="Clinical practice details..."
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
 
@@ -2423,7 +2423,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <Button type="button" variant="ghost" onClick={() => setIsAddDoctorOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" className="bg-[#0F6B5E] text-white inline-flex items-center gap-2 whitespace-nowrap">
+            <Button type="submit" variant="primary" className="bg-accent text-white inline-flex items-center gap-2 whitespace-nowrap">
               <Plus className="w-4 h-4 shrink-0" />
               <span>Save Doctor</span>
             </Button>
@@ -2440,47 +2440,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       >
         <form onSubmit={handleCreateBranch} className="space-y-4">
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Facility Name *</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Facility Name *</label>
             <input
               type="text"
               value={branchName}
               onChange={(e) => setBranchName(e.target.value)}
               placeholder="e.g. Whitefield Outpatient Hub"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
               required
             />
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Facility Code</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Facility Code</label>
             <input
               type="text"
               value={branchCode}
               onChange={(e) => setBranchCode(e.target.value)}
               placeholder="e.g. CANTO-BLR-04"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Address</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Address</label>
             <input
               type="text"
               value={branchAddress}
               onChange={(e) => setBranchAddress(e.target.value)}
               placeholder="Road, Sector, Area..."
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
 
           <div>
-            <label className="text-xs font-semibold text-[#193638] block mb-1">Phone</label>
+            <label className="text-xs font-semibold text-ink block mb-1">Phone</label>
             <input
               type="tel"
               value={branchPhone}
               onChange={(e) => setBranchPhone(e.target.value)}
               placeholder="+91 80 4912 0500"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
             />
           </div>
 
@@ -2488,7 +2488,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <Button type="button" variant="ghost" onClick={() => setIsAddBranchOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" className="bg-[#0F6B5E] text-white inline-flex items-center gap-2 whitespace-nowrap">
+            <Button type="submit" variant="primary" className="bg-accent text-white inline-flex items-center gap-2 whitespace-nowrap">
               <Plus className="w-4 h-4 shrink-0" />
               <span>Add Facility</span>
             </Button>

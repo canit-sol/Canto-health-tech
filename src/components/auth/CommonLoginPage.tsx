@@ -7,10 +7,12 @@ import {
   LogIn,
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
+  Copy,
+  KeyRound,
 } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
-import { HospitalAdminSession } from '../../types/database';
 import { apiUrl } from '../../lib/apiConfig';
 import { DSButton, DSInput, DSCard } from '../design-system';
 
@@ -24,6 +26,47 @@ export const CommonLoginPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [isForgotView, setIsForgotView] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState('');
+  const [forgotResetUrl, setForgotResetUrl] = useState('');
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setForgotMessage('');
+    setForgotResetUrl('');
+
+    const target = forgotIdentifier.trim();
+    if (!target) {
+      setErrorMessage('Please enter your registered email address or username.');
+      return;
+    }
+
+    setIsSendingReset(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/forgot-password'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: target }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || 'Unable to process password reset request.');
+      }
+      setForgotMessage(
+        data.message ||
+          'If an account exists with this email or username, a password reset link has been generated.'
+      );
+      if (data.reset_url) {
+        setForgotResetUrl(data.reset_url);
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Unable to process password reset request.');
+    } finally {
+      setIsSendingReset(false);
+    }
+  };
 
   const handleUnifiedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,7 +177,7 @@ export const CommonLoginPage: React.FC = () => {
   };
 
   return (
-    <main className="min-h-[100dvh] w-full bg-cream flex items-center justify-center p-4 sm:p-6 font-sans text-ink">
+    <main className="min-h-[100dvh] w-full bg-canvas flex items-center justify-center p-4 sm:p-6 font-sans text-ink">
       <div className="w-full max-w-[420px]">
         <DSCard surface="white" padding="none" className="p-5 sm:p-7">
           {!isForgotView ? (
@@ -145,7 +188,7 @@ export const CommonLoginPage: React.FC = () => {
                   alt="CANTO Health Tech"
                   className="h-7 w-auto object-contain mb-3"
                 />
-                <h1 className="font-display text-ds-h2 text-ink leading-tight">
+                <h1 className="text-ds-h2 text-ink leading-tight">
                   Sign in
                 </h1>
                 <p className="text-sm text-ink-body mt-1">
@@ -157,7 +200,7 @@ export const CommonLoginPage: React.FC = () => {
                 <div
                   role="alert"
                   aria-live="polite"
-                  className="mb-4 px-3.5 py-2.5 bg-status-dangerBg border border-[#FECACA] rounded-xl flex items-start gap-2.5 text-sm text-status-dangerInk font-medium"
+                  className="mb-4 px-3.5 py-2.5 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-start gap-2.5 text-sm text-status-dangerInk font-medium"
                 >
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span className="leading-snug">{errorMessage}</span>
@@ -168,15 +211,15 @@ export const CommonLoginPage: React.FC = () => {
                 <DSInput
                   id="login-email"
                   name="username"
-                  label="Email"
-                  type="email"
+                  label="Email or Username"
+                  type="text"
                   required
                   autoComplete="username"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
                   enterKeyHint="next"
-                  placeholder="name@hospital.org"
+                  placeholder="name@hospital.org or username"
                   leftIcon={<Mail className="w-5 h-5" />}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -197,6 +240,9 @@ export const CommonLoginPage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setErrorMessage('');
+                        setForgotMessage('');
+                        setForgotResetUrl('');
+                        setForgotIdentifier(email);
                         setIsForgotView(true);
                       }}
                       className="text-sm font-semibold text-accent hover:text-accent-hover hover:underline min-h-[36px] px-1 -my-1 inline-flex items-center"
@@ -260,21 +306,96 @@ export const CommonLoginPage: React.FC = () => {
                   alt="CANTO Health Tech"
                   className="h-7 w-auto object-contain mb-3"
                 />
-                <h1 className="font-display text-ds-h2 text-ink leading-tight">
+                <h1 className="text-ds-h2 text-ink leading-tight">
                   Reset password
                 </h1>
                 <p className="text-sm text-ink-body mt-1 leading-relaxed">
-                  Contact your hospital administrator to generate a new 24-hour password setup link for your account.
+                  Enter your registered email address or username to generate a 24-hour password reset link.
                 </p>
               </div>
 
+              {errorMessage && (
+                <div
+                  role="alert"
+                  className="px-3.5 py-2.5 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-start gap-2.5 text-sm text-status-dangerInk font-medium"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span className="leading-snug">{errorMessage}</span>
+                </div>
+              )}
+
+              {forgotMessage ? (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-status-successBg border border-status-successBorder text-sm text-status-successInk flex items-start gap-2.5">
+                    <CheckCircle2 className="w-5 h-5 text-status-successInk shrink-0 mt-0.5" />
+                    <span>{forgotMessage}</span>
+                  </div>
+
+                  {forgotResetUrl && (
+                    <div className="p-3 rounded-xl bg-white border border-ink-divider space-y-2.5">
+                      <p className="text-xs font-semibold text-ink">Password Reset Link (valid 24 hours):</p>
+                      <div className="flex items-center gap-2">
+                        <DSButton
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          fullWidth
+                          icon={<KeyRound className="w-4 h-4" />}
+                          onClick={() => navigate(forgotResetUrl)}
+                        >
+                          Reset Password Now
+                        </DSButton>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const full = `${window.location.origin}${forgotResetUrl}`;
+                            navigator.clipboard.writeText(full);
+                            showToast({ type: 'success', title: 'Copied', message: full });
+                          }}
+                          className="px-3 py-2 rounded-xl border border-ink-divider bg-white hover:bg-canvas text-xs font-semibold text-ink inline-flex items-center gap-1 shrink-0"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleForgotSubmit} className="space-y-3.5">
+                  <DSInput
+                    id="forgot-email"
+                    label="Email or Username"
+                    type="text"
+                    required
+                    placeholder="name@hospital.org or username"
+                    leftIcon={<Mail className="w-5 h-5" />}
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                  />
+                  <DSButton
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    fullWidth
+                    isLoading={isSendingReset}
+                    icon={<KeyRound className="w-4 h-4" />}
+                  >
+                    {isSendingReset ? 'Generating link...' : 'Send Reset Link'}
+                  </DSButton>
+                </form>
+              )}
+
               <DSButton
                 type="button"
-                variant="primary"
+                variant="secondary"
                 size="md"
                 fullWidth
                 icon={<ArrowLeft className="w-4 h-4" />}
-                onClick={() => setIsForgotView(false)}
+                onClick={() => {
+                  setErrorMessage('');
+                  setIsForgotView(false);
+                }}
               >
                 Back to Sign in
               </DSButton>

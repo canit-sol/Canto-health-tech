@@ -82,7 +82,7 @@ export function AdminShell<T extends string = string>({
   }, []);
 
   return (
-    <div className="min-h-screen bg-cream flex flex-col font-sans text-ink">
+    <div className="min-h-screen bg-canvas flex flex-col font-sans text-ink">
       {topBanner}
 
       {/* Sticky Top Header (64px) + Tab Bar */}
@@ -112,7 +112,7 @@ export function AdminShell<T extends string = string>({
                   type="button"
                   onClick={onNotificationsClick}
                   aria-label={`${notificationCount} notifications`}
-                  className="relative min-w-[40px] min-h-[40px] rounded-xl text-ink-body hover:text-ink hover:bg-cream-100 inline-flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="relative min-w-[40px] min-h-[40px] rounded-xl text-ink-body hover:text-ink hover:bg-canvas inline-flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   <Bell className="w-5 h-5" aria-hidden="true" />
                   <span
@@ -128,7 +128,7 @@ export function AdminShell<T extends string = string>({
                   onClick={() => setMenuOpen((prev) => !prev)}
                   aria-expanded={menuOpen}
                   aria-haspopup="menu"
-                  className="min-h-[44px] sm:min-h-[40px] pl-1.5 pr-2.5 py-1 rounded-xl hover:bg-cream-100 inline-flex items-center gap-2.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  className="min-h-[44px] sm:min-h-[40px] pl-1.5 pr-2.5 py-1 rounded-xl hover:bg-canvas inline-flex items-center gap-2.5 transition-colors focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   <span className="w-9 h-9 rounded-full bg-accent text-white font-semibold text-xs inline-flex items-center justify-center shrink-0">
                     {initials}
@@ -167,7 +167,7 @@ export function AdminShell<T extends string = string>({
                           setMenuOpen(false);
                           onSecurityClick();
                         }}
-                        className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-ink-body hover:text-ink hover:bg-cream-100 inline-flex items-center gap-2.5 transition-colors"
+                        className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-ink-body hover:text-ink hover:bg-canvas inline-flex items-center gap-2.5 transition-colors"
                       >
                         <Shield className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                         <span>My account / Security</span>
@@ -181,7 +181,7 @@ export function AdminShell<T extends string = string>({
                         rel="noopener noreferrer"
                         role="menuitem"
                         onClick={() => setMenuOpen(false)}
-                        className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-ink-body hover:text-ink hover:bg-cream-100 inline-flex items-center gap-2.5 transition-colors"
+                        className="w-full text-left px-3 py-2.5 rounded-xl text-sm font-medium text-ink-body hover:text-ink hover:bg-canvas inline-flex items-center gap-2.5 transition-colors"
                       >
                         <ExternalLink className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                         <span>Open Public Page</span>

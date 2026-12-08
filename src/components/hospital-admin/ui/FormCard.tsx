@@ -37,7 +37,7 @@ export const FormCard: React.FC<FormCardProps> = ({
       >
         <div className="min-w-0">
           {title && (
-            <h2 className="font-display font-semibold text-[18px] sm:text-[20px] leading-snug tracking-[-0.01em] text-ink">
+            <h2 className="font-semibold text-[18px] sm:text-[20px] leading-snug tracking-[-0.01em] text-ink">
               {title}
             </h2>
           )}

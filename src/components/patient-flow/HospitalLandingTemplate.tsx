@@ -98,9 +98,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
   if (previewMode) {
     return (
-      <div className="bg-cream text-ink font-sans rounded-xl border border-ink-divider overflow-hidden">
+      <div className="bg-canvas text-ink font-sans rounded-xl border border-ink-divider overflow-hidden">
         {/* Compact Preview Top Bar */}
-        <div className="px-3.5 py-2.5 border-b border-ink-divider bg-cream-50 flex items-center justify-between gap-2">
+        <div className="px-3.5 py-2.5 border-b border-ink-divider bg-white flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {hasLogoImage ? (
               <img
@@ -110,13 +110,13 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               />
             ) : (
               <div
-                className="w-6 h-6 rounded-md bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-display font-semibold text-[10px] shrink-0"
+                className="w-6 h-6 rounded-md bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-semibold text-[10px] shrink-0"
                 aria-hidden="true"
               >
                 {(hospital.name || 'H').trim().slice(0, 2).toUpperCase()}
               </div>
             )}
-            <span className="font-display font-semibold text-xs text-ink truncate">
+            <span className="font-semibold text-xs text-ink truncate">
               {hospital.name || 'Hospital Name'}
             </span>
           </div>
@@ -136,7 +136,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                       {[hospital.city, hospital.state].filter(Boolean).join(', ')}
                     </span>
                   )}
-                  <h3 className="font-display font-semibold text-base leading-snug text-ink break-words">
+                  <h3 className="font-semibold text-base leading-snug text-ink break-words">
                     {hospital.name || 'Hospital Name'}
                   </h3>
                   {quoteText && (
@@ -150,7 +150,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                     </span>
                   </div>
                 </div>
-                <div className="col-span-5 bg-cream-100 min-h-[150px]">
+                <div className="col-span-5 bg-canvas min-h-[150px]">
                   <img
                     src={rawHeroUrl}
                     alt={hospital.name || 'Hospital hero preview'}
@@ -160,13 +160,13 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                 </div>
               </div>
             ) : (
-              <div className="p-4 sm:p-5 space-y-2.5 bg-gradient-to-br from-white via-cream-50 to-accent-soft/35">
+              <div className="p-4 sm:p-5 space-y-2.5 bg-gradient-to-br from-white via-white to-accent-soft/35">
                 {hospital.city && (
                   <span className="text-[9px] font-semibold uppercase tracking-[0.08em] text-ink-muted block">
                     {[hospital.city, hospital.state].filter(Boolean).join(', ')}
                   </span>
                 )}
-                <h3 className="font-display font-semibold text-lg leading-snug text-ink break-words">
+                <h3 className="font-semibold text-lg leading-snug text-ink break-words">
                   {hospital.name || 'Hospital Name'}
                 </h3>
                 {quoteText ? (
@@ -192,9 +192,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   }
 
   return (
-    <div className="min-h-screen bg-cream text-ink font-sans flex flex-col">
+    <div className="min-h-screen bg-canvas text-ink font-sans flex flex-col">
       {/* Top Bar */}
-      <header className="w-full border-b border-ink-divider bg-cream-50/95 sticky top-0 z-20 backdrop-blur-md">
+      <header className="w-full border-b border-ink-divider bg-white sticky top-0 z-20 backdrop-blur-md">
         <DSPageContainer className="h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {hasLogoImage ? (
@@ -205,13 +205,13 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               />
             ) : (
               <div
-                className="w-9 h-9 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-display font-semibold text-sm shrink-0"
+                className="w-9 h-9 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-semibold text-sm shrink-0"
                 aria-hidden="true"
               >
                 {(hospital.name || 'H').trim().slice(0, 2).toUpperCase()}
               </div>
             )}
-            <span className="font-display font-semibold text-base sm:text-lg text-ink truncate">
+            <span className="font-semibold text-base sm:text-lg text-ink truncate">
               {hospital.name}
             </span>
           </div>
@@ -252,7 +252,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               <div
                 className={`order-1 md:col-span-6 ${
                   layout === 'image_left' ? 'md:order-1' : 'md:order-2'
-                } bg-cream-100`}
+                } bg-canvas`}
               >
                 <img
                   src={rawHeroUrl}
@@ -275,11 +275,11 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                 )}
 
                 {quoteText ? (
-                  <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words">
+                  <h1 className="font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words">
                     {quoteText}
                   </h1>
                 ) : (
-                  <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink break-words">
+                  <h1 className="font-semibold text-ds-h1 leading-[1.18] text-ink break-words">
                     {hospital.name}
                   </h1>
                 )}
@@ -310,11 +310,11 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               )}
 
               {quoteText ? (
-                <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words max-w-3xl">
+                <h1 className="font-semibold text-ds-h1 leading-[1.18] text-ink whitespace-pre-line break-words max-w-3xl">
                   {quoteText}
                 </h1>
               ) : (
-                <h1 className="font-display font-semibold text-ds-h1 leading-[1.18] text-ink break-words max-w-3xl">
+                <h1 className="font-semibold text-ds-h1 leading-[1.18] text-ink break-words max-w-3xl">
                   {hospital.name}
                 </h1>
               )}
@@ -355,7 +355,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
       {/* Compact Contact Footer (only rendered when data exists) */}
       {hasFooterData && (
-        <footer className="w-full border-t border-ink-divider bg-cream-50 mt-auto">
+        <footer className="w-full border-t border-ink-divider bg-white mt-auto">
           <DSPageContainer className="py-5 space-y-3 text-sm text-ink-body">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               {hospital.contact_phone && (

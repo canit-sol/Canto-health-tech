@@ -167,7 +167,7 @@ export const DoctorWorkspace: React.FC = () => {
     : 'Doctor Workspace';
 
   return (
-    <div className="min-h-screen bg-cream flex flex-col font-sans text-ink">
+    <div className="min-h-screen bg-canvas flex flex-col font-sans text-ink">
       <PortalHeader
         currentRole="doctor"
         activeTab={activeTab}
@@ -177,7 +177,7 @@ export const DoctorWorkspace: React.FC = () => {
         doctorName={doctorDisplayName}
       />
 
-      <main className="flex-1 bg-cream">
+      <main className="flex-1 bg-canvas">
         {isLoading ? (
           <div className="max-w-4xl mx-auto px-4 py-10 space-y-4">
             <DSSkeletonCard lines={3} />

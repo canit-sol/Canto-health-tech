@@ -27,7 +27,7 @@ export const PreviewCard: React.FC<PreviewCardProps> = ({
       className="bg-white border border-ink-divider rounded-[16px] shadow-card p-5 space-y-4 lg:sticky lg:top-[140px]"
     >
       <div className="flex items-center justify-between gap-2 pb-3 border-b border-ink-divider/80">
-        <h2 className="font-display font-semibold text-[18px] leading-snug text-ink">
+        <h2 className="font-semibold text-[18px] leading-snug text-ink">
           {title}
         </h2>
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">

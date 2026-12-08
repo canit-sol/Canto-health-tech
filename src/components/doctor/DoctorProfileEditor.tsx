@@ -638,10 +638,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
   if (isLoading) {
     return (
-      <div className="min-h-[500px] flex flex-col items-center justify-center p-8 text-center bg-white rounded-2xl border border-[#E2E8F0]">
-        <RefreshCw className="w-8 h-8 text-[#0D817C] animate-spin mb-3" />
-        <h3 className="text-sm font-bold text-[#193638]">Loading Complete Doctor Practice Profile...</h3>
-        <p className="text-xs text-[#667A7B] mt-1 max-w-sm">
+      <div className="min-h-[500px] flex flex-col items-center justify-center p-8 text-center bg-white rounded-2xl border border-ink-divider">
+        <RefreshCw className="w-8 h-8 text-accent animate-spin mb-3" />
+        <h3 className="text-sm font-bold text-ink">Loading Complete Doctor Practice Profile...</h3>
+        <p className="text-xs text-ink-muted mt-1 max-w-sm">
           Retrieving authoritative credentials, multi-branch schedules, and clinical tags from Catalyst Data Store.
         </p>
       </div>
@@ -652,12 +652,12 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return (
       <div className="min-h-[400px] flex flex-col items-center justify-center p-8 text-center bg-white rounded-2xl border border-red-200">
         <AlertCircle className="w-10 h-10 text-red-500 mb-3" />
-        <h3 className="text-base font-bold text-[#193638]">Failed to Load Doctor Profile</h3>
+        <h3 className="text-base font-bold text-ink">Failed to Load Doctor Profile</h3>
         <p className="text-xs text-red-600 mt-1 max-w-md">{loadError}</p>
         <button
           type="button"
           onClick={fetchCompleteProfile}
-          className="mt-4 px-4 py-2 bg-[#0D817C] text-white text-xs font-semibold rounded-lg hover:bg-[#193638] transition-colors"
+          className="mt-4 px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent-hover transition-colors"
         >
           Retry Connection
         </button>
@@ -666,9 +666,9 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   }
 
   return (
-    <div className="bg-[#F8FAFA] min-h-screen pb-16">
+    <div className="bg-canvas min-h-screen pb-16">
       {/* Sticky Top Header Bar */}
-      <div className="sticky top-0 z-30 bg-white border-b border-[#E2E8F0] px-4 sm:px-8 py-3.5 shadow-2xs">
+      <div className="sticky top-0 z-30 bg-white border-b border-ink-divider px-4 sm:px-8 py-3.5 shadow-2xs">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           {/* Left: Avatar, Name, Designation & Mode */}
           <div className="flex items-center gap-3.5">
@@ -676,7 +676,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               <button
                 type="button"
                 onClick={onBack}
-                className="p-2 hover:bg-[#F8FAFA] border border-[#CCDCDA] text-[#193638] rounded-lg transition-colors"
+                className="p-2 hover:bg-canvas border border-ink-border text-ink rounded-lg transition-colors"
                 title="Back to Roster"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -688,10 +688,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 <img
                   src={personalAvatar}
                   alt={personalName}
-                  className="w-11 h-11 rounded-xl object-cover border border-[#CCDCDA]"
+                  className="w-11 h-11 rounded-xl object-cover border border-ink-border"
                 />
               ) : (
-                <div className="w-11 h-11 rounded-xl bg-[#E6F3F2] border border-[#CCDCDA] flex items-center justify-center font-bold text-[#0D817C] text-sm">
+                <div className="w-11 h-11 rounded-xl bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-sm">
                   {personalName.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'DR'}
                 </div>
               )}
@@ -699,14 +699,14 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold text-[#193638] leading-tight">
+                <h1 className="text-base font-bold text-ink leading-tight">
                   {personalTitle} {personalName}
                 </h1>
 
                 {/* Mode Badge */}
                 {permissions.viewer_role === 'primary_admin' || permissions.viewer_role === 'branch_admin' || permissions.viewer_role === 'super_admin' ? (
-                  <span className="px-2 py-0.5 bg-[#E6F3F2] text-[#0D817C] text-[10px] font-bold rounded-md border border-[#CCDCDA] inline-flex items-center gap-1">
-                    <ShieldCheck className="w-3 h-3 text-[#0D817C]" />
+                  <span className="px-2 py-0.5 bg-accent-soft text-accent text-[10px] font-bold rounded-md border border-ink-border inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3 text-accent" />
                     <span>Hospital Admin Mode</span>
                   </span>
                 ) : (
@@ -717,13 +717,13 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 )}
 
                 {hasUnsavedChanges && (
-                  <span className="px-2 py-0.5 bg-amber-50 text-amber-700 text-[10px] font-bold rounded-full border border-amber-200 animate-pulse">
+                  <span className="px-2 py-0.5 bg-status-warningBg text-amber-700 text-[10px] font-bold rounded-full border border-amber-200 animate-pulse">
                     Unsaved Changes
                   </span>
                 )}
               </div>
 
-              <p className="text-xs text-[#667A7B] mt-0.5">
+              <p className="text-xs text-ink-muted mt-0.5">
                 {personalDesignation || 'Consultant Specialist'} &bull; {primarySpecName}
               </p>
             </div>
@@ -735,17 +735,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               href={`/${affiliations[0]?.hospital_slug || initialHospitalSlug || 'apollo-bangalore'}/${doctorSlug}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="px-3 py-2 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center gap-1.5 transition-colors"
+              className="px-3 py-2 bg-white hover:bg-canvas border border-ink-border text-xs font-semibold text-ink rounded-lg inline-flex items-center gap-1.5 transition-colors"
             >
               <span>View Public Profile</span>
-              <ExternalLink className="w-3.5 h-3.5 text-[#0D817C]" />
+              <ExternalLink className="w-3.5 h-3.5 text-accent" />
             </a>
 
             {onBack && (
               <button
                 type="button"
                 onClick={onBack}
-                className="px-3 py-2 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#667A7B] rounded-lg transition-colors"
+                className="px-3 py-2 bg-white hover:bg-canvas border border-ink-border text-xs font-semibold text-ink-muted rounded-lg transition-colors"
               >
                 Cancel
               </button>
@@ -755,7 +755,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               type="button"
               onClick={handleSaveAll}
               disabled={isSaving}
-              className="px-4 py-2 bg-[#193638] hover:bg-[#0D817C] disabled:bg-gray-400 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:bg-gray-400 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
             >
               {isSaving ? (
                 <>
@@ -777,8 +777,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       <div className="max-w-7xl mx-auto px-4 sm:px-8 mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Sidebar Navigation (3 cols) */}
         <div className="lg:col-span-3">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-2.5 shadow-2xs sticky top-24 space-y-1">
-            <div className="px-3 py-2 text-[10px] font-bold text-[#667A7B] uppercase tracking-wider">
+          <div className="bg-white border border-ink-divider rounded-2xl p-2.5 shadow-2xs sticky top-24 space-y-1">
+            <div className="px-3 py-2 text-[10px] font-bold text-ink-muted uppercase tracking-wider">
               Profile Sections
             </div>
             {navItems.map(item => {
@@ -791,12 +791,12 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   onClick={() => setActiveTab(item.id as EditorTab)}
                   className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition-colors ${
                     isActive
-                      ? 'bg-[#193638] text-white shadow-xs'
-                      : 'text-[#526667] hover:bg-[#F8FAFA] hover:text-[#193638]'
+                      ? 'bg-accent text-white shadow-xs'
+                      : 'text-ink-body hover:bg-canvas hover:text-ink'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 truncate">
-                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-[#0D817C]'}`} />
+                    <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-accent'}`} />
                     <span className="truncate">{item.label}</span>
                   </div>
                   {isActive && <ChevronDown className="w-3.5 h-3.5 -rotate-90 text-white shrink-0" />}
@@ -805,17 +805,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             })}
 
             {/* Credential Status Box in Sidebar */}
-            <div className="pt-3 mt-3 border-t border-[#E2E8F0] px-3 pb-1">
-              <div className="text-[10px] font-bold text-[#667A7B] uppercase tracking-wider mb-2">
+            <div className="pt-3 mt-3 border-t border-ink-divider px-3 pb-1">
+              <div className="text-[10px] font-bold text-ink-muted uppercase tracking-wider mb-2">
                 Credential Status
               </div>
               <div className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 ${
                 qualRegVerified
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                  ? 'bg-status-successBg border-status-successBorder text-status-successInk'
+                  : 'bg-status-warningBg border-amber-200 text-amber-800'
               }`}>
                 {qualRegVerified ? (
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <ShieldCheck className="w-4 h-4 text-status-successInk shrink-0 mt-0.5" />
                 ) : (
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 )}
@@ -838,46 +838,46 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         <div className="lg:col-span-9 space-y-6">
           {/* SECTION A: Personal Profile */}
           {activeTab === 'personal' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
+            <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-2xs space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-[#193638]">Personal &amp; Identity Profile</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
+                <h2 className="text-lg font-bold text-ink">Personal &amp; Identity Profile</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
                   Core clinician identification, profile photograph, official designations, and active booking availability.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Title</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Title</label>
                   <input
                     type="text"
                     value={personalTitle}
                     onChange={e => { setPersonalTitle(e.target.value); markDirty(); }}
                     placeholder="e.g. Dr. / Prof. Dr."
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
 
                 <div className="md:col-span-2">
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Public Display Name</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Public Display Name</label>
                   <input
                     type="text"
                     value={personalName}
                     onChange={e => { setPersonalName(e.target.value); markDirty(); }}
                     placeholder="Full Doctor Name"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#193638] mb-1">Clinical Designation</label>
+                <label className="block text-xs font-bold text-ink mb-1">Clinical Designation</label>
                 <input
                   type="text"
                   value={personalDesignation}
                   onChange={e => { setPersonalDesignation(e.target.value); markDirty(); }}
                   placeholder="e.g. Director of Clinical Dermatology & Laser Surgery"
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                 />
               </div>
 
@@ -897,34 +897,34 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Official Doctor Email</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Official Doctor Email</label>
                   <input
                     type="email"
                     value={personalEmail}
                     onChange={e => { setPersonalEmail(e.target.value); markDirty(); }}
                     placeholder="dr.specialist@cantohealth.io"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Direct Contact Phone</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Direct Contact Phone</label>
                   <input
                     type="tel"
                     value={personalPhone}
                     onChange={e => { setPersonalPhone(e.target.value); markDirty(); }}
                     placeholder="+91 98450 11223"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
               </div>
 
               {/* Status & Availability Controls */}
-              <div className="p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl space-y-3">
+              <div className="p-4 bg-canvas border border-ink-divider rounded-xl space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
-                    <div className="text-xs font-bold text-[#193638]">Active Patient Booking Status</div>
-                    <div className="text-[11px] text-[#667A7B]">
+                    <div className="text-xs font-bold text-ink">Active Patient Booking Status</div>
+                    <div className="text-[11px] text-ink-muted">
                       When disabled, patient booking slots are temporarily unavailable on all public pages.
                     </div>
                   </div>
@@ -935,20 +935,20 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       onChange={e => { setPersonalIsActive(e.target.checked); markDirty(); }}
                       className="sr-only peer"
                     />
-                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0D817C]"></div>
+                    <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-accent"></div>
                   </label>
                 </div>
 
-                <div className="pt-2 border-t border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="pt-2 border-t border-ink-divider flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-bold text-[#193638]">Planned Leave / Time-Off Until</div>
-                    <div className="text-[11px] text-[#667A7B]">Doctor will be marked on leave until this date.</div>
+                    <div className="text-xs font-bold text-ink">Planned Leave / Time-Off Until</div>
+                    <div className="text-[11px] text-ink-muted">Doctor will be marked on leave until this date.</div>
                   </div>
                   <input
                     type="date"
                     value={personalTimeOffUntil}
                     onChange={e => { setPersonalTimeOffUntil(e.target.value); markDirty(); }}
-                    className="px-3 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="px-3 py-1.5 bg-white border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
               </div>
@@ -957,10 +957,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
           {/* SECTION B: Professional Qualifications & Credentialing */}
           {activeTab === 'qualifications' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
+            <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-2xs space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-[#193638]">Professional Qualifications &amp; Credentialing</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
+                <h2 className="text-lg font-bold text-ink">Professional Qualifications &amp; Credentialing</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
                   Degrees, institutions, medical registration council licenses, and verified clinical credentials.
                 </p>
               </div>
@@ -968,16 +968,16 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               {/* Credential Verification Notice */}
               <div className={`p-4 rounded-xl border flex items-start gap-3 ${
                 qualRegVerified
-                  ? 'bg-emerald-50/70 border-emerald-200'
-                  : 'bg-amber-50/70 border-amber-200'
+                  ? 'bg-status-successBg border-status-successBorder'
+                  : 'bg-status-warningBg border-amber-200'
               }`}>
                 {qualRegVerified ? (
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                  <ShieldCheck className="w-5 h-5 text-status-successInk shrink-0 mt-0.5" />
                 ) : (
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 )}
                 <div className="flex-1">
-                  <div className="text-xs font-bold text-[#193638] flex items-center justify-between">
+                  <div className="text-xs font-bold text-ink flex items-center justify-between">
                     <span>Medical Credential Status: {qualRegVerified ? 'Verified & Authorized' : 'Pending Verification'}</span>
                     {permissions.can_verify_credentials ? (
                       <button
@@ -988,8 +988,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }}
                         className={`px-3 py-1 rounded text-[11px] font-bold border transition-colors ${
                           qualRegVerified
-                            ? 'bg-white text-emerald-800 border-emerald-300 hover:bg-emerald-100'
-                            : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700'
+                            ? 'bg-white text-status-successInk border-status-successBorder hover:bg-status-successBg'
+                            : 'bg-status-successSolid text-white border-status-successSolid hover:bg-status-successInk'
                         }`}
                       >
                         {qualRegVerified ? 'Revoke Verification' : 'Mark as Verified'}
@@ -1000,7 +1000,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-[#526667] mt-1 leading-relaxed">
+                  <p className="text-[11px] text-ink-body mt-1 leading-relaxed">
                     {permissions.can_verify_credentials
                       ? 'As an authorized Hospital Administrator, you have permission to verify medical council licenses and credential records.'
                       : 'Doctors can submit changes to their medical license information. If you modify your registration number, credential status will reset to Pending Verification until reviewed by your Hospital Administrator.'}
@@ -1010,34 +1010,34 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Summary Headline</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Summary Headline</label>
                   <input
                     type="text"
                     value={qualHeadline}
                     onChange={e => { setQualHeadline(e.target.value); markDirty(); }}
                     placeholder="e.g. MBBS, MD (Dermatology), DNB, FAAD"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
-                  <p className="text-[10px] text-[#667A7B] mt-1">Displayed directly under the doctor name on booking cards.</p>
+                  <p className="text-[10px] text-ink-muted mt-1">Displayed directly under the doctor name on booking cards.</p>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Total Experience (Years)</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Total Experience (Years)</label>
                   <input
                     type="number"
                     min="0"
                     max="60"
                     value={qualExperience}
                     onChange={e => { setQualExperience(Number(e.target.value)); markDirty(); }}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
               </div>
 
               {/* Medical Council License Inputs */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Registration Number</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Registration Number</label>
                   <input
                     type="text"
                     value={qualRegNumber}
@@ -1046,28 +1046,28 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       markDirty(); 
                     }}
                     placeholder="KMC-78412-2017"
-                    className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-lg text-xs font-mono text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-xs tabular-nums text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Medical Council</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Medical Council</label>
                   <input
                     type="text"
                     value={qualRegCouncil}
                     onChange={e => { setQualRegCouncil(e.target.value); markDirty(); }}
                     placeholder="Karnataka Medical Council"
-                    className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Registration Year</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Registration Year</label>
                   <input
                     type="number"
                     value={qualRegYear}
                     onChange={e => { setQualRegYear(Number(e.target.value)); markDirty(); }}
-                    className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                   />
                 </div>
               </div>
@@ -1075,14 +1075,14 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               {/* Detailed Qualifications Table */}
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <h3 className="text-sm font-bold text-[#193638] flex items-center gap-2">
-                    <Award className="w-4 h-4 text-[#0D817C]" />
+                  <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                    <Award className="w-4 h-4 text-accent" />
                     <span>Academic Degrees &amp; Post-Graduation Details</span>
                   </h3>
                   <button
                     type="button"
                     onClick={handleAddQualification}
-                    className="px-3 py-1.5 bg-[#E6F3F2] text-[#0D817C] hover:bg-[#0D817C] hover:text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors"
+                    className="px-3 py-1.5 bg-accent-soft text-accent hover:bg-accent-hover hover:text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Add Degree</span>
@@ -1090,7 +1090,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 </div>
 
                 {qualItems.length === 0 ? (
-                  <div className="p-6 bg-[#F8FAFA] border border-dashed border-[#CCDCDA] rounded-xl text-center text-xs text-[#667A7B]">
+                  <div className="p-6 bg-canvas border border-dashed border-ink-border rounded-xl text-center text-xs text-ink-muted">
                     No qualification items added. Click "Add Degree" to add MBBS, MD, DM, or Fellowships.
                   </div>
                 ) : (
@@ -1098,48 +1098,48 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                     {qualItems.map((q, idx) => (
                       <div
                         key={q.id || idx}
-                        className="p-3.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-xl grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+                        className="p-3.5 bg-canvas border border-ink-border rounded-xl grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
                       >
                         <div className="md:col-span-3">
-                          <label className="block text-[10px] font-bold text-[#667A7B] mb-0.5">Degree / Diploma</label>
+                          <label className="block text-[10px] font-bold text-ink-muted mb-0.5">Degree / Diploma</label>
                           <input
                             type="text"
                             value={q.degree}
                             onChange={e => handleUpdateQualification(idx, 'degree', e.target.value)}
                             placeholder="MBBS"
-                            className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-md text-xs font-bold text-[#193638]"
+                            className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-md text-xs font-bold text-ink"
                           />
                         </div>
 
                         <div className="md:col-span-4">
-                          <label className="block text-[10px] font-bold text-[#667A7B] mb-0.5">Institution / University</label>
+                          <label className="block text-[10px] font-bold text-ink-muted mb-0.5">Institution / University</label>
                           <input
                             type="text"
                             value={q.institution}
                             onChange={e => handleUpdateQualification(idx, 'institution', e.target.value)}
                             placeholder="AIIMS, New Delhi"
-                            className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-md text-xs text-[#193638]"
+                            className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-md text-xs text-ink"
                           />
                         </div>
 
                         <div className="md:col-span-3">
-                          <label className="block text-[10px] font-bold text-[#667A7B] mb-0.5">Field / Specialisation</label>
+                          <label className="block text-[10px] font-bold text-ink-muted mb-0.5">Field / Specialisation</label>
                           <input
                             type="text"
                             value={q.field}
                             onChange={e => handleUpdateQualification(idx, 'field', e.target.value)}
                             placeholder="Dermatology"
-                            className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-md text-xs text-[#193638]"
+                            className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-md text-xs text-ink"
                           />
                         </div>
 
                         <div className="md:col-span-1">
-                          <label className="block text-[10px] font-bold text-[#667A7B] mb-0.5">Year</label>
+                          <label className="block text-[10px] font-bold text-ink-muted mb-0.5">Year</label>
                           <input
                             type="number"
                             value={q.year}
                             onChange={e => handleUpdateQualification(idx, 'year', Number(e.target.value))}
-                            className="w-full px-2 py-1.5 bg-white border border-[#CCDCDA] rounded-md text-xs text-[#193638]"
+                            className="w-full px-2 py-1.5 bg-white border border-ink-border rounded-md text-xs text-ink"
                           />
                         </div>
 
@@ -1160,10 +1160,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               </div>
 
               {/* Awards & Memberships */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-[#E2E8F0]">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-ink-divider">
                 {/* Awards */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Awards &amp; Recognitions</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Awards &amp; Recognitions</label>
                   <div className="flex items-center gap-2 mb-2">
                     <input
                       type="text"
@@ -1176,19 +1176,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }
                       }}
                       placeholder="e.g. IADVL National Gold Medal"
-                      className="flex-1 px-3 py-1.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddTag(awards, setAwards, newAwardInput, setNewAwardInput)}
-                      className="px-3 py-1.5 bg-[#193638] text-white text-xs font-semibold rounded-lg"
+                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold rounded-lg"
                     >
                       Add
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {awards.map((a, idx) => (
-                      <span key={idx} className="px-2.5 py-1 bg-[#E6F3F2] text-[#0D817C] text-xs font-medium rounded-md inline-flex items-center gap-1.5">
+                      <span key={idx} className="px-2.5 py-1 bg-accent-soft text-accent text-xs font-medium rounded-md inline-flex items-center gap-1.5">
                         <span>{a}</span>
                         <X
                           className="w-3 h-3 cursor-pointer hover:text-red-500"
@@ -1201,7 +1201,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                 {/* Memberships */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Memberships &amp; Fellowships</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Memberships &amp; Fellowships</label>
                   <div className="flex items-center gap-2 mb-2">
                     <input
                       type="text"
@@ -1214,19 +1214,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }
                       }}
                       placeholder="e.g. Fellow, American Academy of Dermatology"
-                      className="flex-1 px-3 py-1.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddTag(memberships, setMemberships, newMembershipInput, setNewMembershipInput)}
-                      className="px-3 py-1.5 bg-[#193638] text-white text-xs font-semibold rounded-lg"
+                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold rounded-lg"
                     >
                       Add
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {memberships.map((m, idx) => (
-                      <span key={idx} className="px-2.5 py-1 bg-[#F8FAFA] border border-[#CCDCDA] text-[#193638] text-xs font-medium rounded-md inline-flex items-center gap-1.5">
+                      <span key={idx} className="px-2.5 py-1 bg-canvas border border-ink-border text-ink text-xs font-medium rounded-md inline-flex items-center gap-1.5">
                         <span>{m}</span>
                         <X
                           className="w-3 h-3 cursor-pointer hover:text-red-500"
@@ -1242,17 +1242,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
           {/* SECTION C+D: Clinical Biography, Specialities & Expertise */}
           {activeTab === 'clinical' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
+            <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-2xs space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-[#193638]">Clinical Biography, Specialities &amp; Practice Details</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
+                <h2 className="text-lg font-bold text-ink">Clinical Biography, Specialities &amp; Practice Details</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
                   Primary and secondary clinical disciplines, patient-facing bio, clinical training background, and diagnostic tags.
                 </p>
               </div>
 
-              <div className="p-4 bg-[#F8FAFA] border border-[#CCDCDA] rounded-xl space-y-4">
+              <div className="p-4 bg-canvas border border-ink-border rounded-xl space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Primary Speciality</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Primary Speciality</label>
                   <select
                     value={primarySpecId || ''}
                     onChange={e => {
@@ -1262,7 +1262,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       if (match) setPrimarySpecName(match.name);
                       markDirty();
                     }}
-                    className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-lg text-xs font-semibold text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-xs font-semibold text-ink focus:ring-1 focus:ring-accent outline-none"
                   >
                     <option value="">Select Primary Speciality...</option>
                     {availableSpecialities.map(sp => (
@@ -1271,13 +1271,13 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       </option>
                     ))}
                   </select>
-                  <p className="text-[10px] text-[#667A7B] mt-1">
+                  <p className="text-[10px] text-ink-muted mt-1">
                     The doctor will be primarily listed under this department across patient search filters.
                   </p>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-2">Additional Specialities &amp; Cross-Disciplines</label>
+                  <label className="block text-xs font-bold text-ink mb-2">Additional Specialities &amp; Cross-Disciplines</label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                     {availableSpecialities
                       .filter(sp => sp.speciality_id !== primarySpecId)
@@ -1296,12 +1296,12 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                             }}
                             className={`p-3 rounded-xl border text-xs font-semibold cursor-pointer flex items-center justify-between transition-colors ${
                               isSelected
-                                ? 'bg-[#E6F3F2] border-[#0D817C] text-[#0D817C]'
-                                : 'bg-white border-[#E2E8F0] text-[#526667] hover:border-[#CCDCDA]'
+                                ? 'bg-accent-soft border-accent text-accent'
+                                : 'bg-white border-ink-divider text-ink-body hover:border-ink-border'
                             }`}
                           >
                             <span>{sp.name}</span>
-                            {isSelected && <Check className="w-4 h-4 text-[#0D817C]" />}
+                            {isSelected && <Check className="w-4 h-4 text-accent" />}
                           </div>
                         );
                       })}
@@ -1310,24 +1310,24 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#193638] mb-1">Short Clinical Biography</label>
+                <label className="block text-xs font-bold text-ink mb-1">Short Clinical Biography</label>
                 <textarea
                   rows={3}
                   value={bio}
                   onChange={e => { setBio(e.target.value); markDirty(); }}
                   placeholder="Lead Consultant in Clinical and Aesthetic Dermatology with 11+ years of experience..."
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-[#193638] mb-1">Clinical Background &amp; Fellowships</label>
+                <label className="block text-xs font-bold text-ink mb-1">Clinical Background &amp; Fellowships</label>
                 <textarea
                   rows={3}
                   value={clinicalBackground}
                   onChange={e => { setClinicalBackground(e.target.value); markDirty(); }}
                   placeholder="Completed specialized fellowship in procedural laser therapeutics and pediatric dermatology..."
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
                 />
               </div>
 
@@ -1335,7 +1335,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               <div className="space-y-4 pt-2">
                 {/* Areas of Expertise */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Areas of Clinical Expertise</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Areas of Clinical Expertise</label>
                   <div className="flex items-center gap-2 mb-2">
                     <input
                       type="text"
@@ -1348,19 +1348,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }
                       }}
                       placeholder="e.g. Dermatosurgery, Laser Therapeutics"
-                      className="flex-1 px-3 py-1.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddTag(areasOfExpertise, setAreasOfExpertise, newExpertiseInput, setNewExpertiseInput)}
-                      className="px-3 py-1.5 bg-[#193638] text-white text-xs font-semibold rounded-lg"
+                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold rounded-lg"
                     >
                       Add Tag
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {areasOfExpertise.map((tag, idx) => (
-                      <span key={idx} className="px-2.5 py-1 bg-[#E6F3F2] text-[#0D817C] text-xs font-medium rounded-md inline-flex items-center gap-1.5">
+                      <span key={idx} className="px-2.5 py-1 bg-accent-soft text-accent text-xs font-medium rounded-md inline-flex items-center gap-1.5">
                         <span>{tag}</span>
                         <X
                           className="w-3 h-3 cursor-pointer hover:text-red-500"
@@ -1373,7 +1373,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                 {/* Conditions Treated */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Conditions Treated</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Conditions Treated</label>
                   <div className="flex items-center gap-2 mb-2">
                     <input
                       type="text"
@@ -1386,19 +1386,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }
                       }}
                       placeholder="e.g. Severe Acne, Psoriasis, Alopecia"
-                      className="flex-1 px-3 py-1.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddTag(conditionsTreated, setConditionsTreated, newConditionInput, setNewConditionInput)}
-                      className="px-3 py-1.5 bg-[#193638] text-white text-xs font-semibold rounded-lg"
+                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold rounded-lg"
                     >
                       Add Tag
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {conditionsTreated.map((tag, idx) => (
-                      <span key={idx} className="px-2.5 py-1 bg-[#F8FAFA] border border-[#CCDCDA] text-[#193638] text-xs font-medium rounded-md inline-flex items-center gap-1.5">
+                      <span key={idx} className="px-2.5 py-1 bg-canvas border border-ink-border text-ink text-xs font-medium rounded-md inline-flex items-center gap-1.5">
                         <span>{tag}</span>
                         <X
                           className="w-3 h-3 cursor-pointer hover:text-red-500"
@@ -1411,7 +1411,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                 {/* Procedures Offered */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Procedures &amp; Surgeries Offered</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Procedures &amp; Surgeries Offered</label>
                   <div className="flex items-center gap-2 mb-2">
                     <input
                       type="text"
@@ -1424,19 +1424,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                         }
                       }}
                       placeholder="e.g. Fractional CO2 Laser, Punch Biopsy"
-                      className="flex-1 px-3 py-1.5 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="flex-1 px-3 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                     <button
                       type="button"
                       onClick={() => handleAddTag(proceduresOffered, setProceduresOffered, newProcedureInput, setNewProcedureInput)}
-                      className="px-3 py-1.5 bg-[#193638] text-white text-xs font-semibold rounded-lg"
+                      className="px-3 py-1.5 bg-accent text-white text-xs font-semibold rounded-lg"
                     >
                       Add Tag
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {proceduresOffered.map((tag, idx) => (
-                      <span key={idx} className="px-2.5 py-1 bg-white border border-[#0D817C] text-[#0D817C] text-xs font-medium rounded-md inline-flex items-center gap-1.5">
+                      <span key={idx} className="px-2.5 py-1 bg-white border border-accent text-accent text-xs font-medium rounded-md inline-flex items-center gap-1.5">
                         <span>{tag}</span>
                         <X
                           className="w-3 h-3 cursor-pointer hover:text-red-500"
@@ -1449,7 +1449,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                 {/* Languages Spoken */}
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1.5">Languages Spoken for Patient Consultation</label>
+                  <label className="block text-xs font-bold text-ink mb-1.5">Languages Spoken for Patient Consultation</label>
                   <div className="flex flex-wrap gap-2">
                     {['English', 'Hindi', 'Kannada', 'Tamil', 'Telugu', 'Malayalam', 'Marathi', 'Bengali'].map(lang => {
                       const isSelected = languages.includes(lang);
@@ -1467,8 +1467,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                           }}
                           className={`px-3 py-1 rounded-lg text-xs font-semibold border transition-colors ${
                             isSelected
-                              ? 'bg-[#193638] text-white border-[#193638]'
-                              : 'bg-white text-[#526667] border-[#CCDCDA] hover:bg-[#F8FAFA]'
+                              ? 'bg-accent text-white border-accent'
+                              : 'bg-white text-ink-body border-ink-border hover:bg-canvas'
                           }`}
                         >
                           {lang}
@@ -1483,11 +1483,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
           {/* SECTION E: Hospital & Branch Affiliations */}
           {activeTab === 'affiliations' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
+            <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-2xs space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                  <h2 className="text-lg font-bold text-[#193638]">Hospital &amp; Branch Affiliations</h2>
-                  <p className="text-xs text-[#667A7B] mt-0.5">
+                  <h2 className="text-lg font-bold text-ink">Hospital &amp; Branch Affiliations</h2>
+                  <p className="text-xs text-ink-muted mt-0.5">
                     Manage branch postings, consultation fees, and independent practice schedules within this hospital.
                   </p>
                 </div>
@@ -1495,11 +1495,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
               {/* Exact Scoped Hospital Banner */}
               {(permissions.scoped_hospital_id || permissions.scoped_hospital_name || mode === 'hospital_admin') && (
-                <div className="p-4 bg-[#E6F3F2] border border-[#A2D2CE] rounded-xl text-xs text-[#0D5B58] flex items-start gap-3 shadow-2xs">
-                  <Building2 className="w-4 h-4 text-[#0D817C] shrink-0 mt-0.5" />
+                <div className="p-4 bg-accent-soft border border-accent-border rounded-xl text-xs text-accent flex items-start gap-3 shadow-2xs">
+                  <Building2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
                   <span className="leading-relaxed">
                     You are managing this doctor's assignments at{' '}
-                    <strong className="text-[#193638]">
+                    <strong className="text-ink">
                       {permissions.scoped_hospital_name ||
                         affiliations.find(h => String(h.hospital_id) === String(permissions.scoped_hospital_id))?.hospital_name ||
                         'CANTO Central Health'}
@@ -1510,7 +1510,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               )}
 
               {affiliations.length === 0 ? (
-                <div className="p-8 text-center bg-[#F8FAFA] border border-[#CCDCDA] rounded-2xl text-xs text-[#667A7B]">
+                <div className="p-8 text-center bg-canvas border border-ink-border rounded-2xl text-xs text-ink-muted">
                   No hospital affiliations assigned yet.
                 </div>
               ) : (
@@ -1525,22 +1525,22 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                     return (
                       <div
                         key={h.hospital_id}
-                        className="border rounded-2xl p-5 space-y-5 transition-colors bg-[#F8FAFA] border-[#CCDCDA]"
+                        className="border rounded-2xl p-5 space-y-5 transition-colors bg-canvas border-ink-border"
                       >
                         {/* Hospital Header with Branch Count & Role Access Badge */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-ink-divider">
                           <div className="flex items-center gap-3">
-                            <div className="w-9 h-9 rounded-xl bg-white border border-[#CCDCDA] text-[#0D817C] flex items-center justify-center shadow-2xs">
+                            <div className="w-9 h-9 rounded-xl bg-white border border-ink-border text-accent flex items-center justify-center shadow-2xs">
                               <Building2 className="w-5 h-5" />
                             </div>
                             <div>
                               <div className="flex items-center gap-2">
-                                <h3 className="text-sm font-bold text-[#193638]">{h.hospital_name}</h3>
-                                <span className="text-[10px] font-mono text-[#667A7B] px-1.5 py-0.5 bg-white border border-[#CCDCDA] rounded">
+                                <h3 className="text-sm font-bold text-ink">{h.hospital_name}</h3>
+                                <span className="text-[10px] tabular-nums text-ink-muted px-1.5 py-0.5 bg-white border border-ink-border rounded">
                                   {h.hospital_code}
                                 </span>
                               </div>
-                              <p className="text-[11px] text-[#667A7B] mt-0.5">
+                              <p className="text-[11px] text-ink-muted mt-0.5">
                                 Healthcare facility branch network
                               </p>
                             </div>
@@ -1548,13 +1548,13 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                           <div className="flex items-center gap-2.5 flex-wrap">
                             {/* Accurate branch count indicator */}
-                            <span className="px-3 py-1 bg-white border border-[#CCDCDA] text-xs font-bold text-[#193638] rounded-full shadow-2xs">
+                            <span className="px-3 py-1 bg-white border border-ink-border text-xs font-bold text-ink rounded-full shadow-2xs">
                               {h.branches.length} {h.branches.length === 1 ? 'Branch' : 'Branches'} Assigned
                             </span>
 
                             {isHospitalEditable && (
-                              <span className="px-3 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold rounded-full flex items-center gap-1.5">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              <span className="px-3 py-1 bg-status-successBg text-status-successInk border border-status-successBorder text-xs font-bold rounded-full flex items-center gap-1.5">
+                                <CheckCircle2 className="w-3.5 h-3.5 text-status-successInk" />
                                 Managing &bull; Active Access
                               </span>
                             )}
@@ -1567,7 +1567,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                   setTargetHospitalForNewBranch(h.hospital_id);
                                   setIsAssignBranchModalOpen(true);
                                 }}
-                                className="px-3 py-1 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs"
+                                className="px-3 py-1 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors shadow-2xs"
                               >
                                 <Plus className="w-3.5 h-3.5" />
                                 <span>Assign Branch</span>
@@ -1598,24 +1598,24 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                               <div
                                 key={b.branch_id}
                                 className={`border rounded-xl p-4.5 transition-colors ${
-                                  isEditable ? 'bg-white border-[#CCDCDA]' : 'bg-[#FAFAFA] border-[#E2E8F0]'
+                                  isEditable ? 'bg-white border-ink-border' : 'bg-canvas border-ink-divider'
                                 } space-y-4`}
                               >
                                 {/* Branch Top: Name, City, Status Toggle */}
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#F0F4F4]">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-ink-divider">
                                   <div className="flex items-center gap-2.5">
-                                    <div className="w-8 h-8 rounded-lg bg-[#E6F3F2] text-[#0D817C] flex items-center justify-center font-bold text-xs">
+                                    <div className="w-8 h-8 rounded-lg bg-accent-soft text-accent flex items-center justify-center font-bold text-xs">
                                       <Building2 className="w-4 h-4" />
                                     </div>
                                     <div>
                                       <div className="flex items-center gap-2">
-                                        <h4 className="text-sm font-bold text-[#193638]">{b.branch_name}</h4>
-                                        <span className="text-[10px] font-mono px-2 py-0.5 bg-[#F0F4F4] text-[#526667] rounded font-semibold">
+                                        <h4 className="text-sm font-bold text-ink">{b.branch_name}</h4>
+                                        <span className="text-[10px] tabular-nums px-2 py-0.5 bg-canvas-subtle text-ink-body rounded font-semibold">
                                           {b.code}
                                         </span>
                                       </div>
-                                      <p className="text-[11px] text-[#667A7B] flex items-center gap-1 mt-0.5">
-                                        <MapPin className="w-3 h-3 text-[#0D817C]" />
+                                      <p className="text-[11px] text-ink-muted flex items-center gap-1 mt-0.5">
+                                        <MapPin className="w-3 h-3 text-accent" />
                                         {b.city || 'Bengaluru'} {b.address ? `• ${b.address}` : ''}
                                       </p>
                                     </div>
@@ -1629,22 +1629,22 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                         onClick={() => handleUpdateBranch(b.branch_id, { is_active: !isActive })}
                                         className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-colors flex items-center gap-1.5 ${
                                           isActive
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
+                                            ? 'bg-status-successBg text-status-successInk border-status-successBorder hover:bg-status-successBg'
                                             : 'bg-gray-100 text-gray-600 border-gray-300 hover:bg-gray-200'
                                         }`}
                                       >
-                                        <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                                        <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-status-successSolid' : 'bg-gray-400'}`} />
                                         {isActive ? 'Accepting Bookings' : 'Inactive (No Bookings)'}
                                       </button>
                                     ) : (
                                       <span
                                         className={`px-3 py-1 rounded-full text-xs font-semibold border flex items-center gap-1.5 ${
                                           isActive
-                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            ? 'bg-status-successBg text-status-successInk border-status-successBorder'
                                             : 'bg-gray-50 text-gray-500 border-gray-200'
                                         }`}
                                       >
-                                        <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                                        <span className={`w-2 h-2 rounded-full ${isActive ? 'bg-status-successSolid' : 'bg-gray-400'}`} />
                                         {isActive ? 'Active' : 'Inactive'}
                                       </span>
                                     )}
@@ -1653,7 +1653,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                                 {/* Read-only Notice if not editable */}
                                 {!isEditable && (
-                                  <div className="p-2.5 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
+                                  <div className="p-2.5 bg-status-warningBg border border-amber-200 rounded-lg text-xs text-amber-900 flex items-center gap-2">
                                     <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                     <span>
                                       Branch assignment and practice schedule are managed by <strong>{h.hospital_name}</strong> administrators.
@@ -1664,19 +1664,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                 {/* Row 1: Designation, Consultation Fee, Slot Duration */}
                                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                   <div>
-                                    <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Branch Designation</label>
+                                    <label className="block text-[11px] font-bold text-ink-muted mb-1">Branch Designation</label>
                                     <input
                                       type="text"
                                       value={b.designation || personalDesignation}
                                       onChange={e => handleUpdateBranch(b.branch_id, { designation: e.target.value })}
                                       disabled={!isEditable}
                                       placeholder={personalDesignation || 'e.g. Senior Consultant'}
-                                      className="w-full px-3 py-2 bg-white border border-[#CCDCDA] disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs text-[#193638] focus:border-[#0D817C] focus:outline-none"
+                                      className="w-full px-3 py-2 bg-white border border-ink-border disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs text-ink focus:border-accent focus:outline-none"
                                     />
                                   </div>
 
                                   <div>
-                                    <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Consultation Fee (₹)</label>
+                                    <label className="block text-[11px] font-bold text-ink-muted mb-1">Consultation Fee (₹)</label>
                                     <input
                                       type="number"
                                       step="50"
@@ -1684,17 +1684,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                       value={b.consultation_fee}
                                       onChange={e => handleUpdateBranch(b.branch_id, { consultation_fee: Number(e.target.value) })}
                                       disabled={!isEditable}
-                                      className="w-full px-3 py-2 bg-white border border-[#CCDCDA] disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs font-bold text-[#193638] focus:border-[#0D817C] focus:outline-none"
+                                      className="w-full px-3 py-2 bg-white border border-ink-border disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs font-bold text-ink focus:border-accent focus:outline-none"
                                     />
                                   </div>
 
                                   <div>
-                                    <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Slot Duration</label>
+                                    <label className="block text-[11px] font-bold text-ink-muted mb-1">Slot Duration</label>
                                     <select
                                       value={slotDur}
                                       onChange={e => handleUpdateBranch(b.branch_id, { slot_duration: Number(e.target.value) })}
                                       disabled={!isEditable}
-                                      className="w-full px-3 py-2 bg-white border border-[#CCDCDA] disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs text-[#193638] focus:border-[#0D817C] focus:outline-none"
+                                      className="w-full px-3 py-2 bg-white border border-ink-border disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs text-ink focus:border-accent focus:outline-none"
                                     >
                                       <option value={5}>5 Minutes</option>
                                       <option value={10}>10 Minutes</option>
@@ -1709,7 +1709,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                                 {/* Row 2: Working Days */}
                                 <div>
-                                  <label className="block text-[11px] font-bold text-[#667A7B] mb-1.5">OPD Working Days</label>
+                                  <label className="block text-[11px] font-bold text-ink-muted mb-1.5">OPD Working Days</label>
                                   <div className="flex flex-wrap gap-1.5">
                                     {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
                                       const isDaySelected = workingDays.includes(day);
@@ -1727,9 +1727,9 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                           }}
                                           className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors ${
                                             isDaySelected
-                                              ? 'bg-[#0D817C] text-white border-[#0D817C]'
+                                              ? 'bg-accent text-white border-accent'
                                               : isEditable
-                                              ? 'bg-white text-[#526667] border-[#CCDCDA] hover:border-[#193638]'
+                                              ? 'bg-white text-ink-body border-ink-border hover:border-accent'
                                               : 'bg-gray-100 text-gray-400 border-gray-200'
                                           }`}
                                         >
@@ -1743,10 +1743,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                 {/* Row 3: Multiple Time Sessions & Break Timings */}
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
                                   {/* Morning Session */}
-                                  <div className={`p-3 rounded-lg border ${hasMorning ? 'bg-white border-[#CCDCDA]' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
+                                  <div className={`p-3 rounded-lg border ${hasMorning ? 'bg-white border-ink-border' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
                                     <div className="flex items-center justify-between mb-2">
-                                      <span className="text-xs font-bold text-[#193638] flex items-center gap-1.5">
-                                        <Clock className="w-3.5 h-3.5 text-[#0D817C]" />
+                                      <span className="text-xs font-bold text-ink flex items-center gap-1.5">
+                                        <Clock className="w-3.5 h-3.5 text-accent" />
                                         <span>Morning Session</span>
                                       </span>
                                       {isEditable && (
@@ -1765,13 +1765,13 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             }
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                                          className="rounded text-accent focus:ring-accent"
                                         />
                                       )}
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">Start</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">Start</span>
                                         <input
                                           type="time"
                                           value={morningStartVal}
@@ -1786,11 +1786,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             });
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">End</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">End</span>
                                         <input
                                           type="time"
                                           value={morningEndVal}
@@ -1805,17 +1805,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             });
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                     </div>
                                   </div>
 
                                   {/* Evening Session */}
-                                  <div className={`p-3 rounded-lg border ${hasEvening ? 'bg-white border-[#CCDCDA]' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
+                                  <div className={`p-3 rounded-lg border ${hasEvening ? 'bg-white border-ink-border' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
                                     <div className="flex items-center justify-between mb-2">
-                                      <span className="text-xs font-bold text-[#193638] flex items-center gap-1.5">
-                                        <Clock className="w-3.5 h-3.5 text-[#0D817C]" />
+                                      <span className="text-xs font-bold text-ink flex items-center gap-1.5">
+                                        <Clock className="w-3.5 h-3.5 text-accent" />
                                         <span>Evening Session</span>
                                       </span>
                                       {isEditable && (
@@ -1834,13 +1834,13 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             }
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                                          className="rounded text-accent focus:ring-accent"
                                         />
                                       )}
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">Start</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">Start</span>
                                         <input
                                           type="time"
                                           value={eveningStartVal}
@@ -1855,11 +1855,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             });
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">End</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">End</span>
                                         <input
                                           type="time"
                                           value={eveningEndVal}
@@ -1874,39 +1874,39 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                             });
                                             handleUpdateBranch(b.branch_id, { sessions: currentSessions });
                                           }}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                     </div>
                                   </div>
 
                                   {/* Break Timings */}
-                                  <div className="p-3 rounded-lg border bg-white border-[#CCDCDA]">
+                                  <div className="p-3 rounded-lg border bg-white border-ink-border">
                                     <div className="flex items-center justify-between mb-2">
-                                      <span className="text-xs font-bold text-[#193638] flex items-center gap-1.5">
+                                      <span className="text-xs font-bold text-ink flex items-center gap-1.5">
                                         <Clock className="w-3.5 h-3.5 text-amber-600" />
                                         <span>Break Timings</span>
                                       </span>
                                     </div>
                                     <div className="grid grid-cols-2 gap-2">
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">Start</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">Start</span>
                                         <input
                                           type="time"
                                           value={breakStartVal}
                                           disabled={!isEditable}
                                           onChange={e => handleUpdateBranch(b.branch_id, { break_start_time: e.target.value })}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                       <div>
-                                        <span className="text-[10px] text-[#667A7B] block font-semibold">End</span>
+                                        <span className="text-[10px] text-ink-muted block font-semibold">End</span>
                                         <input
                                           type="time"
                                           value={breakEndVal}
                                           disabled={!isEditable}
                                           onChange={e => handleUpdateBranch(b.branch_id, { break_end_time: e.target.value })}
-                                          className="w-full px-2 py-1 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                          className="w-full px-2 py-1 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                         />
                                       </div>
                                     </div>
@@ -1914,11 +1914,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                 </div>
 
                                 {/* Row 4: Consultation & Follow-up Rules (inside each branch card) */}
-                                <div className="p-3.5 rounded-lg border bg-[#F8FAFA] border-[#E2E8F0] space-y-3">
+                                <div className="p-3.5 rounded-lg border bg-canvas border-ink-divider space-y-3">
                                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                                     <div>
-                                      <span className="text-xs font-bold text-[#193638]">Follow-up &amp; Consultation Rules</span>
-                                      <p className="text-[11px] text-[#667A7B]">
+                                      <span className="text-xs font-bold text-ink">Follow-up &amp; Consultation Rules</span>
+                                      <p className="text-[11px] text-ink-muted">
                                         Post-consultation complimentary review window and patient policy notes.
                                       </p>
                                     </div>
@@ -1928,15 +1928,15 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                         checked={followUpEligible}
                                         disabled={!isEditable}
                                         onChange={e => { setFollowUpEligible(e.target.checked); markDirty(); }}
-                                        className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                                        className="rounded text-accent focus:ring-accent"
                                       />
-                                      <span className="text-xs font-semibold text-[#193638]">Complimentary Follow-up Review</span>
+                                      <span className="text-xs font-semibold text-ink">Complimentary Follow-up Review</span>
                                     </label>
                                   </div>
 
                                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <div>
-                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Base Fee Fallback (₹)</label>
+                                      <label className="block text-[11px] font-bold text-ink-muted mb-1">Base Fee Fallback (₹)</label>
                                       <input
                                         type="number"
                                         min="0"
@@ -1944,11 +1944,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                         value={baseFee}
                                         disabled={!isEditable}
                                         onChange={e => { setBaseFee(Number(e.target.value)); markDirty(); }}
-                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs font-bold text-[#193638]"
+                                        className="w-full px-2.5 py-1.5 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs font-bold text-ink"
                                       />
                                     </div>
                                     <div>
-                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Follow-up Validity (Days)</label>
+                                      <label className="block text-[11px] font-bold text-ink-muted mb-1">Follow-up Validity (Days)</label>
                                       <input
                                         type="number"
                                         min="1"
@@ -1956,18 +1956,18 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                         value={followUpDays}
                                         disabled={!isEditable}
                                         onChange={e => { setFollowUpDays(Number(e.target.value)); markDirty(); }}
-                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                        className="w-full px-2.5 py-1.5 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                       />
                                     </div>
                                     <div>
-                                      <label className="block text-[11px] font-bold text-[#667A7B] mb-1">Policy Notes</label>
+                                      <label className="block text-[11px] font-bold text-ink-muted mb-1">Policy Notes</label>
                                       <input
                                         type="text"
                                         value={followUpPolicyNotes}
                                         disabled={!isEditable}
                                         onChange={e => { setFollowUpPolicyNotes(e.target.value); markDirty(); }}
                                         placeholder="e.g. Free review within 14 days"
-                                        className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] disabled:bg-gray-50 rounded text-xs text-[#193638]"
+                                        className="w-full px-2.5 py-1.5 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs text-ink"
                                       />
                                     </div>
                                   </div>
@@ -1986,18 +1986,18 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
           {/* SECTION H: Public Profile Presence & Media Embeds */}
           {activeTab === 'public_profile' && (
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-6 shadow-2xs space-y-6">
+            <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-2xs space-y-6">
               <div>
-                <h2 className="text-lg font-bold text-[#193638]">Public Profile Presence &amp; Media Embeds</h2>
-                <p className="text-xs text-[#667A7B] mt-0.5">
+                <h2 className="text-lg font-bold text-ink">Public Profile Presence &amp; Media Embeds</h2>
+                <p className="text-xs text-ink-muted mt-0.5">
                   Verified social handles, clinical educational embeds (YouTube, Instagram reels), and public inquiries.
                 </p>
               </div>
 
-              <div className="p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl flex items-center justify-between">
+              <div className="p-4 bg-canvas border border-ink-divider rounded-xl flex items-center justify-between">
                 <div>
-                  <div className="text-xs font-bold text-[#193638]">Display Social Media &amp; Media Embeds Publicly</div>
-                  <div className="text-[11px] text-[#667A7B]">
+                  <div className="text-xs font-bold text-ink">Display Social Media &amp; Media Embeds Publicly</div>
+                  <div className="text-[11px] text-ink-muted">
                     Controls whether verified social profiles and educational reels appear on the patient-facing doctor profile page.
                   </div>
                 </div>
@@ -2008,122 +2008,122 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                     onChange={e => { setShowSocialPublic(e.target.checked); markDirty(); }}
                     className="sr-only peer"
                   />
-                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0D817C]"></div>
+                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-accent"></div>
                 </label>
               </div>
 
               {/* Website & Social URLs */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Doctor Website</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Doctor Website</label>
                   <input
                     type="url"
                     value={website}
                     onChange={e => { setWebsite(e.target.value); markDirty(); }}
                     placeholder="https://drananyasharma.in"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">LinkedIn Profile</label>
+                  <label className="block text-xs font-bold text-ink mb-1">LinkedIn Profile</label>
                   <input
                     type="url"
                     value={linkedin}
                     onChange={e => { setLinkedin(e.target.value); markDirty(); }}
                     placeholder="https://www.linkedin.com/in/drananya"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">Instagram Profile</label>
+                  <label className="block text-xs font-bold text-ink mb-1">Instagram Profile</label>
                   <input
                     type="url"
                     value={instagram}
                     onChange={e => { setInstagram(e.target.value); markDirty(); }}
                     placeholder="https://www.instagram.com/drananyasharma"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">YouTube Channel</label>
+                  <label className="block text-xs font-bold text-ink mb-1">YouTube Channel</label>
                   <input
                     type="url"
                     value={youtube}
                     onChange={e => { setYoutube(e.target.value); markDirty(); }}
                     placeholder="https://www.youtube.com/@drananya"
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   />
                 </div>
               </div>
 
               {/* Media Embeds: Instagram Reel & YouTube Video */}
-              <div className="pt-4 border-t border-[#E2E8F0] space-y-4">
-                <h3 className="text-sm font-bold text-[#193638]">Featured Educational Video &amp; Post Embeds</h3>
+              <div className="pt-4 border-t border-ink-divider space-y-4">
+                <h3 className="text-sm font-bold text-ink">Featured Educational Video &amp; Post Embeds</h3>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#193638] mb-1">YouTube Video / Lecture URL</label>
+                    <label className="block text-xs font-bold text-ink mb-1">YouTube Video / Lecture URL</label>
                     <input
                       type="url"
                       value={youtubeVideo}
                       onChange={e => { setYoutubeVideo(e.target.value); markDirty(); }}
                       placeholder="https://www.youtube.com/watch?v=..."
-                      className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
-                    <p className="text-[10px] text-[#667A7B] mt-1">Renders embedded player on doctor's public page.</p>
+                    <p className="text-[10px] text-ink-muted mt-1">Renders embedded player on doctor's public page.</p>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#193638] mb-1">Instagram Post / Reel URL</label>
+                    <label className="block text-xs font-bold text-ink mb-1">Instagram Post / Reel URL</label>
                     <input
                       type="url"
                       value={instagramPost}
                       onChange={e => { setInstagramPost(e.target.value); markDirty(); }}
                       placeholder="https://www.instagram.com/reel/..."
-                      className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
-                    <p className="text-[10px] text-[#667A7B] mt-1">Embeds clinical patient education reels.</p>
+                    <p className="text-[10px] text-ink-muted mt-1">Embeds clinical patient education reels.</p>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#193638] mb-1">LinkedIn Post Embed Code or URL</label>
+                  <label className="block text-xs font-bold text-ink mb-1">LinkedIn Post Embed Code or URL</label>
                   <input
                     type="text"
                     value={linkedinEmbed}
                     onChange={e => { setLinkedinEmbed(e.target.value); markDirty(); }}
                     placeholder="https://www.linkedin.com/embed/feed/update/..."
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-mono"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs tabular-nums"
                   />
                 </div>
               </div>
 
               {/* Public Contact Inquiries */}
-              <div className="pt-4 border-t border-[#E2E8F0] space-y-4">
-                <h3 className="text-sm font-bold text-[#193638]">Public Clinical Inquiries &amp; Appointment Helpline</h3>
+              <div className="pt-4 border-t border-ink-divider space-y-4">
+                <h3 className="text-sm font-bold text-ink">Public Clinical Inquiries &amp; Appointment Helpline</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
-                    <label className="block text-xs font-bold text-[#193638] mb-1">Public Helpline Phone</label>
+                    <label className="block text-xs font-bold text-ink mb-1">Public Helpline Phone</label>
                     <input
                       type="tel"
                       value={publicContactPhone}
                       onChange={e => { setPublicContactPhone(e.target.value); markDirty(); }}
                       placeholder="+91 80 4912 0101"
-                      className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold text-[#193638] mb-1">Public Inquiry Email</label>
+                    <label className="block text-xs font-bold text-ink mb-1">Public Inquiry Email</label>
                     <input
                       type="email"
                       value={publicContactEmail}
                       onChange={e => { setPublicContactEmail(e.target.value); markDirty(); }}
                       placeholder="dr.ananya.sharma@cantohealth.io"
-                      className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                     />
                   </div>
                 </div>
@@ -2145,11 +2145,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           >
             <div className="space-y-4 text-xs">
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Select Branch *</label>
+                <label className="font-bold text-ink-muted block mb-1">Select Branch *</label>
                 <select
                   value={newBranchToAssignId}
                   onChange={e => setNewBranchToAssignId(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-semibold text-[#193638]"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs font-semibold text-ink"
                 >
                   <option value="">-- Choose Branch Location --</option>
                   {availableBranches
@@ -2172,30 +2172,30 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               </div>
 
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Branch Designation</label>
+                <label className="font-bold text-ink-muted block mb-1">Branch Designation</label>
                 <input
                   type="text"
                   value={newBranchDesignation}
                   onChange={e => setNewBranchDesignation(e.target.value)}
                   placeholder={personalDesignation || "e.g. Senior Visiting Consultant"}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638]"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink"
                 />
               </div>
 
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹) *</label>
+                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) *</label>
                 <input
                   type="number"
                   step="50"
                   min="0"
                   value={newBranchFee}
                   onChange={e => setNewBranchFee(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs font-bold text-[#193638]"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs font-bold text-ink"
                 />
               </div>
 
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Working Days</label>
+                <label className="font-bold text-ink-muted block mb-1">Working Days</label>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
                     <button
@@ -2210,8 +2210,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       }}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
                         newBranchDays.includes(day)
-                          ? 'bg-[#0D817C] text-white border-[#0D817C]'
-                          : 'bg-white text-[#526667] border-[#CCDCDA]'
+                          ? 'bg-accent text-white border-accent'
+                          : 'bg-white text-ink-body border-ink-border'
                       }`}
                     >
                       {day}
@@ -2220,11 +2220,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 </div>
               </div>
 
-              <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+              <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
                 <button
                   type="button"
                   onClick={() => setIsAssignBranchModalOpen(false)}
-                  className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+                  className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
                 >
                   Cancel
                 </button>
@@ -2232,7 +2232,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   type="button"
                   onClick={handleConfirmAssignBranch}
                   disabled={!newBranchToAssignId}
-                  className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+                  className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Confirm Assignment</span>

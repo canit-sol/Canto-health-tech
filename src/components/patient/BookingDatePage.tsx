@@ -228,13 +228,13 @@ export const BookingDatePage: React.FC = () => {
     return (
       <div className="min-h-screen bg-white">
         <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-          <h1 className="text-2xl font-bold text-[#193638]">Doctor not found</h1>
-          <p className="text-sm text-[#667A7B] mt-2">
+          <h1 className="text-2xl font-bold text-ink">Doctor not found</h1>
+          <p className="text-sm text-ink-muted mt-2">
             The doctor profile for this booking link could not be located.
           </p>
           <Link
             to="/directory?type=doctors"
-            className="mt-6 inline-block px-5 py-2.5 bg-[#0D817C] text-white rounded-xl text-sm font-medium hover:bg-[#0b6e6a]"
+            className="mt-6 inline-block px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium hover:bg-accent-hover"
           >
             Browse Doctor Directory
           </Link>
@@ -246,49 +246,49 @@ export const BookingDatePage: React.FC = () => {
   // Confirmation view
   if (confirmedBooking) {
     return (
-      <div className="min-h-screen bg-[#F8FAFA] py-12 px-4 sm:px-6">
-        <div className="max-w-lg mx-auto bg-white rounded-2xl border border-[#CCDCDA] shadow-elevated p-6 sm:p-8">
-          <div className="text-center pb-6 border-b border-[#E2E8F0]">
-            <div className="w-14 h-14 bg-[#E6F4F1] text-[#0D817C] rounded-full flex items-center justify-center mx-auto mb-3">
+      <div className="min-h-screen bg-canvas py-12 px-4 sm:px-6">
+        <div className="max-w-lg mx-auto bg-white rounded-2xl border border-ink-border shadow-elevated p-6 sm:p-8">
+          <div className="text-center pb-6 border-b border-ink-divider">
+            <div className="w-14 h-14 bg-accent-soft text-accent rounded-full flex items-center justify-center mx-auto mb-3">
               <CheckCircle2 className="w-8 h-8" />
             </div>
-            <h2 className="text-2xl font-bold text-[#193638]">Appointment Confirmed</h2>
-            <p className="text-sm text-[#667A7B] mt-1">Your in-person clinical pass is active</p>
-            <div className="mt-3 inline-block px-3 py-1 bg-[#F0FDFA] border border-[#0D817C]/30 rounded-full text-xs font-mono font-bold text-[#0D817C]">
+            <h2 className="text-2xl font-bold text-ink">Appointment Confirmed</h2>
+            <p className="text-sm text-ink-muted mt-1">Your in-person clinical pass is active</p>
+            <div className="mt-3 inline-block px-3 py-1 bg-accent-soft border border-accent rounded-full text-xs tabular-nums font-bold text-accent">
               Ref: {confirmedBooking.bookingReference}
             </div>
           </div>
 
-          <div className="py-6 space-y-4 text-sm text-[#193638]">
-            <div className="flex justify-between items-center py-2 border-b border-[#F1F5F9]">
-              <span className="text-[#667A7B]">Consulting Doctor</span>
+          <div className="py-6 space-y-4 text-sm text-ink">
+            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
+              <span className="text-ink-muted">Consulting Doctor</span>
               <span className="font-semibold">{formattedDoctorName}</span>
             </div>
-            <div className="flex justify-between items-center py-2 border-b border-[#F1F5F9]">
-              <span className="text-[#667A7B]">Speciality</span>
+            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
+              <span className="text-ink-muted">Speciality</span>
               <span className="font-medium">{dirDoctor.speciality}</span>
             </div>
-            <div className="flex justify-between items-center py-2 border-b border-[#F1F5F9]">
-              <span className="text-[#667A7B]">Clinical Facility</span>
+            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
+              <span className="text-ink-muted">Clinical Facility</span>
               <span className="font-medium text-right">{branch ? branch.name : dirDoctor.hospitalName}</span>
             </div>
-            <div className="flex justify-between items-center py-2 border-b border-[#F1F5F9]">
-              <span className="text-[#667A7B]">Date & Time</span>
-              <span className="font-bold text-[#0D817C]">
+            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
+              <span className="text-ink-muted">Date & Time</span>
+              <span className="font-bold text-accent">
                 {selectedDate} at {selectedSlot?.start_time.slice(0, 5)}
               </span>
             </div>
-            <div className="flex justify-between items-center py-2 border-b border-[#F1F5F9]">
-              <span className="text-[#667A7B]">Consultation Fee</span>
+            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
+              <span className="text-ink-muted">Consultation Fee</span>
               <span className="font-bold">₹{consultationFee}</span>
             </div>
           </div>
 
-          <div className="p-4 rounded-xl bg-[#E6F4F1] border border-[#CCDCDA] text-xs text-[#193638] flex items-start gap-3">
-            <MessageSquare className="w-5 h-5 text-[#0D817C] flex-shrink-0 mt-0.5" />
+          <div className="p-4 rounded-xl bg-accent-soft border border-ink-border text-xs text-ink flex items-start gap-3">
+            <MessageSquare className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold text-[#0D817C]">WhatsApp Notification Queued</p>
-              <p className="text-[#667A7B] mt-0.5">
+              <p className="font-semibold text-accent">WhatsApp Notification Queued</p>
+              <p className="text-ink-muted mt-0.5">
                 Pass details and directions to {branch?.name || dirDoctor.hospitalName} have been queued to {phone}.
               </p>
             </div>
@@ -297,13 +297,13 @@ export const BookingDatePage: React.FC = () => {
           <div className="mt-6 flex flex-col gap-3">
             <Link
               to={`/doctors/${dirDoctor.slug}`}
-              className="w-full h-11 rounded-xl bg-[#193638] text-white text-sm font-semibold flex items-center justify-center hover:bg-[#122829] transition-colors"
+              className="w-full h-11 rounded-xl bg-accent text-white text-sm font-semibold flex items-center justify-center hover:bg-accent-hover transition-colors"
             >
               Back to {formattedDoctorName}'s Profile
             </Link>
             <Link
               to="/directory?type=doctors"
-              className="w-full h-11 rounded-xl border border-[#CCDCDA] text-[#193638] text-sm font-semibold flex items-center justify-center hover:bg-[#F8FAFA] transition-colors"
+              className="w-full h-11 rounded-xl border border-ink-border text-ink text-sm font-semibold flex items-center justify-center hover:bg-canvas transition-colors"
             >
               Browse Doctor Directory
             </Link>
@@ -314,13 +314,13 @@ export const BookingDatePage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFA] py-8 px-4 sm:px-6">
+    <div className="min-h-screen bg-canvas py-8 px-4 sm:px-6">
       <div className="max-w-[760px] mx-auto">
         {/* Back Link to Doctor Profile */}
         <div className="mb-6">
           <Link
             to={`/doctors/${dirDoctor.slug}`}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-[#193638] hover:text-[#0D817C] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-ink hover:text-accent-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to {formattedDoctorName}'s profile
@@ -328,8 +328,8 @@ export const BookingDatePage: React.FC = () => {
         </div>
 
         {/* Doctor Summary Banner */}
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 sm:p-6 mb-6 shadow-subtle flex flex-col sm:flex-row items-center sm:items-start gap-5">
-          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex-shrink-0 bg-[#E6F4F1] border border-[#CCDCDA]">
+        <div className="bg-white rounded-2xl border border-ink-divider p-5 sm:p-6 mb-6 shadow-subtle flex flex-col sm:flex-row items-center sm:items-start gap-5">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex-shrink-0 bg-accent-soft border border-ink-border">
             {dirDoctor.avatar_url ? (
               <img
                 src={dirDoctor.avatar_url}
@@ -341,21 +341,21 @@ export const BookingDatePage: React.FC = () => {
             )}
           </div>
           <div className="flex-1 text-center sm:text-left">
-            <h1 className="text-2xl font-bold text-[#193638]">{formattedDoctorName}</h1>
-            <p className="text-sm text-[#667A7B] mt-1">
+            <h1 className="text-2xl font-bold text-ink">{formattedDoctorName}</h1>
+            <p className="text-sm text-ink-muted mt-1">
               {dirDoctor.designation || 'Consultant'}, {dirDoctor.speciality} • {dirDoctor.experience} years experience
             </p>
-            <p className="text-sm text-[#667A7B] mt-1 flex items-center justify-center sm:justify-start gap-1.5">
-              <MapPin className="w-4 h-4 text-[#0D817C]" />
+            <p className="text-sm text-ink-muted mt-1 flex items-center justify-center sm:justify-start gap-1.5">
+              <MapPin className="w-4 h-4 text-accent" />
               <span>
                 {branch ? branch.name : dirDoctor.hospitalName} ({dirDoctor.hospitalName})
               </span>
             </p>
             <div className="mt-3 flex items-center justify-center sm:justify-start gap-3">
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#E6F4F1] text-xs font-semibold text-[#0D817C]">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent-soft text-xs font-semibold text-accent">
                 In-person consultation
               </span>
-              <span className="text-sm font-bold text-[#193638]">
+              <span className="text-sm font-bold text-ink">
                 ₹{consultationFee} per consultation
               </span>
             </div>
@@ -363,11 +363,11 @@ export const BookingDatePage: React.FC = () => {
         </div>
 
         {/* Booking Form Card */}
-        <div className="bg-white rounded-2xl border border-[#E2E8F0] p-6 sm:p-8 shadow-subtle space-y-6">
+        <div className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-8 shadow-subtle space-y-6">
           {/* Step 1: Select Date */}
           <div>
-            <label className="text-sm font-semibold text-[#193638] block mb-3 flex items-center gap-2">
-              <CalendarIcon className="w-4 h-4 text-[#0D817C]" />
+            <label className="text-sm font-semibold text-ink block mb-3 flex items-center gap-2">
+              <CalendarIcon className="w-4 h-4 text-accent" />
               Select Consultation Date
             </label>
             <div className="grid grid-cols-5 gap-2 sm:gap-3">
@@ -381,8 +381,8 @@ export const BookingDatePage: React.FC = () => {
                   }}
                   className={`py-3 px-2 rounded-xl text-center border transition-all ${
                     selectedDate === opt.dateStr
-                      ? 'border-[#0D817C] bg-[#E6F4F1] text-[#0D817C] font-bold shadow-subtle'
-                      : 'border-[#E2E8F0] bg-white text-[#667A7B] hover:border-[#CCDCDA]'
+                      ? 'border-accent bg-accent-soft text-accent font-bold shadow-subtle'
+                      : 'border-ink-divider bg-white text-ink-muted hover:border-ink-border'
                   }`}
                 >
                   <span className="block text-xs uppercase tracking-wider">{opt.dayName}</span>
@@ -394,15 +394,15 @@ export const BookingDatePage: React.FC = () => {
 
           {/* Step 2: Select Slot */}
           <div>
-            <label className="text-sm font-semibold text-[#193638] block mb-3 flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#0D817C]" />
+            <label className="text-sm font-semibold text-ink block mb-3 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-accent" />
               Available In-Person Slots
             </label>
 
             {/* Morning */}
             {morningSlots.length > 0 && (
               <div className="mb-4">
-                <span className="text-xs uppercase font-semibold text-[#667A7B] tracking-wider block mb-2">
+                <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
                   Morning Slots
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -415,8 +415,8 @@ export const BookingDatePage: React.FC = () => {
                         onClick={() => setSelectedSlot(slot)}
                         className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
                           isSelected
-                            ? 'border-[#0D817C] bg-[#0D817C] text-white shadow-subtle'
-                            : 'border-[#CCDCDA] bg-white text-[#193638] hover:border-[#0D817C]'
+                            ? 'border-accent bg-accent text-white shadow-subtle'
+                            : 'border-ink-border bg-white text-ink hover:border-accent'
                         }`}
                       >
                         {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
@@ -430,7 +430,7 @@ export const BookingDatePage: React.FC = () => {
             {/* Evening */}
             {eveningSlots.length > 0 && (
               <div>
-                <span className="text-xs uppercase font-semibold text-[#667A7B] tracking-wider block mb-2">
+                <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
                   Afternoon & Evening Slots
                 </span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -443,8 +443,8 @@ export const BookingDatePage: React.FC = () => {
                         onClick={() => setSelectedSlot(slot)}
                         className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
                           isSelected
-                            ? 'border-[#0D817C] bg-[#0D817C] text-white shadow-subtle'
-                            : 'border-[#CCDCDA] bg-white text-[#193638] hover:border-[#0D817C]'
+                            ? 'border-accent bg-accent text-white shadow-subtle'
+                            : 'border-ink-border bg-white text-ink hover:border-accent'
                         }`}
                       >
                         {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
@@ -456,16 +456,16 @@ export const BookingDatePage: React.FC = () => {
             )}
 
             {availableSlots.length === 0 && (
-              <p className="text-sm text-[#667A7B] py-4 text-center">
+              <p className="text-sm text-ink-muted py-4 text-center">
                 No slots open for this date. Please pick another day.
               </p>
             )}
           </div>
 
           {/* Step 3: Patient Details */}
-          <div className="space-y-4 pt-4 border-t border-[#E2E8F0]">
+          <div className="space-y-4 pt-4 border-t border-ink-divider">
             <div>
-              <label className="text-sm font-semibold text-[#193638] block mb-1">
+              <label className="text-sm font-semibold text-ink block mb-1">
                 Reason for Visit / Chief Complaint <span className="text-red-500">*</span>
               </label>
               <input
@@ -473,25 +473,25 @@ export const BookingDatePage: React.FC = () => {
                 value={chiefComplaint}
                 onChange={(e) => setChiefComplaint(e.target.value)}
                 placeholder="e.g. Chronic back pain, skin rash checkup, routine health review"
-                className="w-full h-11 px-3.5 rounded-xl border border-[#CCDCDA] text-sm text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+                className="w-full h-11 px-3.5 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
 
             <div>
-              <label className="text-sm font-semibold text-[#193638] block mb-1">
-                Symptoms or Clinical Context <span className="text-xs font-normal text-[#667A7B]">(optional)</span>
+              <label className="text-sm font-semibold text-ink block mb-1">
+                Symptoms or Clinical Context <span className="text-xs font-normal text-ink-muted">(optional)</span>
               </label>
               <textarea
                 value={symptoms}
                 onChange={(e) => setSymptoms(e.target.value)}
                 rows={2}
                 placeholder="Describe any onset, current medications, or notes for Dr."
-                className="w-full p-3 rounded-xl border border-[#CCDCDA] text-sm text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+                className="w-full p-3 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
 
             <div>
-              <label className="text-sm font-semibold text-[#193638] block mb-1">
+              <label className="text-sm font-semibold text-ink block mb-1">
                 WhatsApp Notification Phone <span className="text-red-500">*</span>
               </label>
               <input
@@ -499,9 +499,9 @@ export const BookingDatePage: React.FC = () => {
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+91 99001 23456"
-                className="w-full h-11 px-3.5 rounded-xl border border-[#CCDCDA] text-sm text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+                className="w-full h-11 px-3.5 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
-              <p className="text-xs text-[#667A7B] mt-1">
+              <p className="text-xs text-ink-muted mt-1">
                 Appointment confirmation and entrance QR code will be dispatched here.
               </p>
             </div>
@@ -515,13 +515,13 @@ export const BookingDatePage: React.FC = () => {
               onClick={handleConfirm}
               className={`w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all flex items-center justify-center ${
                 !selectedSlot || isSubmitting
-                  ? 'bg-[#193638]/50 cursor-not-allowed'
-                  : 'bg-[#193638] hover:bg-[#122829] shadow-subtle'
+                  ? 'bg-accent cursor-not-allowed'
+                  : 'bg-accent hover:bg-accent-hover shadow-subtle'
               }`}
             >
               {isSubmitting ? 'Confirming Appointment...' : `Confirm In-Person Visit • ₹${consultationFee}`}
             </button>
-            <p className="text-xs text-center text-[#667A7B] mt-2">
+            <p className="text-xs text-center text-ink-muted mt-2">
               Free cancellation up to 2 hours prior to scheduled consultation.
             </p>
           </div>

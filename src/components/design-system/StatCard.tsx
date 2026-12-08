@@ -25,10 +25,10 @@ export const DSStatCard: React.FC<DSStatCardProps> = ({
   className = '',
 }) => {
   const iconBg = {
-    neutral: 'bg-cream-50 border-ink-divider text-ink-muted',
+    neutral: 'bg-white border-ink-divider text-ink-muted',
     accent: 'bg-accent-soft border-accent-border/40 text-accent',
-    mint: 'bg-mint-100 border-mint-300 text-mint-900',
-    success: 'bg-status-successBg border-[#86EFAC] text-status-successInk',
+    mint: 'bg-accent-soft border-accent-border text-accent',
+    success: 'bg-status-successBg border-status-successBorder text-status-successInk',
   }[iconTone];
 
   const valueColor = {

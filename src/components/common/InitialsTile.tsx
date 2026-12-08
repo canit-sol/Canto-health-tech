@@ -46,7 +46,7 @@ export const InitialsTile: React.FC<InitialsTileProps> = ({
     <div
       role="img"
       aria-label={name}
-      className={`bg-[#193638] text-white flex flex-col items-center justify-center select-none overflow-hidden ${aspectClass} ${className}`}
+      className={`bg-accent text-white flex flex-col items-center justify-center select-none overflow-hidden ${aspectClass} ${className}`}
     >
       <span className={`tracking-normal font-sans text-white/95 ${fontSizes[size]}`}>
         {initials}

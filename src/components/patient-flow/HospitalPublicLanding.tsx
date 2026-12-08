@@ -66,7 +66,7 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
 
   if (status === 'loading') {
     return (
-      <div className="min-h-screen bg-cream py-6 sm:py-8">
+      <div className="min-h-screen bg-canvas py-6 sm:py-8">
         <div className="max-w-[1120px] mx-auto px-4 sm:px-6 space-y-5">
           <DSSkeletonCard lines={2} />
           <DSSkeletonCard lines={4} />

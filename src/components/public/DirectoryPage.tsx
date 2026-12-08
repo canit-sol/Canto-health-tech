@@ -9,7 +9,7 @@ import {
   getSpecialitiesList,
   getDirectoryCounts,
 } from '../../data/directoryService';
-import { DirectoryHospital, DirectoryDoctor } from '../../data/demo-directory';
+import { DirectoryHospital, DirectoryDoctor } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
 
 export const DirectoryPage: React.FC = () => {
@@ -177,43 +177,43 @@ export const DirectoryPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-white">
       {/* Top Header */}
-      <div className="border-b border-[#E2E8F0] bg-white">
+      <div className="border-b border-ink-divider bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-6">
-          <h1 className="text-[28px] font-semibold text-[#193638] leading-tight">
+          <h1 className="text-[28px] font-semibold text-ink leading-tight">
             Find care
           </h1>
-          <p className="text-sm text-[#667A7B] mt-2">
+          <p className="text-sm text-ink-muted mt-2">
             Explore accredited hospitals, neighborhood clinics, and certified specialists.
           </p>
 
           {/* Underline Tabs */}
-          <div className="flex items-center gap-8 mt-8 border-b border-[#E2E8F0]">
+          <div className="flex items-center gap-8 mt-8 border-b border-ink-divider">
             <button
               onClick={() => handleTabChange('hospitals')}
-              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 activeTab === 'hospitals'
-                  ? 'border-b-2 border-[#0D817C] text-[#193638] font-semibold'
-                  : 'text-[#667A7B] hover:text-[#193638] border-b-2 border-transparent'
+                  ? 'border-b-2 border-accent text-ink font-semibold'
+                  : 'text-ink-muted hover:text-ink border-b-2 border-transparent'
               }`}
             >
               Hospitals ({counts.hospitalsCount})
             </button>
             <button
               onClick={() => handleTabChange('clinics')}
-              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 activeTab === 'clinics'
-                  ? 'border-b-2 border-[#0D817C] text-[#193638] font-semibold'
-                  : 'text-[#667A7B] hover:text-[#193638] border-b-2 border-transparent'
+                  ? 'border-b-2 border-accent text-ink font-semibold'
+                  : 'text-ink-muted hover:text-ink border-b-2 border-transparent'
               }`}
             >
               Clinics ({counts.clinicsCount})
             </button>
             <button
               onClick={() => handleTabChange('doctors')}
-              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] ${
+              className={`pb-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                 activeTab === 'doctors'
-                  ? 'border-b-2 border-[#0D817C] text-[#193638] font-semibold'
-                  : 'text-[#667A7B] hover:text-[#193638] border-b-2 border-transparent'
+                  ? 'border-b-2 border-accent text-ink font-semibold'
+                  : 'text-ink-muted hover:text-ink border-b-2 border-transparent'
               }`}
             >
               Doctors ({counts.doctorsCount})
@@ -233,7 +233,7 @@ export const DirectoryPage: React.FC = () => {
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
               placeholder="Search by name, speciality, or city"
-              className="w-full h-11 px-4 text-sm text-[#193638] bg-white border border-[#E2E8F0] rounded-xl placeholder-[#667A7B] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:border-transparent"
+              className="w-full h-11 px-4 text-sm text-ink bg-white border border-ink-divider rounded-xl placeholder:text-ink-muted transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-transparent"
             />
           </div>
 
@@ -243,7 +243,7 @@ export const DirectoryPage: React.FC = () => {
               <select
                 value={selectedCity}
                 onChange={(e) => handleCityChange(e.target.value)}
-                className="w-full h-11 px-3 text-sm text-[#193638] bg-white border border-[#E2E8F0] rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:border-transparent cursor-pointer"
+                className="w-full h-11 px-3 text-sm text-ink bg-white border border-ink-divider rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-transparent cursor-pointer"
               >
                 <option value="">All cities</option>
                 {cities.map((city) => (
@@ -260,7 +260,7 @@ export const DirectoryPage: React.FC = () => {
             <select
               value={selectedSpeciality}
               onChange={(e) => handleSpecialityChange(e.target.value)}
-              className="w-full h-11 px-3 text-sm text-[#193638] bg-white border border-[#E2E8F0] rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:border-transparent cursor-pointer"
+              className="w-full h-11 px-3 text-sm text-ink bg-white border border-ink-divider rounded-xl transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:border-transparent cursor-pointer"
             >
               <option value="">All specialities</option>
               {specialities.map((spec) => (
@@ -274,14 +274,14 @@ export const DirectoryPage: React.FC = () => {
 
         {/* Results Counter / Filter status */}
         <div className="flex items-center justify-between mb-6">
-          <p className="text-sm font-medium text-[#193638]">
+          <p className="text-sm font-medium text-ink">
             {totalResultsCount} {totalResultsCount === 1 ? 'result' : 'results'}
           </p>
 
           {(searchQuery || selectedCity || selectedSpeciality) && (
             <button
               onClick={handleClearFilters}
-              className="text-sm font-medium text-[#0D817C] hover:text-[#0b6e6a] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] rounded"
+              className="text-sm font-medium text-accent hover:text-accent-hover transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
             >
               Clear filters
             </button>
@@ -290,16 +290,16 @@ export const DirectoryPage: React.FC = () => {
 
         {/* Empty State */}
         {totalResultsCount === 0 && (
-          <div className="border border-[#E2E8F0] rounded-2xl p-12 text-center bg-white my-6">
-            <p className="text-base font-semibold text-[#193638]">
+          <div className="border border-ink-divider rounded-2xl p-12 text-center bg-white my-6">
+            <p className="text-base font-semibold text-ink">
               No {activeTab} match your criteria
             </p>
-            <p className="text-sm text-[#667A7B] mt-2 max-w-md mx-auto">
+            <p className="text-sm text-ink-muted mt-2 max-w-md mx-auto">
               Try adjusting your search terms, changing the city, or clearing the speciality filter.
             </p>
             <button
               onClick={handleClearFilters}
-              className="mt-6 px-5 py-2.5 bg-[#0D817C] text-white hover:bg-[#0b6e6a] rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:ring-offset-2"
+              className="mt-6 px-5 py-2.5 bg-accent text-white hover:bg-accent-hover rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
               Clear filters
             </button>
@@ -329,7 +329,7 @@ export const DirectoryPage: React.FC = () => {
           <div className="mt-10 text-center">
             <button
               onClick={() => setPage((p) => p + 1)}
-              className="px-6 py-3 bg-white border border-[#E2E8F0] text-[#193638] hover:border-[#CCDCDA] rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:ring-offset-2"
+              className="px-6 py-3 bg-white border border-ink-divider text-ink hover:border-ink-border rounded-xl text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
             >
               Show more
             </button>
@@ -382,7 +382,7 @@ const HospitalCard: React.FC<HospitalCardProps> = ({ hospital }) => {
           handleClick();
         }
       }}
-      className="group bg-white border border-[#E2E8F0] hover:border-[#CCDCDA] rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:ring-offset-2"
+      className="group bg-white border border-ink-divider hover:border-ink-border rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
     >
       <div>
         {/* 16:9 Reserved Space Initials Photo Container */}
@@ -396,15 +396,15 @@ const HospitalCard: React.FC<HospitalCardProps> = ({ hospital }) => {
         </div>
 
         {/* Title and City */}
-        <h2 className="text-lg font-semibold text-[#193638] leading-snug">
+        <h2 className="text-lg font-semibold text-ink leading-snug">
           {hospital.name}
         </h2>
-        <p className="text-sm text-[#667A7B] mt-1">
+        <p className="text-sm text-ink-muted mt-1">
           {hospital.city}
         </p>
 
         {/* Muted Computed Counts line */}
-        <p className="text-sm text-[#667A7B] mt-3">
+        <p className="text-sm text-ink-muted mt-3">
           {branchLabel}, {doctorLabel}
         </p>
 
@@ -413,13 +413,13 @@ const HospitalCard: React.FC<HospitalCardProps> = ({ hospital }) => {
           {visibleSpecs.map((spec) => (
             <span
               key={spec}
-              className="px-3 py-1 bg-[#F7FAF9] border border-[#E2E8F0] rounded-full text-sm text-[#193638]"
+              className="px-3 py-1 bg-canvas border border-ink-divider rounded-full text-sm text-ink"
             >
               {spec}
             </span>
           ))}
           {remainingCount > 0 && (
-            <span className="px-3 py-1 bg-[#F7FAF9] border border-[#E2E8F0] rounded-full text-sm text-[#667A7B]">
+            <span className="px-3 py-1 bg-canvas border border-ink-divider rounded-full text-sm text-ink-muted">
               +{remainingCount}
             </span>
           )}
@@ -427,11 +427,11 @@ const HospitalCard: React.FC<HospitalCardProps> = ({ hospital }) => {
       </div>
 
       {/* Action Button */}
-      <div className="mt-6 pt-4 border-t border-[#E2E8F0]">
+      <div className="mt-6 pt-4 border-t border-ink-divider">
         <button
           type="button"
           tabIndex={-1}
-          className="w-full py-2.5 px-4 bg-white border border-[#0D817C] text-[#0D817C] group-hover:bg-[#0D817C] group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
+          className="w-full py-2.5 px-4 bg-white border border-accent text-accent group-hover:bg-accent-hover group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
         >
           {viewLabel}
         </button>
@@ -465,7 +465,7 @@ const DoctorDirectoryCard: React.FC<DoctorDirectoryCardProps> = ({ doctor }) => 
           handleClick();
         }
       }}
-      className="group bg-white border border-[#E2E8F0] hover:border-[#CCDCDA] rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0D817C] focus-visible:ring-offset-2"
+      className="group bg-white border border-ink-divider hover:border-ink-border rounded-2xl p-6 transition-colors duration-150 cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
     >
       <div>
         {/* 1:1 Reserved Space Photo Container */}
@@ -478,36 +478,36 @@ const DoctorDirectoryCard: React.FC<DoctorDirectoryCardProps> = ({ doctor }) => 
         </div>
 
         {/* Name and Designation */}
-        <h2 className="text-lg font-semibold text-[#193638] leading-snug">
+        <h2 className="text-lg font-semibold text-ink leading-snug">
           {doctor.name}
         </h2>
-        <p className="text-sm text-[#667A7B] mt-0.5">
+        <p className="text-sm text-ink-muted mt-0.5">
           {doctor.designation}
         </p>
 
         {/* Speciality and Experience */}
-        <p className="text-sm font-medium text-[#0D817C] mt-2">
+        <p className="text-sm font-medium text-accent mt-2">
           {doctor.speciality}
         </p>
-        <p className="text-sm text-[#667A7B] mt-1">
+        <p className="text-sm text-ink-muted mt-1">
           {doctor.experience} years experience
         </p>
 
         {/* Hospital Affiliation & Fee */}
-        <p className="text-sm text-[#193638] mt-3 font-medium">
+        <p className="text-sm text-ink mt-3 font-medium">
           {doctor.hospitalName}
         </p>
-        <p className="text-sm text-[#193638] mt-1 font-semibold">
+        <p className="text-sm text-ink mt-1 font-semibold">
           ₹{doctor.fee} consultation fee
         </p>
       </div>
 
       {/* Action Button */}
-      <div className="mt-6 pt-4 border-t border-[#E2E8F0]">
+      <div className="mt-6 pt-4 border-t border-ink-divider">
         <button
           type="button"
           tabIndex={-1}
-          className="w-full py-2.5 px-4 bg-white border border-[#0D817C] text-[#0D817C] group-hover:bg-[#0D817C] group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
+          className="w-full py-2.5 px-4 bg-white border border-accent text-accent group-hover:bg-accent-hover group-hover:text-white rounded-xl text-sm font-medium transition-colors duration-150 text-center"
         >
           View profile
         </button>

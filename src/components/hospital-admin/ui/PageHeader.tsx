@@ -22,7 +22,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 ${className}`}
   >
     <div className="min-w-0">
-      <h1 className="font-display font-semibold text-[28px] sm:text-[32px] leading-[1.16] tracking-[-0.02em] text-ink break-words">
+      <h1 className="font-semibold text-[28px] sm:text-[32px] leading-[1.16] tracking-[-0.02em] text-ink break-words">
         {title}
       </h1>
       {subtitle && (

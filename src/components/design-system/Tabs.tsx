@@ -52,7 +52,7 @@ export function DSTabs<T extends string = string>({
                   className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
                     isActive
                       ? 'bg-accent-soft text-accent border-accent-border/40'
-                      : 'bg-cream-50 text-ink-muted border-ink-divider'
+                      : 'bg-white text-ink-muted border-ink-divider'
                   }`}
                 >
                   {tab.badge}

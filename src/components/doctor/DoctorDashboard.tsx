@@ -25,6 +25,7 @@ interface DoctorDashboardProps {
 
 interface CatalystBranch {
   id: string;
+  assignment_id?: string;
   name: string;
   fee: number;
   hospitalName: string;
@@ -33,7 +34,7 @@ interface CatalystBranch {
   address?: string;
   designation?: string;
   working_days?: string[];
-  schedule?: { day: string; morning?: string; evening?: string; isOff?: boolean }[];
+  schedule?: { day: string; morning?: string; afternoon?: string; evening?: string; isOff?: boolean }[];
 }
 
 const ALL_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -66,9 +67,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [branchWorkingDays, setBranchWorkingDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
   const [morningStart, setMorningStart] = useState('09:30');
   const [morningEnd, setMorningEnd] = useState('13:00');
+  const [hasAfternoon, setHasAfternoon] = useState(false);
+  const [afternoonStart, setAfternoonStart] = useState('14:00');
+  const [afternoonEnd, setAfternoonEnd] = useState('17:00');
   const [hasEvening, setHasEvening] = useState(false);
-  const [eveningStart, setEveningStart] = useState('16:00');
-  const [eveningEnd, setEveningEnd] = useState('19:00');
+  const [eveningStart, setEveningStart] = useState('17:30');
+  const [eveningEnd, setEveningEnd] = useState('20:30');
   const [slotDuration, setSlotDuration] = useState('20');
   const [isGeneratingSlots, setIsGeneratingSlots] = useState(false);
 
@@ -105,10 +109,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                   slotDuration = Number(rules[0].slot_duration_minutes);
                 }
                 const morningRule = rules.find((r: any) => r.session_type === 'morning') || rules[0];
+                const afternoonRule = rules.find((r: any) => r.session_type === 'afternoon');
                 const eveningRule = rules.find((r: any) => r.session_type === 'evening');
                 scheduleRows = rules.map((r: any) => ({
                   day: dayNames[Number(r.day_of_week)] || 'Mon',
                   morning: morningRule ? `${morningRule.start_time} to ${morningRule.end_time}` : undefined,
+                  afternoon: afternoonRule ? `${afternoonRule.start_time} to ${afternoonRule.end_time}` : undefined,
                   evening: eveningRule ? `${eveningRule.start_time} to ${eveningRule.end_time}` : undefined,
                   isOff: false,
                 }));
@@ -177,6 +183,14 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         const parts = activeDay.morning.split(' to ');
         if (parts[0]) setMorningStart(parts[0].trim());
         if (parts[1]) setMorningEnd(parts[1].trim());
+      }
+      if (activeDay.afternoon) {
+        setHasAfternoon(true);
+        const parts = activeDay.afternoon.split(' to ');
+        if (parts[0]) setAfternoonStart(parts[0].trim());
+        if (parts[1]) setAfternoonEnd(parts[1].trim());
+      } else {
+        setHasAfternoon(false);
       }
       if (activeDay.evening) {
         setHasEvening(true);
@@ -376,6 +390,81 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
     setIsGeneratingSlots(true);
     try {
+      const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
+      const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
+      const targetBranch = branches.find((b) => b.id === selectedBranchId) || branches[0];
+
+      if (docToken && targetBranch?.assignment_id) {
+        const activeSessions: Array<{ key: 'morning' | 'afternoon' | 'evening'; start: string; end: string }> = [
+          { key: 'morning', start: morningStart, end: morningEnd },
+        ];
+        if (hasAfternoon) activeSessions.push({ key: 'afternoon', start: afternoonStart, end: afternoonEnd });
+        if (hasEvening) activeSessions.push({ key: 'evening', start: eveningStart, end: eveningEnd });
+
+        const headers = {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${docToken}`,
+        };
+        const existingRes = await fetch(
+          apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetBranch.assignment_id))}`),
+          { headers }
+        );
+        const existingJson = existingRes.ok ? await existingRes.json() : { rules: [] };
+        const existingRules: any[] = Array.isArray(existingJson.rules) ? existingJson.rules : [];
+
+        const DAY_TO_DOW: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+        const selectedDows = new Set(branchWorkingDays.map((d) => DAY_TO_DOW[d]).filter((n) => n !== undefined));
+        const enabledSessions = new Set(activeSessions.map((s) => s.key));
+
+        for (const r of existingRules) {
+          if (!selectedDows.has(Number(r.day_of_week)) || !enabledSessions.has(r.session_type)) {
+            await fetch(apiUrl('/api/schedules/rules'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                id: r.id,
+                doctor_assignment_id: targetBranch.assignment_id,
+                day_of_week: Number(r.day_of_week),
+                session_type: r.session_type,
+                start_time: r.start_time,
+                end_time: r.end_time,
+                slot_duration_minutes: Number(r.slot_duration_minutes || slotDuration),
+                is_active: false,
+              }),
+            });
+          }
+        }
+        for (const dow of selectedDows) {
+          for (const sess of activeSessions) {
+            const rRes = await fetch(apiUrl('/api/schedules/rules'), {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                doctor_assignment_id: targetBranch.assignment_id,
+                day_of_week: dow,
+                session_type: sess.key,
+                start_time: sess.start,
+                end_time: sess.end,
+                slot_duration_minutes: Number(slotDuration),
+                is_active: true,
+              }),
+            });
+            if (!rRes.ok) {
+              const errData = await rRes.json().catch(() => ({}));
+              throw new Error(errData.detail || `Failed to save ${sess.key} session.`);
+            }
+          }
+        }
+
+        showToast({
+          type: 'success',
+          title: 'Branch Schedule Saved',
+          message: `Updated ${targetBranch.name} (${activeSessions.length} session${activeSessions.length > 1 ? 's' : ''}). Immediately live on patient booking page!`,
+        });
+        fetchDoctorBranches();
+        return;
+      }
+
       const res = await fetch(apiUrl(`/api/catalyst/doctors/${doctor.id}/branches/${selectedBranchId}/schedule`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -384,6 +473,9 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           working_days: branchWorkingDays,
           morning_start: morningStart,
           morning_end: morningEnd,
+          has_afternoon: hasAfternoon,
+          afternoon_start: hasAfternoon ? afternoonStart : null,
+          afternoon_end: hasAfternoon ? afternoonEnd : null,
           has_evening: hasEvening,
           evening_start: hasEvening ? eveningStart : null,
           evening_end: hasEvening ? eveningEnd : null,
@@ -437,8 +529,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       
       {/* PRACTICE SWITCHER (ONLY SHOWN WHEN MULTIPLE DOCTORS EXIST) */}
       {allDoctors.length > 1 && onSwitchDoctor && (
-        <div className="mb-6 p-4 rounded-2xl bg-[#F8FAFA] border border-[#CCDCDA] flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-sm">
-          <div className="text-xs font-bold text-[#193638]">
+        <div className="mb-6 p-4 rounded-2xl bg-canvas border border-ink-border flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-sm">
+          <div className="text-xs font-bold text-ink">
             Switch Clinician Workspace:
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
@@ -449,8 +541,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                 onClick={() => onSwitchDoctor(doc.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all border ${
                   doctor.id === doc.id
-                    ? 'bg-[#193638] text-white border-[#193638] shadow-sm ring-2 ring-[#0D817C]/30'
-                    : 'bg-white text-[#475569] border-[#CCDCDA] hover:border-[#0D817C]'
+                    ? 'bg-accent text-white border-accent shadow-sm ring-2 ring-accent'
+                    : 'bg-white text-ink-icon border-ink-border hover:border-accent'
                 }`}
               >
                 {doc.profile?.first_name || 'Dr.'} {doc.profile?.last_name || ''}
@@ -461,27 +553,27 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       )}
 
       {/* Top Profile & Shift Bar */}
-      <div className="bg-white p-6 rounded-2xl border border-canto-border shadow-subtle mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="bg-white p-6 rounded-2xl border border-ink-divider shadow-subtle mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <img
             src={doctor.profile?.avatar_url || '/canto-icon.png'}
             alt={doctor.profile?.first_name || 'Doctor'}
-            className="w-16 h-16 rounded-2xl object-cover border border-canto-border shadow-sm"
+            className="w-16 h-16 rounded-2xl object-cover border border-ink-divider shadow-sm"
           />
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-canto-primary">
+              <h1 className="text-xl font-bold text-ink">
                 {doctor.profile?.first_name || 'Doctor'} {doctor.profile?.last_name || ''}
               </h1>
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+              <span className="w-2 h-2 rounded-full bg-status-successSolid animate-pulse"></span>
+              <span className="text-xs font-semibold text-status-successInk bg-status-successBg px-2 py-0.5 rounded-full border border-status-successBorder">
                 ACTIVE ON-CALL SHIFT
               </span>
             </div>
-            <p className="text-xs text-canto-secondary font-medium mt-0.5">
+            <p className="text-xs text-ink-muted font-medium mt-0.5">
               {doctor.qualification || 'Clinician'} &bull; License {doctor.medical_license_number || 'Pending'}
             </p>
-            <p className="text-xs text-canto-teal font-semibold mt-1">
+            <p className="text-xs text-accent font-semibold mt-1">
               {branches.length > 1
                 ? `${branches.length} Branches Assigned • ${branches.map(b => b.name).join(' & ')}`
                 : currentBranch
@@ -492,11 +584,11 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         </div>
 
         {/* Workspace Navigation Tabs */}
-        <div className="flex items-center gap-1.5 bg-canto-surface p-1 rounded-xl border border-canto-border w-full sm:w-auto">
+        <div className="flex items-center gap-1.5 bg-canvas p-1 rounded-xl border border-ink-divider w-full sm:w-auto">
           <button
             onClick={() => setSubTab('queue')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              subTab === 'queue' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
+              subTab === 'queue' ? 'bg-white text-accent shadow-sm border border-ink-divider' : 'text-ink-muted hover:text-ink'
             }`}
           >
             Today's Queue ({todayAppointments.length})
@@ -504,7 +596,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <button
             onClick={() => setSubTab('schedule')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              subTab === 'schedule' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
+              subTab === 'schedule' ? 'bg-white text-accent shadow-sm border border-ink-divider' : 'text-ink-muted hover:text-ink'
             }`}
           >
             Schedule Config
@@ -512,7 +604,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <button
             onClick={() => setSubTab('calendar')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              subTab === 'calendar' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
+              subTab === 'calendar' ? 'bg-white text-accent shadow-sm border border-ink-divider' : 'text-ink-muted hover:text-ink'
             }`}
           >
             All Appointments ({appointments.length})
@@ -520,7 +612,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <button
             onClick={() => setSubTab('profile')}
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-              subTab === 'profile' ? 'bg-white text-canto-teal shadow-sm border border-canto-border' : 'text-canto-secondary hover:text-canto-primary'
+              subTab === 'profile' ? 'bg-white text-accent shadow-sm border border-ink-divider' : 'text-ink-muted hover:text-ink'
             }`}
           >
             My Profile
@@ -530,57 +622,57 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       {/* Overview Stat Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-        <div className="bg-white p-4 rounded-xl border border-canto-border">
-          <div className="flex items-center justify-between text-xs text-canto-secondary">
+        <div className="bg-white p-4 rounded-xl border border-ink-divider">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
             <span>Today's Total</span>
-            <Users className="w-4 h-4 text-canto-teal" />
+            <Users className="w-4 h-4 text-accent" />
           </div>
-          <div className="text-2xl font-bold text-canto-primary mt-2">{todayAppointments.length}</div>
-          <div className="text-[11px] text-canto-secondary mt-1">Patients booked today</div>
+          <div className="text-2xl font-bold text-ink mt-2">{todayAppointments.length}</div>
+          <div className="text-[11px] text-ink-muted mt-1">Patients booked today</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-canto-border">
-          <div className="flex items-center justify-between text-xs text-canto-secondary">
+        <div className="bg-white p-4 rounded-xl border border-ink-divider">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
             <span>Waiting In Queue</span>
             <Clock className="w-4 h-4 text-amber-600" />
           </div>
           <div className="text-2xl font-bold text-amber-700 mt-2">{inQueueCount}</div>
-          <div className="text-[11px] text-canto-secondary mt-1">Ready for check-in</div>
+          <div className="text-[11px] text-ink-muted mt-1">Ready for check-in</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-canto-border">
-          <div className="flex items-center justify-between text-xs text-canto-secondary">
+        <div className="bg-white p-4 rounded-xl border border-ink-divider">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
             <span>In Consultation</span>
             <Stethoscope className="w-4 h-4 text-sky-600" />
           </div>
           <div className="text-2xl font-bold text-sky-700 mt-2">{inConsultationCount}</div>
-          <div className="text-[11px] text-canto-secondary mt-1">Currently in clinic</div>
+          <div className="text-[11px] text-ink-muted mt-1">Currently in clinic</div>
         </div>
 
-        <div className="bg-white p-4 rounded-xl border border-canto-border">
-          <div className="flex items-center justify-between text-xs text-canto-secondary">
+        <div className="bg-white p-4 rounded-xl border border-ink-divider">
+          <div className="flex items-center justify-between text-xs text-ink-muted">
             <span>Completed</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <CheckCircle2 className="w-4 h-4 text-status-successInk" />
           </div>
-          <div className="text-2xl font-bold text-emerald-700 mt-2">{completedCount}</div>
-          <div className="text-[11px] text-canto-secondary mt-1">SOAP notes documented</div>
+          <div className="text-2xl font-bold text-status-successInk mt-2">{completedCount}</div>
+          <div className="text-[11px] text-ink-muted mt-1">SOAP notes documented</div>
         </div>
       </div>
 
       {/* SUBTAB 1: Today's Patient Queue */}
       {subTab === 'queue' && (
-        <div className="bg-white rounded-2xl border border-canto-border shadow-subtle overflow-hidden">
-          <div className="p-4 border-b border-canto-border flex items-center justify-between">
+        <div className="bg-white rounded-2xl border border-ink-divider shadow-subtle overflow-hidden">
+          <div className="p-4 border-b border-ink-divider flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-canto-primary">Live In-Clinic Queue</h2>
-              <p className="text-xs text-canto-secondary">Manage consultations and update electronic health records in real-time.</p>
+              <h2 className="text-base font-bold text-ink">Live In-Clinic Queue</h2>
+              <p className="text-xs text-ink-muted">Manage consultations and update electronic health records in real-time.</p>
             </div>
-            <span className="text-xs font-mono font-medium text-canto-secondary">
+            <span className="text-xs tabular-nums font-medium text-ink-muted">
               Date: {todayStr}
             </span>
           </div>
 
-          <div className="divide-y divide-canto-border/70">
+          <div className="divide-y divide-ink-divider">
             {todayAppointments.length === 0 ? (
               <div className="p-6">
                 <DSEmptyState
@@ -591,14 +683,14 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               </div>
             ) : (
               todayAppointments.map((appt) => (
-                <div key={appt.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-canto-surface/40 transition-colors">
+                <div key={appt.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-canvas transition-colors">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-canto-soft-teal flex items-center justify-center font-bold text-canto-deep-teal text-sm">
+                    <div className="w-10 h-10 rounded-full bg-accent-soft flex items-center justify-center font-bold text-accent text-sm">
                       {appt.patient?.profile?.first_name?.[0] || 'P'}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-canto-primary">
+                        <span className="font-bold text-sm text-ink">
                           {appt.patient?.profile?.first_name || 'Patient'} {appt.patient?.profile?.last_name || ''}
                         </span>
                         <Badge
@@ -612,7 +704,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                           {appt.status.replace('_', ' ')}
                         </Badge>
                       </div>
-                      <div className="text-xs text-canto-secondary mt-0.5">
+                      <div className="text-xs text-ink-muted mt-0.5">
                         Token: #{(appt as any).queue_number || 1} &bull; Time: {(appt as any).appointment_time || (appt as any).start_time || appt.appointment_date}
                         {appt.branch?.name ? <> &bull; {appt.branch.name}</> : null} &bull; Reason: {appt.chief_complaint || 'General Checkup'}
                       </div>
@@ -647,7 +739,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                         variant="secondary"
                         size="sm"
                         onClick={() => handleOpenSOAP(appt)}
-                        icon={<Check className="w-3.5 h-3.5 text-emerald-600" />}
+                        icon={<Check className="w-3.5 h-3.5 text-status-successInk" />}
                       >
                         View Summary
                       </Button>
@@ -662,11 +754,11 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       {/* SUBTAB 2: Working Days & Shift Configuration (WITH MULTI-BRANCH INDEPENDENCE) */}
       {subTab === 'schedule' && (
-        <div className="bg-white rounded-2xl border border-canto-border p-6 shadow-subtle space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-canto-border pb-4">
+        <div className="bg-white rounded-2xl border border-ink-divider p-6 shadow-subtle space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-ink-divider pb-4">
             <div>
-              <h2 className="text-lg font-bold text-canto-primary">Branch Schedule &amp; Fee Management</h2>
-              <p className="text-xs text-canto-secondary mt-0.5">
+              <h2 className="text-lg font-bold text-ink">Branch Schedule &amp; Fee Management</h2>
+              <p className="text-xs text-ink-muted mt-0.5">
                 Configure independent working days, shifts, and consultation fees per branch. Changes save to Catalyst Data Store and reflect live on the patient booking page.
               </p>
             </div>
@@ -674,7 +766,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               href={`/${currentBranch.hospitalSlug || 'apollo-bangalore'}/${doctorSlug}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[#CCDCDA] bg-white text-xs font-semibold text-[#0D817C] hover:bg-[#E6F3F2] transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-ink-border bg-white text-xs font-semibold text-accent hover:bg-accent-soft transition-colors"
             >
               <span>Preview on Patient Page</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -693,12 +785,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <>
           {/* MULTI-BRANCH SELECTOR PILLS */}
           {branches.length > 1 ? (
-            <div className="p-4 rounded-xl bg-[#F8FAFA] border border-[#CCDCDA]">
+            <div className="p-4 rounded-xl bg-canvas border border-ink-border">
               <div className="flex items-center justify-between mb-3">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#193638]">
+                <span className="text-xs font-bold uppercase tracking-wider text-ink">
                   Select Branch to Configure:
                 </span>
-                <span className="text-xs font-semibold text-[#0D817C] bg-[#E6F3F2] px-2.5 py-0.5 rounded-full">
+                <span className="text-xs font-semibold text-accent bg-accent-soft px-2.5 py-0.5 rounded-full">
                   {branches.length} Branches Assigned to {doctor.profile?.first_name || 'Doctor'}
                 </span>
               </div>
@@ -712,31 +804,31 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                       onClick={() => handleSelectBranch(b.id)}
                       className={`p-3.5 rounded-xl border text-left transition-all flex flex-col justify-between ${
                         isSelected
-                          ? 'bg-white border-[#0D817C] ring-2 ring-[#0D817C]/20 shadow-sm'
-                          : 'bg-white border-[#E2E8F0] hover:border-[#CCDCDA]'
+                          ? 'bg-white border-accent ring-2 ring-accent shadow-sm'
+                          : 'bg-white border-ink-divider hover:border-ink-border'
                       }`}
                     >
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <span className="text-sm font-bold text-[#193638]">{b.name}</span>
+                          <span className="text-sm font-bold text-ink">{b.name}</span>
                           {isSelected ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0D817C] bg-[#E6F3F2] px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-accent bg-accent-soft px-2 py-0.5 rounded-full">
                               <CheckCircle2 className="w-3 h-3" />
                               Active Branch
                             </span>
                           ) : (
-                            <span className="text-[11px] font-medium text-[#667A7B] bg-[#F1F5F9] px-2 py-0.5 rounded-full">
+                            <span className="text-[11px] font-medium text-ink-muted bg-canvas-subtle px-2 py-0.5 rounded-full">
                               Configure
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-[#667A7B] mb-1">
+                        <div className="text-xs text-ink-muted mb-1">
                           {b.hospitalName} &bull; {b.city || 'Bengaluru'}
                         </div>
                       </div>
-                      <div className="pt-2 border-t border-[#F1F5F9] flex items-center justify-between text-xs">
-                        <span className="text-[#667A7B]">Branch Fee:</span>
-                        <strong className="text-[#193638]">₹{b.fee}</strong>
+                      <div className="pt-2 border-t border-ink-divider flex items-center justify-between text-xs">
+                        <span className="text-ink-muted">Branch Fee:</span>
+                        <strong className="text-ink">₹{b.fee}</strong>
                       </div>
                     </button>
                   );
@@ -744,43 +836,43 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               </div>
             </div>
           ) : (
-            <div className="p-3.5 rounded-xl bg-[#F8FAFA] border border-[#CCDCDA] flex items-center justify-between text-xs">
+            <div className="p-3.5 rounded-xl bg-canvas border border-ink-border flex items-center justify-between text-xs">
               <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-[#0D817C]" />
-                <span className="font-semibold text-[#193638]">{currentBranch.name}</span>
-                <span className="text-[#667A7B]">({currentBranch.hospitalName})</span>
+                <Building2 className="w-4 h-4 text-accent" />
+                <span className="font-semibold text-ink">{currentBranch.name}</span>
+                <span className="text-ink-muted">({currentBranch.hospitalName})</span>
               </div>
-              <span className="text-[#0D817C] font-semibold">Single-Branch Practice Assignment</span>
+              <span className="text-accent font-semibold">Single-Branch Practice Assignment</span>
             </div>
           )}
 
           {/* Branch Fee Input */}
-          <div className="p-4 rounded-xl bg-white border border-[#E2E8F0]">
-            <label className="text-xs font-bold text-[#193638] block mb-1">
+          <div className="p-4 rounded-xl bg-white border border-ink-divider">
+            <label className="text-xs font-bold text-ink block mb-1">
               Consultation Fee for {currentBranch.name} (₹)
             </label>
-            <p className="text-xs text-[#667A7B] mb-2">
+            <p className="text-xs text-ink-muted mb-2">
               Patients booking at this specific branch will be charged this consultation fee.
             </p>
             <div className="flex items-center gap-2 max-w-xs">
-              <span className="text-sm font-bold text-[#193638]">₹</span>
+              <span className="text-sm font-bold text-ink">₹</span>
               <input
                 type="number"
                 value={branchFee}
                 onChange={(e) => setBranchFee(Number(e.target.value))}
                 min="0"
                 step="50"
-                className="w-full px-3 py-2 bg-white border border-[#CCDCDA] rounded-xl text-sm font-bold text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+                className="w-full px-3 py-2 bg-white border border-ink-border rounded-xl text-sm font-bold text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
           </div>
 
           {/* Active Working Days for this Branch */}
-          <div className="p-4 rounded-xl bg-white border border-[#E2E8F0]">
-            <label className="text-xs font-bold text-[#193638] block mb-1">
+          <div className="p-4 rounded-xl bg-white border border-ink-divider">
+            <label className="text-xs font-bold text-ink block mb-1">
               Active Working Days for {currentBranch.name}
             </label>
-            <p className="text-xs text-[#667A7B] mb-3">
+            <p className="text-xs text-ink-muted mb-3">
               Select the days when {doctor.profile?.first_name || 'the doctor'} conducts outpatient consultations at this branch.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -796,8 +888,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                     }}
                     className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
                       isActive
-                        ? 'bg-[#0D817C] text-white border-[#0D817C] shadow-sm'
-                        : 'bg-white text-[#667A7B] border-[#CCDCDA] hover:border-[#0D817C]'
+                        ? 'bg-accent text-white border-accent shadow-sm'
+                        : 'bg-white text-ink-muted border-ink-border hover:border-accent'
                     }`}
                   >
                     {day}
@@ -810,87 +902,130 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           {/* Morning & Evening Shifts */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Morning Shift */}
-            <div className="p-4 rounded-xl bg-canto-surface border border-canto-border space-y-3">
+            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-canto-primary">Morning OPD Window</h3>
-                <span className="text-[11px] font-semibold text-[#0D817C] bg-[#E6F3F2] px-2 py-0.5 rounded-full">
+                <h3 className="text-sm font-bold text-ink">Morning OPD Window</h3>
+                <span className="text-[11px] font-semibold text-accent bg-accent-soft px-2 py-0.5 rounded-full">
                   Primary Shift
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div>
-                  <label className="text-canto-secondary block mb-1 font-medium">Start Time</label>
+                  <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
                   <input
                     type="time"
                     value={morningStart}
                     onChange={(e) => setMorningStart(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                    className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
                   />
                 </div>
                 <div>
-                  <label className="text-canto-secondary block mb-1 font-medium">End Time</label>
+                  <label className="text-ink-muted block mb-1 font-medium">End Time</label>
                   <input
                     type="time"
                     value={morningEnd}
                     onChange={(e) => setMorningEnd(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                    className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
                   />
                 </div>
               </div>
             </div>
 
-            {/* Evening Shift */}
-            <div className="p-4 rounded-xl bg-canto-surface border border-canto-border space-y-3">
+            {/* Session 2: Afternoon Shift */}
+            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-canto-primary">Evening OPD Window</h3>
+                <h3 className="text-sm font-bold text-ink">Session 2 — Afternoon OPD</h3>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hasAfternoon}
+                    onChange={(e) => setHasAfternoon(e.target.checked)}
+                    className="rounded text-accent focus:ring-accent"
+                  />
+                  <span className="text-xs text-ink font-semibold">Enable Session 2</span>
+                </label>
+              </div>
+
+              {hasAfternoon ? (
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
+                    <input
+                      type="time"
+                      value={afternoonStart}
+                      onChange={(e) => setAfternoonStart(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-ink-muted block mb-1 font-medium">End Time</label>
+                    <input
+                      type="time"
+                      value={afternoonEnd}
+                      onChange={(e) => setAfternoonEnd(e.target.value)}
+                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="py-4 text-center text-xs text-ink-icon italic">
+                  Session 2 (Afternoon OPD) is disabled for this branch.
+                </div>
+              )}
+            </div>
+
+            {/* Session 3: Evening Shift */}
+            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-ink">Session 3 — Evening OPD</h3>
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={hasEvening}
                     onChange={(e) => setHasEvening(e.target.checked)}
-                    className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                    className="rounded text-accent focus:ring-accent"
                   />
-                  <span className="text-xs text-[#193638] font-semibold">Enable Evening OPD</span>
+                  <span className="text-xs text-ink font-semibold">Enable Session 3</span>
                 </label>
               </div>
 
               {hasEvening ? (
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="text-canto-secondary block mb-1 font-medium">Start Time</label>
+                    <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
                     <input
                       type="time"
                       value={eveningStart}
                       onChange={(e) => setEveningStart(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
                     />
                   </div>
                   <div>
-                    <label className="text-canto-secondary block mb-1 font-medium">End Time</label>
+                    <label className="text-ink-muted block mb-1 font-medium">End Time</label>
                     <input
                       type="time"
                       value={eveningEnd}
                       onChange={(e) => setEveningEnd(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-canto-border rounded-lg text-sm font-medium"
+                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
                     />
                   </div>
                 </div>
               ) : (
-                <div className="py-4 text-center text-xs text-[#94A3B8] italic">
-                  Evening OPD is disabled for this branch.
+                <div className="py-4 text-center text-xs text-ink-icon italic">
+                  Session 3 (Evening OPD) is disabled for this branch.
                 </div>
               )}
             </div>
           </div>
 
           {/* Slot Interval & Update Action */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-4 border-t border-canto-border">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-4 border-t border-ink-divider">
             <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-canto-secondary">Slot Duration:</span>
+              <span className="text-xs font-semibold text-ink-muted">Slot Duration:</span>
               <select
                 value={slotDuration}
                 onChange={(e) => setSlotDuration(e.target.value)}
-                className="px-3 py-1.5 bg-white border border-[#CCDCDA] rounded-xl text-xs font-bold text-[#193638] focus:outline-none focus:ring-2 focus:ring-[#0D817C]"
+                className="px-3 py-1.5 bg-white border border-ink-border rounded-xl text-xs font-bold text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               >
                 <option value="5">5 Minutes</option>
                 <option value="10">10 Minutes</option>
@@ -919,10 +1054,10 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       {/* SUBTAB 3: Calendar View */}
       {subTab === 'calendar' && (
-        <div className="bg-white rounded-2xl border border-canto-border p-6 shadow-subtle space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-canto-border">
-            <h2 className="text-base font-bold text-canto-primary">Central Appointment Master for {doctor.profile?.first_name || 'Doctor'}</h2>
-            <span className="text-xs text-canto-secondary">Total: {appointments.length} entries</span>
+        <div className="bg-white rounded-2xl border border-ink-divider p-6 shadow-subtle space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-ink-divider">
+            <h2 className="text-base font-bold text-ink">Central Appointment Master for {doctor.profile?.first_name || 'Doctor'}</h2>
+            <span className="text-xs text-ink-muted">Total: {appointments.length} entries</span>
           </div>
 
           <div className="space-y-3">
@@ -934,12 +1069,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               />
             ) : (
               appointments.map((a) => (
-                <div key={a.id} className="p-3 rounded-lg border border-canto-border flex items-center justify-between text-xs">
+                <div key={a.id} className="p-3 rounded-lg border border-ink-divider flex items-center justify-between text-xs">
                   <div>
-                    <span className="font-semibold text-canto-primary">
+                    <span className="font-semibold text-ink">
                       {a.patient?.profile?.first_name || 'Patient'} {a.patient?.profile?.last_name || ''}
                     </span>
-                    <span className="text-canto-secondary ml-2">
+                    <span className="text-ink-muted ml-2">
                       &bull; {a.appointment_date} at {(a as any).appointment_time || (a as any).start_time || 'OPD Slot'}
                       {a.branch?.name ? ` • ${a.branch.name}` : ''}
                     </span>
@@ -971,43 +1106,43 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         >
           <div className="space-y-4">
             <div>
-              <label className="text-xs font-bold text-canto-primary block mb-1">Subjective (Patient Symptoms &amp; History)</label>
+              <label className="text-xs font-bold text-ink block mb-1">Subjective (Patient Symptoms &amp; History)</label>
               <textarea
                 value={subjective}
                 onChange={(e) => setSubjective(e.target.value)}
                 rows={2}
-                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-canto-primary block mb-1">Objective (Vitals &amp; Clinical Observations)</label>
+              <label className="text-xs font-bold text-ink block mb-1">Objective (Vitals &amp; Clinical Observations)</label>
               <textarea
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
                 rows={2}
-                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-canto-primary block mb-1">Assessment (Working Diagnosis)</label>
+              <label className="text-xs font-bold text-ink block mb-1">Assessment (Working Diagnosis)</label>
               <textarea
                 value={assessment}
                 onChange={(e) => setAssessment(e.target.value)}
                 rows={2}
-                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-canto-primary block mb-1">Plan (Rx, Investigations &amp; Follow-up)</label>
+              <label className="text-xs font-bold text-ink block mb-1">Plan (Rx, Investigations &amp; Follow-up)</label>
               <textarea
                 value={plan}
                 onChange={(e) => setPlan(e.target.value)}
                 rows={2}
-                className="w-full p-2.5 bg-canto-surface border border-canto-border rounded text-xs"
+                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-canto-border">
+            <div className="flex justify-end gap-2 pt-2 border-t border-ink-divider">
               <Button variant="secondary" size="sm" onClick={() => setSoapAppt(null)}>Cancel</Button>
               <Button variant="primary" size="sm" onClick={handleSaveSOAP}>Finalize &amp; Sign EHR</Button>
             </div>

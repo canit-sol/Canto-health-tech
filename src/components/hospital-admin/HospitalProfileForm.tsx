@@ -509,7 +509,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                 href={`/${hospitalSlug}`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl border border-ink-border bg-white hover:bg-cream-100 text-sm font-semibold text-ink inline-flex items-center gap-2 transition-colors shadow-subtle focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl border border-ink-border bg-white hover:bg-canvas text-sm font-semibold text-ink inline-flex items-center gap-2 transition-colors shadow-subtle focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <span>Open Public Page</span>
                 <ExternalLink className="w-4 h-4 text-ink-muted" aria-hidden="true" />
@@ -535,7 +535,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       {errorMsg && (
         <div
           role="alert"
-          className="mb-5 px-4 py-3 rounded-2xl bg-status-dangerBg border border-[#FECACA] text-sm text-status-dangerInk flex items-start gap-2.5"
+          className="mb-5 px-4 py-3 rounded-2xl bg-status-dangerBg border border-status-dangerBorder text-sm text-status-dangerInk flex items-start gap-2.5"
         >
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{errorMsg}</span>
@@ -555,7 +555,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                   Public Landing Slug (Read-Only)
                 </label>
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5">
-                  <div className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-cream-200/80 border border-ink-divider/70 font-mono text-sm font-semibold text-ink truncate">
+                  <div className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-canvas-subtle border border-ink-divider/70 tabular-nums text-sm font-semibold text-ink truncate">
                     /{hospitalSlug}
                   </div>
                   <span
@@ -571,7 +571,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
               {/* Lower Section: Branding & Landing Content */}
               <div className="p-5 sm:p-6 space-y-5">
                 <div>
-                  <h2 className="font-display font-semibold text-[18px] sm:text-[20px] leading-snug tracking-[-0.01em] text-ink">
+                  <h2 className="font-semibold text-[18px] sm:text-[20px] leading-snug tracking-[-0.01em] text-ink">
                     Branding &amp; Landing Content
                   </h2>
                   <p className="text-sm text-ink-muted mt-1 leading-relaxed">
@@ -743,7 +743,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
               title="Publishing"
               subtitle="Unpublished hospitals show a Coming Soon page on all public links."
               headerRight={
-                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none min-h-[40px] px-3 rounded-xl border border-ink-divider bg-cream-50">
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none min-h-[40px] px-3 rounded-xl border border-ink-divider bg-white">
                   <input
                     type="checkbox"
                     checked={isPublished}
@@ -757,7 +757,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                 </label>
               }
             >
-              <div className="p-4 rounded-xl bg-cream-50 border border-ink-divider space-y-2.5">
+              <div className="p-4 rounded-xl bg-white border border-ink-divider space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-muted">
                   Publish Readiness Checklist
                 </p>
@@ -818,7 +818,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                 {securityError && (
                   <div
                     role="alert"
-                    className="px-3.5 py-2.5 rounded-xl bg-status-dangerBg border border-[#FECACA] text-sm text-status-dangerInk flex items-start gap-2"
+                    className="px-3.5 py-2.5 rounded-xl bg-status-dangerBg border border-status-dangerBorder text-sm text-status-dangerInk flex items-start gap-2"
                   >
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{securityError}</span>
@@ -826,19 +826,19 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                 )}
 
                 {securitySuccess && (
-                  <div className="px-3.5 py-2.5 rounded-xl bg-status-successBg border border-[#86EFAC] text-sm text-status-successInk flex items-start gap-2">
+                  <div className="px-3.5 py-2.5 rounded-xl bg-status-successBg border border-status-successBorder text-sm text-status-successInk flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                     <span>{securitySuccess}</span>
                   </div>
                 )}
 
                 {generatedResetUrl && (
-                  <div className="p-3.5 rounded-xl bg-cream-50 border border-ink-divider space-y-2 text-xs">
+                  <div className="p-3.5 rounded-xl bg-white border border-ink-divider space-y-2 text-xs">
                     <p className="font-semibold text-ink">
                       24-Hour Password Reset Link Generated:
                     </p>
                     <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                      <code className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-ink-divider rounded-lg text-xs font-mono text-ink truncate">
+                      <code className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-ink-divider rounded-lg text-xs tabular-nums text-ink truncate">
                         {generatedResetUrl}
                       </code>
                       <button
@@ -851,7 +851,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                             message: generatedResetUrl,
                           });
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-white border border-ink-divider hover:bg-cream-100 font-semibold text-ink inline-flex items-center gap-1.5 shrink-0"
+                        className="px-3 py-1.5 rounded-xl bg-white border border-ink-divider hover:bg-canvas font-semibold text-ink inline-flex items-center gap-1.5 shrink-0"
                       >
                         <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Copy</span>

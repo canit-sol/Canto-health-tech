@@ -38,7 +38,7 @@ export const DSListRow: React.FC<DSListRowProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-cream-50/90 transition-colors ${
+      className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-white transition-colors ${
         onClick ? 'cursor-pointer' : ''
       } ${className}`}
     >

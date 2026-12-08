@@ -19,11 +19,11 @@ export const PatientNotFound404: React.FC<PatientNotFound404Props> = ({
   const displayPath = missingPath || (searchedSlug ? `/${searchedSlug}` : undefined);
 
   return (
-    <div className="min-h-screen bg-cream flex items-center justify-center px-4 py-12 font-sans text-ink">
+    <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-12 font-sans text-ink">
       <main className="max-w-[480px] w-full">
         <DSCard surface="white" padding="lg" className="text-center">
           <div
-            className="w-12 h-12 bg-cream-50 border border-ink-divider rounded-xl flex items-center justify-center mx-auto mb-4 text-ink-muted"
+            className="w-12 h-12 bg-white border border-ink-divider rounded-xl flex items-center justify-center mx-auto mb-4 text-ink-muted"
             aria-hidden="true"
           >
             <Building2 className="w-5 h-5" />
@@ -33,7 +33,7 @@ export const PatientNotFound404: React.FC<PatientNotFound404Props> = ({
             <DSBadge variant="neutral" size="sm">404 Not Found</DSBadge>
           </div>
 
-          <h1 className="font-display font-semibold text-ds-h1 text-ink tracking-[-0.02em] mb-2 break-words">
+          <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] mb-2 break-words">
             {title}
           </h1>
 
@@ -42,7 +42,7 @@ export const PatientNotFound404: React.FC<PatientNotFound404Props> = ({
           </p>
 
           {displayPath && (
-            <div className="bg-cream-50 border border-ink-divider rounded-xl px-3.5 py-2 text-xs text-ink-muted font-mono mb-5 break-all">
+            <div className="bg-white border border-ink-divider rounded-xl px-3.5 py-2 text-xs text-ink-muted tabular-nums mb-5 break-all">
               {displayPath}
             </div>
           )}

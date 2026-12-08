@@ -1546,7 +1546,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
   // Icon Resolver Helper for Departments
   const renderDeptIcon = (iconName: string) => {
-    const iconClass = "w-4 h-4 text-[#0D817C]";
+    const iconClass = "w-4 h-4 text-accent";
     switch (iconName?.toLowerCase()) {
       case 'heart':
       case 'heartpulse':
@@ -1680,12 +1680,12 @@ export const HospitalAdminDashboard: React.FC = () => {
   // Unauthenticated State
   if (!session) {
     return (
-      <div className="min-h-screen bg-cream flex items-center justify-center font-sans p-4">
+      <div className="min-h-screen bg-canvas flex items-center justify-center font-sans p-4">
         <div className="max-w-md w-full bg-white border border-ink-divider rounded-[16px] p-8 shadow-card text-center space-y-4">
           <div className="w-12 h-12 bg-accent/10 text-accent rounded-xl flex items-center justify-center mx-auto">
             <Lock className="w-6 h-6" />
           </div>
-          <h2 className="font-display text-lg font-semibold text-ink">Authentication Required</h2>
+          <h2 className="text-lg font-semibold text-ink">Authentication Required</h2>
           <p className="text-sm text-ink-muted">Please sign in to access your hospital administration workspace.</p>
           <DSButton
             variant="primary"
@@ -1710,7 +1710,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
   const superAdminInspectionBanner =
     session.is_superadmin_access || dashboardData?.is_superadmin_access ? (
-      <div className="bg-amber-50 border-b border-amber-200 px-4 sm:px-6 py-2 text-xs text-amber-900">
+      <div className="bg-status-warningBg border-b border-amber-200 px-4 sm:px-6 py-2 text-xs text-amber-900">
         <div className="max-w-[1200px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
@@ -1799,7 +1799,7 @@ export const HospitalAdminDashboard: React.FC = () => {
         )}
 
         {loadError && dashboardData && (
-          <div className="mb-6 p-3 bg-amber-50/80 border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
+          <div className="mb-6 p-3 bg-status-warningBg border border-amber-200 rounded-xl flex flex-wrap items-center justify-between gap-3 shadow-xs">
             <div className="flex items-center gap-2.5 text-xs text-amber-900 font-medium">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>{loadError}</span>
@@ -1807,13 +1807,13 @@ export const HospitalAdminDashboard: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 onClick={fetchDashboardData}
-                className="text-xs font-bold text-teal-700 hover:text-teal-800 hover:underline whitespace-nowrap"
+                className="text-xs font-bold text-accent hover:text-accent-hover hover:underline whitespace-nowrap"
               >
                 Retry
               </button>
               <button
                 onClick={() => setLoadError('')}
-                className="p-1 hover:bg-amber-100 rounded-md text-amber-600 transition-colors"
+                className="p-1 hover:bg-status-warningBg rounded-md text-amber-600 transition-colors"
                 title="Dismiss"
               >
                 <X className="w-3.5 h-3.5" />
@@ -1831,94 +1831,94 @@ export const HospitalAdminDashboard: React.FC = () => {
           <div className="space-y-6">
             {/* KPI Cards Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
-                <div className="flex items-center justify-between text-[#667A7B]">
+              <div className="p-5 bg-white border border-ink-divider rounded-2xl shadow-xs">
+                <div className="flex items-center justify-between text-ink-muted">
                   <span className="text-[11px] font-bold uppercase tracking-wider block">
                     Total Appointments
                   </span>
-                  <Calendar className="w-4 h-4 text-[#0D817C]" />
+                  <Calendar className="w-4 h-4 text-accent" />
                 </div>
-                <span className="text-2xl font-bold text-[#193638] mt-2 block">
+                <span className="text-2xl font-bold text-ink mt-2 block">
                   {appointments.length}
                 </span>
-                <span className="text-xs text-[#0D817C] font-semibold mt-1 inline-flex items-center gap-1">
+                <span className="text-xs text-accent font-semibold mt-1 inline-flex items-center gap-1">
                   <span>Hospital patient queue</span>
                 </span>
               </div>
 
-              <div className="p-5 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
-                <div className="flex items-center justify-between text-[#667A7B]">
+              <div className="p-5 bg-white border border-ink-divider rounded-2xl shadow-xs">
+                <div className="flex items-center justify-between text-ink-muted">
                   <span className="text-[11px] font-bold uppercase tracking-wider block">
                     Booked Visits
                   </span>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <CheckCircle2 className="w-4 h-4 text-status-successInk" />
                 </div>
-                <span className="text-2xl font-bold text-[#193638] mt-2 block">
+                <span className="text-2xl font-bold text-ink mt-2 block">
                   {appointments.filter(a => (a.status || 'booked').toLowerCase() === 'booked').length}
                 </span>
-                <span className="text-xs text-emerald-700 font-semibold mt-1 block">
+                <span className="text-xs text-status-successInk font-semibold mt-1 block">
                   Active booked slots
                 </span>
               </div>
 
-              <div className="p-5 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
-                <div className="flex items-center justify-between text-[#667A7B]">
+              <div className="p-5 bg-white border border-ink-divider rounded-2xl shadow-xs">
+                <div className="flex items-center justify-between text-ink-muted">
                   <span className="text-[11px] font-bold uppercase tracking-wider block">
                     Active Doctors
                   </span>
-                  <Users className="w-4 h-4 text-[#0D817C]" />
+                  <Users className="w-4 h-4 text-accent" />
                 </div>
-                <span className="text-2xl font-bold text-[#193638] mt-2 block">
+                <span className="text-2xl font-bold text-ink mt-2 block">
                   {doctors.length}
                 </span>
-                <span className="text-xs text-[#667A7B] mt-1 block">
+                <span className="text-xs text-ink-muted mt-1 block">
                   Board-certified specialists
                 </span>
               </div>
 
-              <div className="p-5 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs">
-                <div className="flex items-center justify-between text-[#667A7B]">
+              <div className="p-5 bg-white border border-ink-divider rounded-2xl shadow-xs">
+                <div className="flex items-center justify-between text-ink-muted">
                   <span className="text-[11px] font-bold uppercase tracking-wider block">
                     Hospital Branches
                   </span>
-                  <Building2 className="w-4 h-4 text-[#0D817C]" />
+                  <Building2 className="w-4 h-4 text-accent" />
                 </div>
-                <span className="text-2xl font-bold text-[#193638] mt-2 block">
+                <span className="text-2xl font-bold text-ink mt-2 block">
                   {branches.length}
                 </span>
-                <span className="text-xs text-[#667A7B] mt-1 block">
+                <span className="text-xs text-ink-muted mt-1 block">
                   Configured care hubs
                 </span>
               </div>
             </div>
 
             {/* Quick Public Link Card */}
-            <div className="p-6 bg-white border border-[#E2E8F0] rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="p-6 bg-white border border-ink-divider rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
-                <h3 className="text-base font-bold text-[#193638]">
+                <h3 className="text-base font-bold text-ink">
                   Public Patient Booking Page
                 </h3>
-                <p className="text-xs text-[#667A7B] mt-1">
+                <p className="text-xs text-ink-muted mt-1">
                   Patients can book appointments with doctors practicing at your hospital via the public portal:
                 </p>
                 <div className="mt-2 inline-flex flex-wrap items-center gap-2">
-                  <div className="text-xs font-mono text-[#0D817C] bg-[#F8FAFA] px-3 py-1.5 rounded-lg border border-[#E2E8F0]">
+                  <div className="text-xs tabular-nums text-accent bg-canvas px-3 py-1.5 rounded-lg border border-ink-divider">
                     /{currentHospital.slug || ''}
                   </div>
                   {currentHospital.slug && (
                     <button
                       type="button"
                       onClick={() => handleCopyBookingLink(`/${currentHospital.slug}`, 'Hospital Booking Link')}
-                      className="px-3 py-1.5 bg-[#F8FAFA] hover:bg-[#E6F3F2] border border-[#CCDCDA] text-[#193638] text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="px-3 py-1.5 bg-canvas hover:bg-accent-soft border border-ink-border text-ink text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                     >
                       {copiedLink === `/${currentHospital.slug}` ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span className="text-emerald-700">Copied</span>
+                          <Check className="w-3.5 h-3.5 text-status-successInk shrink-0" />
+                          <span className="text-status-successInk">Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="w-3.5 h-3.5 text-[#0D817C] shrink-0" />
+                          <Copy className="w-3.5 h-3.5 text-accent shrink-0" />
                           <span>Copy Link</span>
                         </>
                       )}
@@ -1930,7 +1930,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 href={`/${currentHospital.slug || ''}`}
                 target="_blank"
                 rel="noreferrer"
-                className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 whitespace-nowrap self-start md:self-auto transition-colors shadow-xs"
+                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 whitespace-nowrap self-start md:self-auto transition-colors shadow-xs"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 <span>Open Patient Portal</span>
@@ -1938,28 +1938,28 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             {/* Recent Appointments Preview */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
-              <div className="p-5 border-b border-[#E2E8F0] flex items-center justify-between">
+            <div className="bg-white border border-ink-divider rounded-2xl overflow-hidden shadow-xs">
+              <div className="p-5 border-b border-ink-divider flex items-center justify-between">
                 <div>
-                  <h3 className="text-sm font-bold text-[#193638]">Recent Appointments</h3>
-                  <p className="text-xs text-[#667A7B]">Authoritative patient appointments for {currentHospital.name}</p>
+                  <h3 className="text-sm font-bold text-ink">Recent Appointments</h3>
+                  <p className="text-xs text-ink-muted">Authoritative patient appointments for {currentHospital.name}</p>
                 </div>
                 <button
                   onClick={() => handleTabChange('appointments')}
-                  className="text-xs font-semibold text-[#0D817C] hover:underline inline-flex items-center gap-1"
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
                 >
                   <span>View All ({appointments.length})</span>
                   <ArrowRight className="w-3 h-3 shrink-0" />
                 </button>
               </div>
               {appointments.length === 0 ? (
-                <div className="p-8 text-center text-xs text-[#667A7B]">
+                <div className="p-8 text-center text-xs text-ink-muted">
                   No patient appointments registered yet for this hospital tenant.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAFA] border-b border-[#E2E8F0] text-[#667A7B] uppercase font-bold text-[10px] tracking-wider">
+                    <thead className="bg-canvas border-b border-ink-divider text-ink-muted uppercase font-bold text-[10px] tracking-wider">
                       <tr>
                         <th className="py-3 px-4">Booking Ref</th>
                         <th className="py-3 px-4">Patient</th>
@@ -1969,23 +1969,23 @@ export const HospitalAdminDashboard: React.FC = () => {
                         <th className="py-3 px-4">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-ink-divider">
                       {appointments.slice(0, 6).map((a: any) => (
-                        <tr key={a.ROWID || a.id} className="hover:bg-[#F8FAFA] transition-colors">
-                          <td className="py-3 px-4 font-mono font-bold text-[#0D817C]">
+                        <tr key={a.ROWID || a.id} className="hover:bg-canvas transition-colors">
+                          <td className="py-3 px-4 tabular-nums font-bold text-accent">
                             {a.booking_reference || `APT-${a.ROWID || a.id}`}
                           </td>
-                          <td className="py-3 px-4 font-semibold text-[#193638]">
+                          <td className="py-3 px-4 font-semibold text-ink">
                             {a.patient?.name || a.patient_name || 'Patient'}
                           </td>
-                          <td className="py-3 px-4 text-[#193638]">
+                          <td className="py-3 px-4 text-ink">
                             <span className="font-medium block">{a.doctor?.name || 'Dr. Specialist'}</span>
-                            <span className="text-[11px] text-[#667A7B]">{a.doctor?.speciality || 'General Medicine'}</span>
+                            <span className="text-[11px] text-ink-muted">{a.doctor?.speciality || 'General Medicine'}</span>
                           </td>
-                          <td className="py-3 px-4 text-[#667A7B]">
+                          <td className="py-3 px-4 text-ink-muted">
                             {a.branch?.name || a.branch_name || '—'}
                           </td>
-                          <td className="py-3 px-4 text-[#667A7B]">
+                          <td className="py-3 px-4 text-ink-muted">
                             {a.appointment_date} &bull; {a.start_time}
                           </td>
                           <td className="py-3 px-4">
@@ -1994,7 +1994,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 ? 'bg-blue-50 text-blue-700 border border-blue-200'
                                 : a.status === 'cancelled'
                                 ? 'bg-red-50 text-red-700 border border-red-200'
-                                : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-status-successBg text-status-successInk border border-status-successBorder'
                             }`}>
                               {a.status || 'booked'}
                             </span>
@@ -2051,17 +2051,17 @@ export const HospitalAdminDashboard: React.FC = () => {
             />
 
             {/* Multi-Filter Bar Container */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-3 shadow-xs">
+            <div className="bg-white border border-ink-divider rounded-2xl p-3 shadow-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 text-xs">
                 {/* Search Input */}
                 <div className="relative sm:col-span-2 lg:col-span-2">
-                  <Search className="w-3.5 h-3.5 text-[#667A7B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
                     value={apptSearch}
                     onChange={(e) => setApptSearch(e.target.value)}
                     placeholder="Search name, phone, ref..."
-                    className="w-full pl-9 pr-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C] placeholder:text-[#667A7B]"
+                    className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent placeholder:text-ink-muted"
                   />
                 </div>
 
@@ -2070,7 +2070,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={apptBranchFilter}
                     onChange={(e) => setApptBranchFilter(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                    className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Branches</option>
                     {branches.map((b: any) => (
@@ -2086,7 +2086,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={apptDoctorFilter}
                     onChange={(e) => setApptDoctorFilter(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                    className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Doctors</option>
                     {doctors.map((d: any) => (
@@ -2102,7 +2102,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={apptStatusFilter}
                     onChange={(e) => setApptStatusFilter(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                    className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Statuses</option>
                     <option value="booked">Booked</option>
@@ -2117,7 +2117,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={apptSheetsFilter}
                     onChange={(e) => setApptSheetsFilter(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                    className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Sheets Sync</option>
                     <option value="synced">Synced</option>
@@ -2131,7 +2131,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={apptWhatsAppFilter}
                     onChange={(e) => setApptWhatsAppFilter(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                    className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All WhatsApp</option>
                     <option value="sent">Sent</option>
@@ -2143,19 +2143,19 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             {/* Appointments Data Table */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
+            <div className="bg-white border border-ink-divider rounded-2xl overflow-hidden shadow-xs">
               {filteredAppointments.length === 0 ? (
                 <div className="p-12 text-center space-y-2">
-                  <Calendar className="w-8 h-8 text-[#CCDCDA] mx-auto" />
-                  <p className="text-sm font-semibold text-[#193638]">No Appointments Found</p>
-                  <p className="text-xs text-[#667A7B]">
+                  <Calendar className="w-8 h-8 text-ink-icon mx-auto" />
+                  <p className="text-sm font-semibold text-ink">No Appointments Found</p>
+                  <p className="text-xs text-ink-muted">
                     No appointments match your active filter criteria. Clear filters or change selection.
                   </p>
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="bg-[#F8FAFA] border-b border-[#E2E8F0] text-[#667A7B] uppercase font-bold text-[10px] tracking-wider">
+                    <thead className="bg-canvas border-b border-ink-divider text-ink-muted uppercase font-bold text-[10px] tracking-wider">
                       <tr>
                         <th className="py-3 px-4">TOKEN &amp; ID</th>
                         <th className="py-3 px-4">PATIENT INFORMATION</th>
@@ -2169,7 +2169,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         <th className="py-3 px-4 text-center">ACTIONS</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[#E2E8F0]">
+                    <tbody className="divide-y divide-ink-divider">
                       {filteredAppointments.map((a: any, idx: number) => {
                         const token = idx + 1;
                         const ref = a.booking_reference || `APT-${a.ROWID || a.id}`;
@@ -2182,46 +2182,46 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const status = (a.status || 'booked').toLowerCase();
 
                         return (
-                          <tr key={a.ROWID || a.id} className="hover:bg-[#F8FAFA] transition-colors">
+                          <tr key={a.ROWID || a.id} className="hover:bg-canvas transition-colors">
                             {/* 1. Token & ID */}
-                            <td className="py-3.5 px-4 font-mono">
-                              <span className="font-bold text-[#193638] text-xs block">#{token}</span>
-                              <span className="text-[10px] text-[#667A7B] font-medium">{ref}</span>
+                            <td className="py-3.5 px-4 tabular-nums whitespace-nowrap">
+                              <span className="font-semibold text-ink text-xs block">#{token}</span>
+                              <span className="text-[11px] text-ink-muted font-medium whitespace-nowrap">{ref}</span>
                             </td>
 
                             {/* 2. Patient Info */}
                             <td className="py-3.5 px-4">
-                              <span className="font-bold text-[#193638] block">{pName}</span>
-                              <span className="text-[11px] text-[#667A7B] block">
+                              <span className="font-bold text-ink block">{pName}</span>
+                              <span className="text-[11px] text-ink-muted block">
                                 {a.patient?.gender || 'Patient'}
                               </span>
-                              <span className="text-[11px] font-mono text-[#0D817C]">{pPhone}</span>
+                              <span className="text-[11px] tabular-nums text-accent">{pPhone}</span>
                             </td>
 
                             {/* 3. Doctor & Department */}
                             <td className="py-3.5 px-4">
-                              <span className="font-semibold text-[#193638] block">{docName}</span>
-                              <span className="text-[11px] text-[#0D817C] font-medium">{dept}</span>
+                              <span className="font-semibold text-ink block">{docName}</span>
+                              <span className="text-[11px] text-accent font-medium">{dept}</span>
                             </td>
 
                             {/* 4. Branch */}
                             <td className="py-3.5 px-4">
-                              <span className="font-medium text-[#193638] block">{branch}</span>
-                              <span className="text-[10px] text-[#667A7B] block">Branch Clinic</span>
+                              <span className="font-medium text-ink block">{branch}</span>
+                              <span className="text-[10px] text-ink-muted block">Branch Clinic</span>
                             </td>
 
                             {/* 5. Scheduled Slot */}
                             <td className="py-3.5 px-4">
-                              <span className="font-medium text-[#193638] block">
+                              <span className="font-medium text-ink block">
                                 {a.appointment_date || 'Today'}
                               </span>
-                              <span className="text-[11px] text-[#667A7B]">
+                              <span className="text-[11px] text-ink-muted">
                                 {a.start_time || '10:00 AM'}
                               </span>
                             </td>
 
                             {/* 6. Fee */}
-                            <td className="py-3.5 px-4 font-semibold text-[#193638]">
+                            <td className="py-3.5 px-4 font-semibold text-ink">
                               ₹{fee}
                             </td>
 
@@ -2235,7 +2235,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                     ? 'bg-blue-50 text-blue-700 border-blue-200'
                                     : status === 'cancelled'
                                     ? 'bg-red-50 text-red-700 border-red-200'
-                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                    : 'bg-status-successBg text-status-successInk border-status-successBorder'
                                 }`}
                               >
                                 <option value="booked">Booked</option>
@@ -2248,7 +2248,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                             {/* 8. Sheets Sync Badge & Retry */}
                             <td className="py-3.5 px-4">
                               {a.sheets_sync_status === 'synced' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-2 py-0.5 rounded-full">
                                   <Check className="w-3 h-3" />
                                   <span>Synced</span>
                                 </span>
@@ -2268,7 +2268,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                             {/* 9. WhatsApp Status */}
                             <td className="py-3.5 px-4">
                               {a.whatsapp_status === 'sent' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-2 py-0.5 rounded-full">
                                   <Check className="w-3 h-3" />
                                   <span>Sent</span>
                                 </span>
@@ -2276,7 +2276,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleSendWhatsApp(a.ROWID || a.id)}
-                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-full transition-colors"
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 bg-status-warningBg hover:bg-status-warningBg border border-amber-200 px-2 py-0.5 rounded-full transition-colors"
                                   title="Click to dispatch WhatsApp confirmation"
                                 >
                                   <Clock className="w-3 h-3 shrink-0" />
@@ -2286,7 +2286,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleSendWhatsApp(a.ROWID || a.id)}
-                                  className="px-2 py-0.5 text-[11px] font-semibold bg-white border border-[#CCDCDA] hover:bg-[#E6F3F2] text-[#0D817C] rounded-md transition-colors"
+                                  className="px-2 py-0.5 text-[11px] font-semibold bg-white border border-ink-border hover:bg-accent-soft text-accent rounded-md transition-colors"
                                 >
                                   Send
                                 </button>
@@ -2298,7 +2298,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => setSelectedApptDetails(a)}
-                                className="px-2.5 py-1 text-xs font-semibold text-[#0D817C] hover:text-[#0B6E6A] hover:bg-[#E6F3F2] border border-[#CCDCDA] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                                className="px-2.5 py-1 text-xs font-semibold text-accent hover:text-accent-hover hover:bg-accent-soft border border-ink-border rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
                               >
                                 <Eye className="w-3.5 h-3.5 shrink-0" />
                                 <span>Details</span>
@@ -2352,15 +2352,15 @@ export const HospitalAdminDashboard: React.FC = () => {
             />
 
             {/* Search & Department Filter Bar */}
-            <div className="bg-white border border-[#E2E8F0] rounded-2xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="bg-white border border-ink-divider rounded-2xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
-                <Search className="w-3.5 h-3.5 text-[#667A7B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={doctorSearch}
                   onChange={(e) => setDoctorSearch(e.target.value)}
                   placeholder="Search by doctor name, designation, qualification..."
-                  className="w-full pl-9 pr-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                  className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                 />
               </div>
 
@@ -2368,7 +2368,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <select
                   value={doctorDeptFilter}
                   onChange={(e) => setDoctorDeptFilter(e.target.value)}
-                  className="px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:outline-none focus:ring-1 focus:ring-[#0D817C]"
+                  className="px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                 >
                   <option value="all">All Departments ({departments.length})</option>
                   {departments.map((dept: any) => (
@@ -2378,7 +2378,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   ))}
                 </select>
 
-                <span className="text-xs font-semibold text-[#667A7B] whitespace-nowrap">
+                <span className="text-xs font-semibold text-ink-muted whitespace-nowrap">
                   Showing {filteredDoctors.length} doctors
                 </span>
               </div>
@@ -2386,16 +2386,16 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Doctor Cards Grid (3 Columns) */}
             {filteredDoctors.length === 0 ? (
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-12 text-center space-y-3 shadow-xs">
-                <Users className="w-8 h-8 text-[#CCDCDA] mx-auto" />
-                <h3 className="text-sm font-bold text-[#193638]">No Doctors Assigned Yet</h3>
-                <p className="text-xs text-[#667A7B] max-w-sm mx-auto">
+              <div className="bg-white border border-ink-divider rounded-2xl p-12 text-center space-y-3 shadow-xs">
+                <Users className="w-8 h-8 text-ink-icon mx-auto" />
+                <h3 className="text-sm font-bold text-ink">No Doctors Assigned Yet</h3>
+                <p className="text-xs text-ink-muted max-w-sm mx-auto">
                   This hospital tenant does not have clinicians assigned to its roster yet. Add your first specialist doctor.
                 </p>
                 <button
                   type="button"
                   onClick={() => setIsAddDoctorOpen(true)}
-                  className="px-4 py-2 bg-[#0D817C] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2"
+                  className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>+ Add New Specialist Doctor</span>
@@ -2431,7 +2431,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   return (
                     <div
                       key={doc.ROWID || doc.id}
-                      className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-4 hover:border-[#0D817C] transition-colors"
+                      className="bg-white border border-ink-divider rounded-[16px] p-5 shadow-card flex flex-col justify-between space-y-4 hover:border-ink-border transition-colors"
                     >
                       {/* Top Info */}
                       <div>
@@ -2441,77 +2441,77 @@ export const HospitalAdminDashboard: React.FC = () => {
                               <img
                                 src={avatar}
                                 alt={name}
-                                className="w-12 h-12 rounded-xl object-cover border border-[#CCDCDA] shrink-0"
+                                className="w-12 h-12 rounded-xl object-cover border border-ink-divider shrink-0"
                               />
                             ) : (
-                              <div className="w-12 h-12 rounded-xl bg-[#E6F3F2] border border-[#CCDCDA] flex items-center justify-center font-bold text-[#0D817C] text-sm shrink-0">
+                              <div className="w-12 h-12 rounded-xl bg-accent-soft border border-accent-border flex items-center justify-center font-semibold text-accent text-sm shrink-0">
                                 {docInitials}
                               </div>
                             )}
                             <div>
-                              <h3 className="text-sm font-bold text-[#193638] leading-tight">{name}</h3>
-                              <p className="text-[11px] font-semibold text-[#0D817C] mt-0.5">{designation}</p>
-                              <p className="text-[11px] text-[#667A7B] leading-snug mt-0.5">
+                              <h3 className="text-[18px] font-semibold text-ink leading-[1.25] tracking-[-0.01em]">{name}</h3>
+                              <p className="text-xs font-medium text-accent mt-0.5">{designation}</p>
+                              <p className="text-xs text-ink-muted leading-snug mt-0.5">
                                 {qual} &bull; {exp}+ Yrs
                               </p>
                             </div>
                           </div>
 
-                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold rounded-full border border-emerald-200 shrink-0">
+                          <span className="px-2.5 py-0.5 bg-status-successBg text-status-successInk text-[11px] font-semibold rounded-full border border-status-successBorder shrink-0">
                             Active
                           </span>
                         </div>
 
                         {/* Specialities Badges */}
-                        <div className="mt-3 flex flex-wrap gap-1">
-                          <span className="px-2 py-0.5 bg-[#E6F3F2] text-[#0D817C] text-[10px] font-bold rounded-md">
+                        <div className="mt-3 flex flex-wrap gap-1.5">
+                          <span className="px-2.5 py-0.5 bg-accent-soft text-accent border border-accent-border text-[11px] font-semibold rounded-full">
                             {spec}
                           </span>
                           {additionalSpecs.map((s, sIdx) => (
-                            <span key={sIdx} className="px-1.5 py-0.5 bg-[#F8FAFA] text-[#667A7B] border border-[#CCDCDA] text-[9px] font-medium rounded-md">
+                            <span key={sIdx} className="px-2 py-0.5 bg-canvas text-ink-muted border border-ink-divider text-[11px] font-medium rounded-full">
                               {s}
                             </span>
                           ))}
                         </div>
 
                         {/* Fee & Duration */}
-                        <div className="mt-3 text-xs text-[#667A7B] font-semibold flex items-center justify-between">
-                          <span className="text-[#193638] font-bold">₹{fee} <span className="font-normal text-[11px] text-[#667A7B]">/ consultation</span></span>
-                          <span className="text-[11px] text-[#667A7B]">{slotDuration} min slots</span>
+                        <div className="mt-3 text-sm text-ink-muted font-medium flex items-center justify-between">
+                          <span className="text-ink font-semibold">₹{fee} <span className="font-normal text-xs text-ink-muted">/ consultation</span></span>
+                          <span className="text-xs text-ink-muted">{slotDuration} min slots</span>
                         </div>
 
                         {/* Practice Days */}
-                        <div className="mt-3.5 p-3 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl space-y-1.5">
-                          <span className="text-[10px] font-bold text-[#667A7B] tracking-wider uppercase inline-flex items-center gap-1.5 block">
-                            <Calendar className="w-3 h-3 text-[#667A7B]" />
+                        <div className="mt-3.5 p-3 bg-canvas border border-ink-divider rounded-xl space-y-1.5">
+                          <span className="text-[11px] font-semibold text-ink-muted tracking-wider uppercase inline-flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-ink-icon" />
                             <span>Practice Schedule</span>
                           </span>
-                          <div className="flex flex-wrap gap-1">
+                          <div className="flex flex-wrap gap-1.5">
                             {days.map((d: string) => (
                               <span
                                 key={d}
-                                className="px-2 py-0.5 bg-white border border-[#CCDCDA] text-[10px] font-bold text-[#193638] rounded-md shadow-2xs"
+                                className="px-2 py-0.5 bg-white border border-ink-divider text-[11px] font-semibold text-ink rounded-md"
                               >
                                 {d}
                               </span>
                             ))}
                           </div>
-                          <div className="text-[11px] text-[#526667] pt-1">
+                          <div className="text-xs text-ink-body pt-1">
                             {slotTiming}
                           </div>
                         </div>
 
                         {/* Branches */}
-                        <div className="mt-3 space-y-1">
-                          <span className="text-[10px] font-bold text-[#667A7B] tracking-wider uppercase inline-flex items-center gap-1.5 block">
-                            <Building2 className="w-3 h-3 text-[#667A7B]" />
+                        <div className="mt-3 space-y-1.5">
+                          <span className="text-[11px] font-semibold text-ink-muted tracking-wider uppercase inline-flex items-center gap-1.5">
+                            <Building2 className="w-3.5 h-3.5 text-ink-icon" />
                             <span>Assigned Branches</span>
                           </span>
-                          <div className="flex flex-wrap gap-1">
+                          <div className="flex flex-wrap gap-1.5">
                             {branchNames.map((c: string, cIdx: number) => (
                               <span
                                 key={cIdx}
-                                className="px-2 py-0.5 bg-[#E6F3F2] text-[#0D817C] text-[10px] font-semibold rounded-md"
+                                className="px-2.5 py-0.5 bg-accent-soft text-accent border border-accent-border text-[11px] font-semibold rounded-full"
                               >
                                 {c}
                               </span>
@@ -2520,12 +2520,12 @@ export const HospitalAdminDashboard: React.FC = () => {
                         </div>
 
                         {docBookingUrl && (
-                          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                          <div className="mt-3 pt-2.5 border-t border-ink-divider flex items-center justify-between gap-2">
                             <a
                               href={docBookingUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-[11px] font-mono text-[#0D817C] hover:underline truncate inline-flex items-center gap-1 min-w-0"
+                              className="text-xs tabular-nums text-accent hover:underline truncate inline-flex items-center gap-1 min-w-0"
                               title={docBookingUrl}
                             >
                               <span className="truncate">{docBookingUrl}</span>
@@ -2534,16 +2534,16 @@ export const HospitalAdminDashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleCopyBookingLink(docBookingUrl, 'Doctor Booking Link')}
-                              className="px-2 py-1 bg-[#F8FAFA] hover:bg-[#E6F3F2] border border-[#CCDCDA] text-[#193638] text-[11px] font-semibold rounded-md inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
+                              className="px-2.5 py-1 bg-canvas hover:bg-accent-soft border border-ink-border text-ink text-xs font-semibold rounded-lg inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap"
                             >
                               {copiedLink === docBookingUrl ? (
                                 <>
-                                  <Check className="w-3 h-3 text-emerald-600 shrink-0" />
-                                  <span className="text-emerald-700">Copied</span>
+                                  <Check className="w-3 h-3 text-status-successInk shrink-0" />
+                                  <span className="text-status-successInk">Copied</span>
                                 </>
                               ) : (
                                 <>
-                                  <Copy className="w-3 h-3 text-[#0D817C] shrink-0" />
+                                  <Copy className="w-3 h-3 text-ink-icon shrink-0" />
                                   <span>Copy</span>
                                 </>
                               )}
@@ -2553,14 +2553,14 @@ export const HospitalAdminDashboard: React.FC = () => {
                       </div>
 
                       {/* Bottom Action Buttons */}
-                      <div className="space-y-2 pt-3 border-t border-[#E2E8F0]">
+                      <div className="space-y-2 pt-3 border-t border-ink-divider">
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
                             onClick={() => setViewingDoctor(doc)}
-                            className="flex-1 py-1.5 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                            className="flex-1 py-2 bg-white hover:bg-canvas border border-ink-border text-xs font-semibold text-ink rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                           >
-                            <Eye className="w-3.5 h-3.5 text-[#0D817C] shrink-0" />
+                            <Eye className="w-3.5 h-3.5 text-ink-icon shrink-0" />
                             <span>View Profile</span>
                           </button>
 
@@ -2575,9 +2575,9 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 openEditDoctorProfileModal(doc);
                               }
                             }}
-                            className="flex-1 py-1.5 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                            className="flex-1 py-2 bg-white hover:bg-canvas border border-ink-border text-xs font-semibold text-ink rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                           >
-                            <Edit className="w-3.5 h-3.5 text-[#667A7B] shrink-0" />
+                            <Edit className="w-3.5 h-3.5 text-ink-icon shrink-0" />
                             <span>Edit Profile</span>
                           </button>
                         </div>
@@ -2594,7 +2594,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 openEditScheduleModal(doc);
                               }
                             }}
-                            className="flex-1 py-1.5 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shadow-xs"
+                            className="flex-1 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shadow-subtle"
                           >
                             <CalendarCheck className="w-3.5 h-3.5 shrink-0" />
                             <span>Manage Schedule</span>
@@ -2604,7 +2604,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                             href={`/?portal=doctor&doc_id=${doc.ROWID || doc.id}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="p-1.5 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-[#0D817C] rounded-lg inline-flex items-center justify-center transition-colors shrink-0"
+                            className="p-2 bg-white hover:bg-canvas border border-ink-border text-ink-icon hover:text-accent rounded-xl inline-flex items-center justify-center transition-colors shrink-0"
                             title="Open Doctor Workspace"
                           >
                             <ExternalLink className="w-4 h-4 shrink-0" />
@@ -2652,16 +2652,16 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Branches Card Grid (3 Columns) */}
             {branches.length === 0 ? (
-              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-12 text-center space-y-3 shadow-xs">
-                <Building2 className="w-8 h-8 text-[#CCDCDA] mx-auto" />
-                <h3 className="text-sm font-bold text-[#193638]">No Hospital Branches Added</h3>
-                <p className="text-xs text-[#667A7B] max-w-sm mx-auto">
+              <div className="bg-white border border-ink-divider rounded-2xl p-12 text-center space-y-3 shadow-xs">
+                <Building2 className="w-8 h-8 text-ink-icon mx-auto" />
+                <h3 className="text-sm font-bold text-ink">No Hospital Branches Added</h3>
+                <p className="text-xs text-ink-muted max-w-sm mx-auto">
                   Configure physical hospital branches and outpatient care centers for this hospital.
                 </p>
                 <button
                   type="button"
                   onClick={() => setIsAddBranchOpen(true)}
-                  className="px-4 py-2 bg-[#0D817C] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2"
+                  className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2"
                 >
                   <Plus className="w-3.5 h-3.5 shrink-0" />
                   <span>+ Add New Branch</span>
@@ -2682,10 +2682,10 @@ export const HospitalAdminDashboard: React.FC = () => {
                   return (
                     <div
                       key={b.ROWID || b.id}
-                      className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs flex flex-col justify-between hover:border-[#0D817C] transition-colors"
+                      className="bg-white border border-ink-divider rounded-[16px] overflow-hidden shadow-card flex flex-col justify-between hover:border-ink-border transition-colors"
                     >
-                      {/* Photo Banner with Category Badge */}
-                      <div className="relative h-44 bg-[#F1F5F5] overflow-hidden flex items-center justify-center">
+                      {/* Photo Banner with Category Pill */}
+                      <div className="relative h-44 bg-canvas-subtle overflow-hidden flex items-center justify-center border-b border-ink-divider">
                         {img ? (
                           <img
                             src={img}
@@ -2693,31 +2693,31 @@ export const HospitalAdminDashboard: React.FC = () => {
                             className="w-full h-full object-cover"
                           />
                         ) : (
-                          <div className="flex flex-col items-center justify-center text-[#667A7B] gap-1.5">
-                            <Building2 className="w-9 h-9 text-[#9FB5B4]" />
-                            <span className="text-[11px] font-medium">No branch photo uploaded</span>
+                          <div className="flex flex-col items-center justify-center text-ink-muted gap-2">
+                            <Building2 className="w-9 h-9 text-ink-icon" />
+                            <span className="text-xs font-medium text-ink-muted">No branch photo uploaded</span>
                           </div>
                         )}
                         <div className="absolute top-3 left-3">
-                          <span className="px-2.5 py-1 bg-[#193638]/90 text-white text-[10px] font-bold rounded-lg backdrop-blur-xs shadow-xs">
+                          <span className="inline-flex items-center px-3 py-1 bg-accent-soft text-accent border border-accent-border text-xs font-semibold rounded-full shadow-subtle">
                             {category}
                           </span>
                         </div>
                       </div>
 
                       {/* Content Body */}
-                      <div className="p-5 space-y-3.5 flex-1 flex flex-col justify-between">
-                        <div className="space-y-2">
-                          <h3 className="text-base font-bold text-[#193638] leading-snug">
+                      <div className="p-5 space-y-4 flex-1 flex flex-col justify-between">
+                        <div className="space-y-2.5">
+                          <h3 className="text-[20px] font-semibold text-ink leading-[1.25] tracking-[-0.015em]">
                             {bName}
                           </h3>
-                          <p className="text-xs text-[#667A7B] line-clamp-2 leading-relaxed">
+                          <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
                             {b.description || 'Our healthcare branch featuring modern diagnostic suites and round-the-clock emergency care.'}
                           </p>
 
-                          <div className="pt-2 space-y-1.5 text-xs text-[#526667]">
-                            <p className="flex items-start gap-2">
-                              <MapPin className="w-3.5 h-3.5 text-[#0D817C] shrink-0 mt-0.5" />
+                          <div className="pt-2 space-y-2 text-sm text-ink-body">
+                            <p className="flex items-start gap-2.5">
+                              <MapPin className="w-4 h-4 text-ink-icon shrink-0 mt-0.5" />
                               <span className="line-clamp-2">{address}</span>
                             </p>
                             {mapUrl && (
@@ -2725,25 +2725,25 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 href={mapUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D817C] hover:underline"
+                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:text-accent-hover hover:underline"
                               >
                                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                                 <span>View Location on Map</span>
                               </a>
                             )}
-                            <p className="flex items-center gap-2">
-                              <Clock className="w-3.5 h-3.5 text-[#0D817C] shrink-0" />
+                            <p className="flex items-center gap-2.5">
+                              <Clock className="w-4 h-4 text-ink-icon shrink-0" />
                               <span>{hours}</span>
                             </p>
-                            <p className="flex items-center gap-2">
-                              <Phone className="w-3.5 h-3.5 text-[#0D817C] shrink-0" />
+                            <p className="flex items-center gap-2.5">
+                              <Phone className="w-4 h-4 text-ink-icon shrink-0" />
                               <span>{phone}</span>
                             </p>
                           </div>
                         </div>
 
-                        {/* Emergency Alert Box */}
-                        <div className="p-2.5 bg-[#FEF2F2] border border-[#FEE2E2] rounded-xl flex items-center gap-2 text-xs text-[#991B1B]">
+                        {/* Emergency Alert Pill */}
+                        <div className="px-3 py-2.5 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-center gap-2 text-xs text-status-dangerInk">
                           <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
                           <span className="font-semibold">Emergency: {emergency}</span>
                         </div>
@@ -2762,9 +2762,9 @@ export const HospitalAdminDashboard: React.FC = () => {
                             setBranchFormImage(b.image_url || '');
                             setBranchFormMapUrl(b.map_url || '');
                           }}
-                          className="w-full py-2 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                          className="w-full py-2.5 bg-white hover:bg-canvas border border-ink-border text-sm font-semibold text-ink rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                         >
-                          <Edit className="w-3.5 h-3.5 text-[#667A7B] shrink-0" />
+                          <Edit className="w-4 h-4 text-ink-icon shrink-0" />
                           <span>Edit Branch Details</span>
                         </button>
                       </div>
@@ -2815,36 +2815,38 @@ export const HospitalAdminDashboard: React.FC = () => {
                 return (
                   <div
                     key={dept.ROWID || dept.id || dept.name}
-                    className="bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-4 hover:border-[#0D817C] transition-colors"
+                    className="bg-white border border-ink-divider rounded-[16px] p-5 shadow-card flex flex-col justify-between space-y-4 hover:border-ink-border transition-colors"
                   >
                     <div>
                       {/* Top Icon & Status Pill */}
                       <div className="flex items-start justify-between">
-                        <div className="w-10 h-10 rounded-xl bg-[#E6F3F2] flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border flex items-center justify-center shrink-0">
                           {renderDeptIcon(dept.icon || dept.icon_name || 'Heart')}
                         </div>
                         {isActive ? (
-                          <span className="px-2 py-0.5 bg-emerald-50 text-emerald-800 text-[10px] font-bold rounded-full border border-emerald-200">
+                          <span className="px-2.5 py-0.5 bg-status-successBg text-status-successInk text-[11px] font-semibold rounded-full border border-status-successBorder">
                             Active
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 text-[10px] font-bold rounded-full border border-gray-300">
+                          <span className="px-2.5 py-0.5 bg-canvas-subtle text-ink-muted text-[11px] font-semibold rounded-full border border-ink-divider">
                             Inactive
                           </span>
                         )}
                       </div>
 
                       {/* Department Name & Description */}
-                      <div className="mt-3">
-                        <h3 className="text-sm font-bold text-[#193638]">{dept.name}</h3>
-                        <p className="text-xs text-[#667A7B] mt-1 line-clamp-3 leading-relaxed">
+                      <div className="mt-3.5">
+                        <h3 className="text-[18px] sm:text-[20px] font-semibold text-ink leading-[1.25] tracking-[-0.015em]">
+                          {dept.name}
+                        </h3>
+                        <p className="text-sm text-ink-muted mt-1 line-clamp-3 leading-relaxed">
                           {dept.description || 'Comprehensive clinical care and diagnostics.'}
                         </p>
                       </div>
 
                       {/* Specialists Count */}
-                      <div className="mt-3 text-xs text-[#667A7B] flex items-center gap-1.5 font-medium">
-                        <Users className="w-3.5 h-3.5 text-[#0D817C] shrink-0" />
+                      <div className="mt-3 text-xs text-ink-muted flex items-center gap-1.5 font-medium">
+                        <Users className="w-3.5 h-3.5 text-ink-icon shrink-0" />
                         <span>{specCount} Specialist(s) assigned</span>
                       </div>
 
@@ -2856,13 +2858,13 @@ export const HospitalAdminDashboard: React.FC = () => {
                             return (
                               <span
                                 key={doc.ROWID || doc.id || doc.name}
-                                className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#F8FAFA] border border-[#E2E8F0] rounded-lg text-[11px] text-[#193638] font-medium"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-canvas border border-ink-divider rounded-full text-xs text-ink font-medium"
                                 title={`${doc.name} • ${doc.designation || 'Specialist'}`}
                               >
                                 {doc.avatar_url ? (
-                                  <img src={doc.avatar_url} alt={doc.name} className="w-3.5 h-3.5 rounded-full object-cover shrink-0" />
+                                  <img src={doc.avatar_url} alt={doc.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
                                 ) : (
-                                  <span className="w-3.5 h-3.5 rounded-full bg-[#E6F3F2] text-[#0D817C] text-[8px] font-bold flex items-center justify-center shrink-0">
+                                  <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[9px] font-semibold flex items-center justify-center shrink-0">
                                     {docInitials}
                                   </span>
                                 )}
@@ -2872,7 +2874,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                           })}
                         </div>
                       ) : (
-                        <p className="mt-2 text-[10px] text-amber-700 font-medium italic">
+                        <p className="mt-2 text-xs text-status-warningInk font-medium">
                           No doctors assigned yet
                         </p>
                       )}
@@ -2894,9 +2896,9 @@ export const HospitalAdminDashboard: React.FC = () => {
                         );
                         setDeptDocSearch('');
                       }}
-                      className="w-full py-1.5 bg-white hover:bg-[#F8FAFA] border border-[#CCDCDA] text-xs font-semibold text-[#193638] rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      className="w-full py-2 bg-white hover:bg-canvas border border-ink-border text-sm font-semibold text-ink rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                     >
-                      <Edit className="w-3.5 h-3.5 text-[#667A7B] shrink-0" />
+                      <Edit className="w-3.5 h-3.5 text-ink-icon shrink-0" />
                       <span>Edit Speciality</span>
                     </button>
                   </div>
@@ -2941,38 +2943,38 @@ export const HospitalAdminDashboard: React.FC = () => {
         maxWidth="2xl"
       >
         {selectedApptDetails && (
-          <div className="space-y-6 text-xs text-[#193638]">
+          <div className="space-y-6 text-xs text-ink">
             {/* Patient & Booking Metadata Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
               <div>
-                <span className="font-bold text-[#667A7B] uppercase tracking-wider block text-[10px] mb-1">
+                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[10px] mb-1">
                   PATIENT DETAILS
                 </span>
-                <p className="font-bold text-sm text-[#193638]">
+                <p className="font-bold text-sm text-ink">
                   {selectedApptDetails.patient?.name || selectedApptDetails.patient_name || 'Patient'}
                 </p>
-                <p className="text-[#667A7B] mt-0.5">
+                <p className="text-ink-muted mt-0.5">
                   Phone: {selectedApptDetails.patient?.phone || selectedApptDetails.patient_phone || 'N/A'}
                 </p>
-                <p className="text-[#667A7B]">
+                <p className="text-ink-muted">
                   Gender: {selectedApptDetails.patient?.gender || 'N/A'} &bull; Blood: {selectedApptDetails.patient?.blood_group || 'O+'}
                 </p>
               </div>
 
               <div>
-                <span className="font-bold text-[#667A7B] uppercase tracking-wider block text-[10px] mb-1">
+                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[10px] mb-1">
                   DOCTOR &amp; SCHEDULE
                 </span>
-                <p className="font-bold text-sm text-[#193638]">
+                <p className="font-bold text-sm text-ink">
                   {selectedApptDetails.doctor?.name || 'Dr. Consultant'}
                 </p>
-                <p className="text-[#0D817C] font-semibold mt-0.5">
+                <p className="text-accent font-semibold mt-0.5">
                   {selectedApptDetails.doctor?.speciality || 'General Medicine'}
                 </p>
-                <p className="text-[#667A7B]">
+                <p className="text-ink-muted">
                   {selectedApptDetails.appointment_date} &bull; {selectedApptDetails.start_time}
                 </p>
-                <p className="text-[#667A7B] font-medium mt-1">
+                <p className="text-ink-muted font-medium mt-1">
                   Fee: ₹{selectedApptDetails.consultation_fee || 1000} &bull; In-Person Clinic Visit
                 </p>
               </div>
@@ -2980,51 +2982,51 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* SOAP Clinical Notes Section */}
             <div className="space-y-3">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#193638] flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-[#0D817C] shrink-0" />
+              <h4 className="font-bold text-xs uppercase tracking-wider text-ink flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-accent shrink-0" />
                 <span>SOAP Clinical Documentation</span>
               </h4>
 
               <div className="space-y-2.5">
-                <div className="p-3 bg-white border border-[#E2E8F0] rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-[#667A7B] block mb-0.5">
+                <div className="p-3 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
                     Chief Complaint
                   </span>
-                  <p className="text-xs text-[#193638]">
+                  <p className="text-xs text-ink">
                     {selectedApptDetails.soap_notes?.chief_complaint || selectedApptDetails.chief_complaint || 'Routine outpatient clinical consultation'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-[#E2E8F0] rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-[#667A7B] block mb-0.5">
+                <div className="p-3 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
                     Subjective (History of Present Illness)
                   </span>
-                  <p className="text-xs text-[#526667] leading-relaxed">
+                  <p className="text-xs text-ink-body leading-relaxed">
                     {selectedApptDetails.soap_notes?.subjective || 'Patient reports mild ongoing symptoms with no acute constitutional signs.'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-[#E2E8F0] rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-[#667A7B] block mb-0.5">
+                <div className="p-3 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
                     Objective (Vitals &amp; Clinical Exam)
                   </span>
-                  <p className="text-xs text-[#526667] font-mono leading-relaxed">
+                  <p className="text-xs text-ink-body tabular-nums leading-relaxed">
                     {selectedApptDetails.soap_notes?.objective || 'Vitals: BP 120/80 mmHg | PR 74 bpm | SpO2 99% | Temp 98.4 F'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-[#E2E8F0] rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-[#667A7B] block mb-0.5">
+                <div className="p-3 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
                     Assessment &amp; Clinical Plan
                   </span>
-                  <p className="text-xs text-[#193638] leading-relaxed">
+                  <p className="text-xs text-ink leading-relaxed">
                     {selectedApptDetails.soap_notes?.assessment || 'Stable clinical parameters. Follow regular care plan and report if red flags emerge.'}
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="pt-2 flex justify-between items-center border-t border-[#E2E8F0]">
+            <div className="pt-2 flex justify-between items-center border-t border-ink-divider">
               <div>
                 {selectedApptDetails.status !== 'cancelled' && (
                   <button
@@ -3039,7 +3041,7 @@ export const HospitalAdminDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedApptDetails(null)}
-                className="px-4 py-2 bg-[#193638] text-white text-xs font-semibold rounded-lg hover:bg-[#0D817C] transition-colors"
+                className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent-hover transition-colors"
               >
                 Close Details
               </button>
@@ -3059,31 +3061,31 @@ export const HospitalAdminDashboard: React.FC = () => {
         maxWidth="lg"
       >
         {viewingDoctor && (
-          <div className="space-y-5 text-xs text-[#193638]">
-            <div className="flex items-start gap-4 p-4 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl">
+          <div className="space-y-5 text-xs text-ink">
+            <div className="flex items-start gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
               {viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url ? (
                 <img
                   src={viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url}
                   alt={viewingDoctor.name}
-                  className="w-16 h-16 rounded-xl object-cover border border-[#CCDCDA] shrink-0"
+                  className="w-16 h-16 rounded-xl object-cover border border-ink-border shrink-0"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-xl bg-[#E6F3F2] border border-[#CCDCDA] flex items-center justify-center font-bold text-[#0D817C] text-lg shrink-0">
+                <div className="w-16 h-16 rounded-xl bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-lg shrink-0">
                   {(viewingDoctor.profile?.name || viewingDoctor.name || 'DR').slice(0, 2).toUpperCase()}
                 </div>
               )}
               <div className="space-y-1">
-                <h3 className="text-base font-bold text-[#193638]">
+                <h3 className="text-base font-bold text-ink">
                   {viewingDoctor.profile?.name || viewingDoctor.name}
                 </h3>
-                <p className="text-xs font-semibold text-[#0D817C]">
+                <p className="text-xs font-semibold text-accent">
                   {viewingDoctor.designation || 'Specialist Consultant'}
                 </p>
-                <p className="text-[11px] text-[#667A7B]">
+                <p className="text-[11px] text-ink-muted">
                   {viewingDoctor.qualification || 'MBBS, MD'} &bull; {viewingDoctor.experience || 10}+ Years Experience
                 </p>
                 {viewingDoctor.medical_license_number && (
-                  <p className="text-[11px] font-mono text-[#526667]">
+                  <p className="text-[11px] tabular-nums text-ink-body">
                     Registration No: {viewingDoctor.medical_license_number}
                   </p>
                 )}
@@ -3091,13 +3093,13 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#667A7B]">Clinical Specialties</h4>
+              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Clinical Specialties</h4>
               <div className="flex flex-wrap gap-1.5">
-                <span className="px-2.5 py-1 bg-[#E6F3F2] text-[#0D817C] font-bold rounded-lg text-xs">
+                <span className="px-2.5 py-1 bg-accent-soft text-accent font-bold rounded-lg text-xs">
                   {viewingDoctor.speciality_name || viewingDoctor.speciality?.name || 'General Medicine'}
                 </span>
                 {(viewingDoctor.additional_specialities || []).map((s: string, idx: number) => (
-                  <span key={idx} className="px-2 py-1 bg-[#F8FAFA] border border-[#CCDCDA] text-[#193638] font-medium rounded-lg text-xs">
+                  <span key={idx} className="px-2 py-1 bg-canvas border border-ink-border text-ink font-medium rounded-lg text-xs">
                     {s}
                   </span>
                 ))}
@@ -3105,37 +3107,37 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#667A7B]">Clinical Biography</h4>
-              <p className="text-xs text-[#526667] leading-relaxed p-3 bg-white border border-[#E2E8F0] rounded-xl">
+              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Clinical Biography</h4>
+              <p className="text-xs text-ink-body leading-relaxed p-3 bg-white border border-ink-divider rounded-xl">
                 {viewingDoctor.profile?.bio || viewingDoctor.bio || 'Board-certified medical practitioner committed to clinical excellence, evidence-based patient management, and preventive healthcare.'}
               </p>
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-[#667A7B]">Assigned Hospital Branches</h4>
+              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Assigned Hospital Branches</h4>
               <div className="flex flex-wrap gap-2">
                 {(viewingDoctor.branches || []).map((b: any, idx: number) => (
-                  <div key={idx} className="p-2.5 bg-[#F8FAFA] border border-[#E2E8F0] rounded-lg text-xs flex items-center gap-2">
-                    <Building2 className="w-3.5 h-3.5 text-[#0D817C]" />
-                    <span className="font-semibold text-[#193638]">{b.branch_name || b.name}</span>
+                  <div key={idx} className="p-2.5 bg-canvas border border-ink-divider rounded-lg text-xs flex items-center gap-2">
+                    <Building2 className="w-3.5 h-3.5 text-accent" />
+                    <span className="font-semibold text-ink">{b.branch_name || b.name}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="pt-3 flex justify-between items-center border-t border-[#E2E8F0]">
+            <div className="pt-3 flex justify-between items-center border-t border-ink-divider">
               <a
                 href={`/?portal=doctor&doc_id=${viewingDoctor.ROWID || viewingDoctor.id}`}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs font-semibold text-[#0D817C] hover:underline inline-flex items-center gap-1"
+                className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
               >
                 <span>Doctor Workspace ↗</span>
               </a>
               <button
                 type="button"
                 onClick={() => setViewingDoctor(null)}
-                className="px-4 py-2 bg-[#193638] text-white text-xs font-semibold rounded-lg hover:bg-[#0D817C] transition-colors"
+                className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent-hover transition-colors"
               >
                 Close Profile
               </button>
@@ -3166,48 +3168,48 @@ export const HospitalAdminDashboard: React.FC = () => {
           />
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Designation *</label>
+            <label className="font-bold text-ink-muted block mb-1">Designation *</label>
             <input
               type="text"
               required
               value={editDocDesignation}
               onChange={(e) => setEditDocDesignation(e.target.value)}
               placeholder="e.g. Senior Consultant &amp; Head of Surgical Oncology"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Medical Qualifications *</label>
+            <label className="font-bold text-ink-muted block mb-1">Medical Qualifications *</label>
             <input
               type="text"
               required
               value={editDocQual}
               onChange={(e) => setEditDocQual(e.target.value)}
               placeholder="e.g. MBBS, MS, MCh (Surgical Oncology)"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Experience (Years) *</label>
+              <label className="font-bold text-ink-muted block mb-1">Experience (Years) *</label>
               <input
                 type="number"
                 min="0"
                 required
                 value={editDocExp}
                 onChange={(e) => setEditDocExp(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
               />
             </div>
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Primary Speciality *</label>
+              <label className="font-bold text-ink-muted block mb-1">Primary Speciality *</label>
               {/^\d+$/.test(String(currentHospital?.id || '')) ? (
                 <select
                   value={editDocDeptId}
                   onChange={(e) => setEditDocDeptId(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                 >
                   {departments.map((dept: any) => (
                     <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
@@ -3225,7 +3227,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                       setEditDocMultiSpecIds((prev) => [nextId, ...prev]);
                     }
                   }}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                 >
                   {specialitiesCatalog.length === 0 ? (
                     <option value="">No specialities added yet</option>
@@ -3243,8 +3245,8 @@ export const HospitalAdminDashboard: React.FC = () => {
 
           {/^\d+$/.test(String(currentHospital?.id || '')) ? (
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1.5">Hospital Specialities &amp; Clinical Focus</label>
-              <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+              <label className="font-bold text-ink-muted block mb-1.5">Hospital Specialities &amp; Clinical Focus</label>
+              <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
                 {departments.map((dept: any) => {
                   const deptId = dept.ROWID || dept.id;
                   const isChecked = editDocSpecialityIds.includes(deptId) || Number(editDocDeptId) === deptId;
@@ -3252,7 +3254,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                     <label
                       key={deptId}
                       className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                        isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                        isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
                       }`}
                     >
                       <input
@@ -3265,29 +3267,29 @@ export const HospitalAdminDashboard: React.FC = () => {
                             setEditDocSpecialityIds((prev) => prev.filter((id) => id !== deptId));
                           }
                         }}
-                        className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                        className="rounded text-accent focus:ring-accent"
                       />
                       <span className="truncate">{dept.name}</span>
                     </label>
                   );
                 })}
               </div>
-              <p className="text-[10px] text-[#667A7B] mt-1">
+              <p className="text-[10px] text-ink-muted mt-1">
                 Select all clinical specialties this doctor practices within the hospital. Synchronizes across departments automatically.
               </p>
             </div>
           ) : (
             <>
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1.5">
+                <label className="font-bold text-ink-muted block mb-1.5">
                   Hospital Specialities ({editDocMultiSpecIds.length} selected)
                 </label>
                 {specialitiesCatalog.length === 0 ? (
-                  <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+                  <div className="p-3 bg-status-warningBg border border-amber-200 rounded-lg text-[11px] text-amber-800">
                     No specialities configured for this hospital yet. Add specialities under the Specialities tab first.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+                  <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
                     {specialitiesCatalog.map((sp: any) => {
                       const sid = String(sp.id);
                       const isPrimary = sid === String(editDocPrimarySpecId);
@@ -3296,7 +3298,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         <label
                           key={sid}
                           className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                            isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                            isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
                           }`}
                         >
                           <input
@@ -3310,7 +3312,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 setEditDocMultiSpecIds((prev) => prev.filter((id) => id !== sid));
                               }
                             }}
-                            className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                            className="rounded text-accent focus:ring-accent"
                           />
                           <span className="truncate">{sp.name}{isPrimary ? ' (Primary)' : ''}</span>
                         </label>
@@ -3318,16 +3320,16 @@ export const HospitalAdminDashboard: React.FC = () => {
                     })}
                   </div>
                 )}
-                <p className="text-[10px] text-[#667A7B] mt-1">
+                <p className="text-[10px] text-ink-muted mt-1">
                   Only specialities configured for {currentHospital.name} are listed here.
                 </p>
               </div>
 
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1.5">
+                <label className="font-bold text-ink-muted block mb-1.5">
                   Assigned Hospital Branches ({editDocBranchIds.length} selected)
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
                   {branches.map((b: any) => {
                     const bid = String(b.ROWID || b.id);
                     const isChecked = editDocBranchIds.includes(bid);
@@ -3335,7 +3337,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                       <label
                         key={bid}
                         className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                          isChecked ? 'bg-[#E6F3F2] text-[#0D817C] font-semibold' : 'text-[#193638] hover:bg-white'
+                          isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
                         }`}
                       >
                         <input
@@ -3348,14 +3350,14 @@ export const HospitalAdminDashboard: React.FC = () => {
                               setEditDocBranchIds((prev) => prev.filter((id) => id !== bid));
                             }
                           }}
-                          className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                          className="rounded text-accent focus:ring-accent"
                         />
                         <span className="truncate">{b.branch_name || b.name}</span>
                       </label>
                     );
                   })}
                 </div>
-                <p className="text-[10px] text-[#667A7B] mt-1">
+                <p className="text-[10px] text-ink-muted mt-1">
                   Select every branch where this doctor consults. Configure branch timings under Manage Schedule.
                 </p>
               </div>
@@ -3363,13 +3365,13 @@ export const HospitalAdminDashboard: React.FC = () => {
           )}
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Clinical Biography</label>
+            <label className="font-bold text-ink-muted block mb-1">Clinical Biography</label>
             <textarea
               rows={3}
               value={editDocBio}
               onChange={(e) => setEditDocBio(e.target.value)}
               placeholder="Senior consultant specializing in..."
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
@@ -3379,25 +3381,25 @@ export const HospitalAdminDashboard: React.FC = () => {
               id="docActiveCheck"
               checked={editDocIsActive}
               onChange={(e) => setEditDocIsActive(e.target.checked)}
-              className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+              className="rounded text-accent focus:ring-accent"
             />
-            <label htmlFor="docActiveCheck" className="font-semibold text-xs text-[#193638] cursor-pointer">
+            <label htmlFor="docActiveCheck" className="font-semibold text-xs text-ink cursor-pointer">
               Doctor is active and accepting outpatient bookings
             </label>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => setEditingDoctorProfile(null)}
-              className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingDocProfile}
-              className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
               {isSubmittingDocProfile && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               <span>Save Doctor Profile</span>
@@ -3418,11 +3420,11 @@ export const HospitalAdminDashboard: React.FC = () => {
       >
         <form onSubmit={handleSaveSchedule} className="space-y-4 text-xs">
           {/* Confirmed Appointments Protection Notice */}
-          <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-start gap-2.5 text-xs text-emerald-900">
-            <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          <div className="p-3 bg-status-successBg border border-status-successBorder rounded-xl flex items-start gap-2.5 text-xs text-status-successInk">
+            <ShieldCheck className="w-4 h-4 text-status-successInk shrink-0 mt-0.5" />
             <div>
               <span className="font-bold">Booked Appointment Safety:</span>
-              <p className="text-[11px] text-emerald-800 mt-0.5">
+              <p className="text-[11px] text-status-successInk mt-0.5">
                 Existing patient bookings are permanently protected and will not be overwritten, rescheduled, or cancelled by schedule modifications.
               </p>
             </div>
@@ -3430,11 +3432,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Target Hospital Branch</label>
+              <label className="font-bold text-ink-muted block mb-1">Target Hospital Branch</label>
               <select
                 value={editScheduleBranchId}
                 onChange={(e) => setEditScheduleBranchId(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               >
                 <option value="">All Assigned Branches / Default</option>
                 {branches.map((b: any) => (
@@ -3446,7 +3448,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹) *</label>
+              <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) *</label>
               <input
                 type="number"
                 step="50"
@@ -3454,13 +3456,13 @@ export const HospitalAdminDashboard: React.FC = () => {
                 required
                 value={editFee}
                 onChange={(e) => setEditFee(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Practice Days</label>
+            <label className="font-bold text-ink-muted block mb-1">Practice Days</label>
             <div className="flex flex-wrap gap-2 pt-1">
               {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
                 <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
@@ -3471,7 +3473,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                       if (e.target.checked) setEditDays([...editDays, day]);
                       else setEditDays(editDays.filter(d => d !== day));
                     }}
-                    className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                    className="rounded text-accent focus:ring-accent"
                   />
                   <span>{day}</span>
                 </label>
@@ -3480,98 +3482,98 @@ export const HospitalAdminDashboard: React.FC = () => {
           </div>
 
           {/* Multi-Session Timings */}
-          <div className="p-3 bg-[#F8FAFA] border border-[#E2E8F0] rounded-xl space-y-3">
-            <span className="font-bold text-[#193638] text-xs block">Consultation Sessions</span>
+          <div className="p-3 bg-canvas border border-ink-divider rounded-xl space-y-3">
+            <span className="font-bold text-ink text-xs block">Consultation Sessions</span>
             
             {/* Morning Session */}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 1 (Morning) Start</label>
+                <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 1 (Morning) Start</label>
                 <input
                   type="time"
                   value={editMorningStart}
                   onChange={(e) => setEditMorningStart(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 1 (Morning) End</label>
+                <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 1 (Morning) End</label>
                 <input
                   type="time"
                   value={editMorningEnd}
                   onChange={(e) => setEditMorningEnd(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                 />
               </div>
             </div>
 
             {/* Session 2 (Afternoon) Toggle */}
-            <div className="pt-1 border-t border-[#E2E8F0]">
+            <div className="pt-1 border-t border-ink-divider">
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editHasAfternoon}
                   onChange={(e) => setEditHasAfternoon(e.target.checked)}
-                  className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                  className="rounded text-accent focus:ring-accent"
                 />
-                <span className="font-semibold text-xs text-[#193638]">Enable Session 2 (Afternoon)</span>
+                <span className="font-semibold text-xs text-ink">Enable Session 2 (Afternoon)</span>
               </label>
             </div>
 
             {editHasAfternoon && (
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 2 (Afternoon) Start</label>
+                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 2 (Afternoon) Start</label>
                   <input
                     type="time"
                     value={editAfternoonStart}
                     onChange={(e) => setEditAfternoonStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 2 (Afternoon) End</label>
+                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 2 (Afternoon) End</label>
                   <input
                     type="time"
                     value={editAfternoonEnd}
                     onChange={(e) => setEditAfternoonEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                   />
                 </div>
               </div>
             )}
 
             {/* Session 3 (Evening) Toggle */}
-            <div className="pt-1 border-t border-[#E2E8F0]">
+            <div className="pt-1 border-t border-ink-divider">
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={editHasEvening}
                   onChange={(e) => setEditHasEvening(e.target.checked)}
-                  className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                  className="rounded text-accent focus:ring-accent"
                 />
-                <span className="font-semibold text-xs text-[#193638]">Enable Session 3 (Evening)</span>
+                <span className="font-semibold text-xs text-ink">Enable Session 3 (Evening)</span>
               </label>
             </div>
 
             {editHasEvening && (
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 3 (Evening) Start</label>
+                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 3 (Evening) Start</label>
                   <input
                     type="time"
                     value={editEveningStart}
                     onChange={(e) => setEditEveningStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-semibold text-[#667A7B] block mb-0.5">Session 3 (Evening) End</label>
+                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 3 (Evening) End</label>
                   <input
                     type="time"
                     value={editEveningEnd}
                     onChange={(e) => setEditEveningEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
                   />
                 </div>
               </div>
@@ -3579,11 +3581,11 @@ export const HospitalAdminDashboard: React.FC = () => {
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Appointment Slot Duration</label>
+            <label className="font-bold text-ink-muted block mb-1">Appointment Slot Duration</label>
             <select
               value={editSlotDuration}
               onChange={(e) => setEditSlotDuration(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             >
               <option value={5}>5 Minutes (Quick follow-up)</option>
               <option value={10}>10 Minutes (Brief consultation)</option>
@@ -3595,18 +3597,18 @@ export const HospitalAdminDashboard: React.FC = () => {
             </select>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => setEditingScheduleDoctor(null)}
-              className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingSchedule}
-              className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
               {isSubmittingSchedule && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               <span>Save Schedule</span>
@@ -3626,11 +3628,11 @@ export const HospitalAdminDashboard: React.FC = () => {
         maxWidth="lg"
       >
         <div className="space-y-4">
-          <div className="p-3 bg-teal-50 border border-teal-200 rounded-xl text-xs text-teal-900 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+          <div className="p-3 bg-accent-soft border border-accent-border rounded-xl text-xs text-accent flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
             <div>
               <span className="font-bold">Dedicated Hospital Roster:</span>
-              <p className="text-[11px] text-teal-800 mt-0.5">
+              <p className="text-[11px] text-accent mt-0.5">
                 Each doctor belongs exclusively to {currentHospital.name}. After registration, use Edit Profile to assign them across multiple specialities and branches within your hospital.
               </p>
             </div>
@@ -3649,72 +3651,72 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Doctor Full Name *</label>
+                <label className="font-bold text-ink-muted block mb-1">Doctor Full Name *</label>
                 <input
                   type="text"
                   required
                   value={newDocName}
                   onChange={(e) => setNewDocName(e.target.value)}
                   placeholder="e.g. Dr. K. Selvaraj"
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Medical License / Reg. No. *</label>
+                <label className="font-bold text-ink-muted block mb-1">Medical License / Reg. No. *</label>
                 <input
                   type="text"
                   required
                   value={newDocLicense}
                   onChange={(e) => setNewDocLicense(e.target.value)}
                   placeholder="e.g. KMC-54321"
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Email Address *</label>
+                <label className="font-bold text-ink-muted block mb-1">Email Address *</label>
                 <input
                   type="email"
                   required
                   value={newDocEmail}
                   onChange={(e) => setNewDocEmail(e.target.value)}
                   placeholder="dr.selvaraj@hospital.in"
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Phone Number</label>
+                <label className="font-bold text-ink-muted block mb-1">Phone Number</label>
                 <input
                   type="tel"
                   value={newDocPhone}
                   onChange={(e) => setNewDocPhone(e.target.value)}
                   placeholder="+91 98450 11223"
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
             </div>
 
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Designation</label>
+              <label className="font-bold text-ink-muted block mb-1">Designation</label>
               <input
                 type="text"
                 value={newDocDesignation}
                 onChange={(e) => setNewDocDesignation(e.target.value)}
                 placeholder="e.g. Senior Consultant Surgical Oncology"
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Primary Speciality *</label>
+                <label className="font-bold text-ink-muted block mb-1">Primary Speciality *</label>
                 {specialitiesCatalog.length > 0 && !/^\d+$/.test(String(currentHospital?.id || '')) ? (
                   <select
                     value={newDocSpecId || specialitiesCatalog[0]?.id || ''}
                     onChange={(e) => setNewDocSpecId(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   >
                     {specialitiesCatalog.map((sp: any) => (
                       <option key={sp.id} value={sp.id}>
@@ -3726,7 +3728,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={newDocDept}
                     onChange={(e) => setNewDocDept(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   >
                     {departments.map((dept: any) => (
                       <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
@@ -3737,11 +3739,11 @@ export const HospitalAdminDashboard: React.FC = () => {
                 )}
               </div>
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Assigned Hospital Branch</label>
+                <label className="font-bold text-ink-muted block mb-1">Assigned Hospital Branch</label>
                 <select
                   value={newDocBranchId}
                   onChange={(e) => setNewDocBranchId(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 >
                   {branches.map((b: any) => (
                     <option key={b.ROWID || b.id} value={b.ROWID || b.id}>
@@ -3753,43 +3755,43 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Qualifications *</label>
+              <label className="font-bold text-ink-muted block mb-1">Qualifications *</label>
               <input
                 type="text"
                 required
                 value={newDocQual}
                 onChange={(e) => setNewDocQual(e.target.value)}
                 placeholder="e.g. MBBS, MD (Cardiology), DM, FRCS"
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Experience (Years)</label>
+                <label className="font-bold text-ink-muted block mb-1">Experience (Years)</label>
                 <input
                   type="number"
                   min="1"
                   value={newDocExp}
                   onChange={(e) => setNewDocExp(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
               <div>
-                <label className="font-bold text-[#667A7B] block mb-1">Consultation Fee (₹)</label>
+                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹)</label>
                 <input
                   type="number"
                   min="0"
                   step="50"
                   value={newDocFee}
                   onChange={(e) => setNewDocFee(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>
             </div>
 
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Practice Days</label>
+              <label className="font-bold text-ink-muted block mb-1">Practice Days</label>
               <div className="flex flex-wrap gap-2 pt-1">
                 {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
                   <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
@@ -3800,7 +3802,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         if (e.target.checked) setNewDocDays([...newDocDays, day]);
                         else setNewDocDays(newDocDays.filter(d => d !== day));
                       }}
-                      className="rounded text-[#0D817C] focus:ring-[#0D817C]"
+                      className="rounded text-accent focus:ring-accent"
                     />
                     <span>{day}</span>
                   </label>
@@ -3808,18 +3810,18 @@ export const HospitalAdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+            <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
               <button
                 type="button"
                 onClick={() => setIsAddDoctorOpen(false)}
-                className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+                className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmittingDoctor}
-                className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
               >
                 {isSubmittingDoctor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
                 <span>Save Specialist</span>
@@ -3853,105 +3855,105 @@ export const HospitalAdminDashboard: React.FC = () => {
           />
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Branch Name *</label>
+            <label className="font-bold text-ink-muted block mb-1">Branch Name *</label>
             <input
               type="text"
               required
               value={branchFormName}
               onChange={(e) => setBranchFormName(e.target.value)}
               placeholder="e.g. Central City / Main Branch"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             />
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Branch Category Badge</label>
+            <label className="font-bold text-ink-muted block mb-1">Branch Category Badge</label>
             <input
               type="text"
               value={branchFormCategory}
               onChange={(e) => setBranchFormCategory(e.target.value)}
               placeholder="e.g. Multi-Speciality &amp; Critical Care"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             />
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Physical Address *</label>
+            <label className="font-bold text-ink-muted block mb-1">Physical Address *</label>
             <input
               type="text"
               required
               value={branchFormAddress}
               onChange={(e) => setBranchFormAddress(e.target.value)}
               placeholder="108 Healthcare Blvd, Central City, Bengaluru"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Reception Phone *</label>
+              <label className="font-bold text-ink-muted block mb-1">Reception Phone *</label>
               <input
                 type="tel"
                 required
                 value={branchFormPhone}
                 onChange={(e) => setBranchFormPhone(e.target.value)}
                 placeholder="+91 80 4000 1111"
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
             <div>
-              <label className="font-bold text-[#667A7B] block mb-1">Emergency Phone Line *</label>
+              <label className="font-bold text-ink-muted block mb-1">Emergency Phone Line *</label>
               <input
                 type="tel"
                 required
                 value={branchFormEmergency}
                 onChange={(e) => setBranchFormEmergency(e.target.value)}
                 placeholder="044 28334455"
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Operating Hours</label>
+            <label className="font-bold text-ink-muted block mb-1">Operating Hours</label>
             <input
               type="text"
               value={branchFormHours}
               onChange={(e) => setBranchFormHours(e.target.value)}
               placeholder="24x7 Emergency &amp; Inpatient Care"
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             />
           </div>
 
           <div>
-            <label className="font-bold text-[#667A7B] block mb-1">Location Map Link (Google Maps URL)</label>
+            <label className="font-bold text-ink-muted block mb-1">Location Map Link (Google Maps URL)</label>
             <input
               type="url"
               value={branchFormMapUrl}
               onChange={(e) => setBranchFormMapUrl(e.target.value)}
               placeholder="https://maps.google.com/?q=..."
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
             />
-            <p className="text-[10px] text-[#667A7B] mt-1">
+            <p className="text-[10px] text-ink-muted mt-1">
               Paste the Google Maps link for this specific branch location. Patients will see a direct &quot;View on Map&quot; link during booking.
             </p>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => {
                 setIsAddBranchOpen(false);
                 setEditingBranch(null);
               }}
-              className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingBranch}
-              className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
               {isSubmittingBranch && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               <span>{editingBranch ? 'Save Branch Details' : 'Create Branch'}</span>
@@ -3977,23 +3979,23 @@ export const HospitalAdminDashboard: React.FC = () => {
           {/* Row 1: Name and Icon */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="font-bold text-[#193638] block mb-1">Speciality Name *</label>
+              <label className="font-bold text-ink block mb-1">Speciality Name *</label>
               <input
                 type="text"
                 required
                 value={deptFormName}
                 onChange={(e) => setDeptFormName(e.target.value)}
                 placeholder="e.g. Cardiology"
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
               />
             </div>
 
             <div>
-              <label className="font-bold text-[#193638] block mb-1">Icon</label>
+              <label className="font-bold text-ink block mb-1">Icon</label>
               <select
                 value={deptFormIcon}
                 onChange={(e) => setDeptFormIcon(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
               >
                 <option value="Heart">Heart (Cardiology, Gynaecology)</option>
                 <option value="Sparkles">Sparkles (Dermatology, Aesthetics)</option>
@@ -4008,10 +4010,10 @@ export const HospitalAdminDashboard: React.FC = () => {
           </div>
 
           {/* Row 2: Active / Inactive Visibility Switch */}
-          <div className="p-3 bg-[#F8FAFA] border border-[#CCDCDA] rounded-xl flex items-center justify-between gap-3">
+          <div className="p-3 bg-canvas border border-ink-border rounded-xl flex items-center justify-between gap-3">
             <div>
-              <p className="font-bold text-[#193638]">Speciality Visibility Status</p>
-              <p className="text-[11px] text-[#667A7B] mt-0.5">
+              <p className="font-bold text-ink">Speciality Visibility Status</p>
+              <p className="text-[11px] text-ink-muted mt-0.5">
                 {deptFormIsActive
                   ? 'Active — Speciality is visible on the public patient portal with eligible assigned doctors.'
                   : 'Inactive — Immediately hidden from public patient portal. Retained for hospital admins.'}
@@ -4024,32 +4026,32 @@ export const HospitalAdminDashboard: React.FC = () => {
                 onChange={(e) => setDeptFormIsActive(e.target.checked)}
                 className="sr-only peer"
               />
-              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#0D817C]"></div>
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-accent"></div>
             </label>
           </div>
 
           {/* Row 3: Description */}
           <div>
-            <label className="font-bold text-[#193638] block mb-1">Speciality Description *</label>
+            <label className="font-bold text-ink block mb-1">Speciality Description *</label>
             <textarea
               required
               rows={2}
               value={deptFormDesc}
               onChange={(e) => setDeptFormDesc(e.target.value)}
               placeholder="Clinical scope, diagnostic procedures, and specialized treatments..."
-              className="w-full px-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
             />
           </div>
 
           {/* Row 4: Assigned Doctors Section */}
-          <div className="pt-2 border-t border-[#E2E8F0] space-y-3">
+          <div className="pt-2 border-t border-ink-divider space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <label className="font-bold text-[#193638] text-xs flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-[#0D817C]" />
+                <label className="font-bold text-ink text-xs flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-accent" />
                   <span>Assigned Doctors ({deptFormDoctorIds.length})</span>
                 </label>
-                <p className="text-[11px] text-[#667A7B]">
+                <p className="text-[11px] text-ink-muted">
                   Only doctors with an active affiliation to this hospital are eligible for assignment.
                 </p>
               </div>
@@ -4057,7 +4059,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Selected Doctors Removable Chips */}
             {deptFormDoctorIds.length > 0 ? (
-              <div className="flex flex-wrap gap-2 p-2.5 bg-[#E6F3F2]/60 border border-[#CCDCDA] rounded-xl max-h-32 overflow-y-auto">
+              <div className="flex flex-wrap gap-2 p-2.5 bg-accent-soft border border-ink-border rounded-xl max-h-32 overflow-y-auto">
                 {deptFormDoctorIds.map((did) => {
                   const doc = (dashboardData?.doctors || []).find((d: any) => String(d.ROWID || d.id) === String(did));
                   const name = doc?.profile?.name || doc?.name || `Doctor #${did}`;
@@ -4067,12 +4069,12 @@ export const HospitalAdminDashboard: React.FC = () => {
                   return (
                     <span
                       key={String(did)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-[#0D817C]/30 text-[#193638] text-xs font-medium rounded-lg shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-accent text-ink text-xs font-medium rounded-lg shadow-2xs"
                     >
                       {avatar ? (
                         <img src={avatar} alt={name} className="w-4 h-4 rounded-full object-cover shrink-0" />
                       ) : (
-                        <span className="w-4 h-4 rounded-full bg-[#E6F3F2] text-[#0D817C] text-[9px] font-bold flex items-center justify-center shrink-0">
+                        <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[9px] font-bold flex items-center justify-center shrink-0">
                           {initials}
                         </span>
                       )}
@@ -4080,7 +4082,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setDeptFormDoctorIds((prev) => prev.filter((id) => String(id) !== String(did)))}
-                        className="text-[#667A7B] hover:text-rose-600 transition-colors p-0.5 rounded"
+                        className="text-ink-muted hover:text-rose-600 transition-colors p-0.5 rounded"
                         title={`Remove ${name}`}
                       >
                         <X className="w-3.5 h-3.5 shrink-0" />
@@ -4090,7 +4092,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-amber-800 text-[11px] flex items-center gap-2">
+              <div className="p-3 bg-status-warningBg border border-amber-200 rounded-xl text-amber-800 text-[11px] flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
                 <span>No doctors assigned yet. Search and select doctors below to assign them to this speciality.</span>
               </div>
@@ -4098,18 +4100,18 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Search Input for Doctors */}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#667A7B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={deptDocSearch}
                 onChange={(e) => setDeptDocSearch(e.target.value)}
                 placeholder="Search hospital doctors by name, designation, or speciality..."
-                className="w-full pl-9 pr-3 py-2 bg-[#F8FAFA] border border-[#CCDCDA] rounded-lg text-xs text-[#193638] focus:ring-1 focus:ring-[#0D817C] outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
               />
             </div>
 
             {/* Candidate Doctors List */}
-            <div className="max-h-52 overflow-y-auto border border-[#E2E8F0] rounded-xl divide-y divide-[#E2E8F0] bg-white">
+            <div className="max-h-52 overflow-y-auto border border-ink-divider rounded-xl divide-y divide-ink-divider bg-white">
               {(dashboardData?.doctors || [])
                 .filter((doc: any) => {
                   if (!deptDocSearch.trim()) return true;
@@ -4135,23 +4137,23 @@ export const HospitalAdminDashboard: React.FC = () => {
                     <div
                       key={String(did)}
                       className={`p-2.5 flex items-center justify-between gap-3 transition-colors ${
-                        isAssigned ? 'bg-[#E6F3F2]/40' : 'hover:bg-[#F8FAFA]'
+                        isAssigned ? 'bg-accent-soft' : 'hover:bg-canvas'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {avatar ? (
-                          <img src={avatar} alt={name} className="w-8 h-8 rounded-lg object-cover border border-[#CCDCDA] shrink-0" />
+                          <img src={avatar} alt={name} className="w-8 h-8 rounded-lg object-cover border border-ink-border shrink-0" />
                         ) : (
-                          <div className="w-8 h-8 rounded-lg bg-[#E6F3F2] border border-[#CCDCDA] flex items-center justify-center font-bold text-[#0D817C] text-xs shrink-0">
+                          <div className="w-8 h-8 rounded-lg bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-xs shrink-0">
                             {initials}
                           </div>
                         )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <p className="font-bold text-[#193638] truncate">{name}</p>
-                            <span className="text-[10px] text-[#667A7B] shrink-0">{qual}</span>
+                            <p className="font-bold text-ink truncate">{name}</p>
+                            <span className="text-[10px] text-ink-muted shrink-0">{qual}</span>
                           </div>
-                          <p className="text-[11px] text-[#0D817C] truncate">{designation}</p>
+                          <p className="text-[11px] text-accent truncate">{designation}</p>
                           <div className="flex items-center gap-1 mt-0.5">
                             <span className="text-[9px] px-1.5 py-0.2 bg-gray-100 text-gray-700 rounded">
                               {primarySpec}
@@ -4176,8 +4178,8 @@ export const HospitalAdminDashboard: React.FC = () => {
                         }}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
                           isAssigned
-                            ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300'
-                            : 'bg-white hover:bg-[#E6F3F2] text-[#0D817C] border border-[#CCDCDA]'
+                            ? 'bg-status-successBg text-status-successInk hover:bg-status-successBg border border-status-successBorder'
+                            : 'bg-white hover:bg-accent-soft text-accent border border-ink-border'
                         }`}
                       >
                         {isAssigned ? (
@@ -4198,21 +4200,21 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-[#E2E8F0]">
+          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => {
                 setIsAddDeptOpen(false);
                 setEditingDept(null);
               }}
-              className="px-4 py-2 border border-[#CCDCDA] text-xs font-semibold rounded-lg text-[#667A7B] hover:bg-[#F8FAFA]"
+              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingDept}
-              className="px-4 py-2 bg-[#0D817C] hover:bg-[#0B6E6A] text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
             >
               {isSubmittingDept && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               <span>{editingDept ? 'Update Speciality' : 'Create Speciality'}</span>

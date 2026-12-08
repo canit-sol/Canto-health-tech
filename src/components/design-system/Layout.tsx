@@ -72,7 +72,7 @@ export const DSPageHeader: React.FC<DSPageHeaderProps> = ({
   >
     <div className="min-w-0">
       {eyebrow && <DSSectionLabel className="mb-1.5">{eyebrow}</DSSectionLabel>}
-      <h1 className="font-display font-semibold text-ds-h1 text-ink tracking-[-0.02em] leading-[1.18] break-words">
+      <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] leading-[1.18] break-words">
         {title}
       </h1>
       {subtitle && (

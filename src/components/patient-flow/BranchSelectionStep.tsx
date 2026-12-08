@@ -41,7 +41,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
       {branches.length === 0 ? (
         <DSCard surface="white" padding="lg" className="max-w-xl mx-auto text-center my-6">
           <div
-            className="w-14 h-14 bg-mint-100 border border-mint-300 rounded-2xl flex items-center justify-center mx-auto mb-4 text-mint-900"
+            className="w-14 h-14 bg-accent-soft border border-accent-border rounded-2xl flex items-center justify-center mx-auto mb-4 text-accent"
             aria-hidden="true"
           >
             <Building2 className="w-7 h-7" />
@@ -51,7 +51,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
             <DSBadge variant="warning" size="sm">Schedule Setup in Progress</DSBadge>
           </div>
 
-          <h2 className="font-display font-semibold text-ds-h2 text-ink mb-2 break-words">
+          <h2 className="font-semibold text-ds-h2 text-ink mb-2 break-words">
             Booking Not Available Yet
           </h2>
 
@@ -90,7 +90,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
             >
               <div>
                 {b.image_url && (
-                  <div className="mb-4 -mx-5 -mt-5 h-44 bg-cream-100 overflow-hidden border-b border-ink-divider">
+                  <div className="mb-4 -mx-5 -mt-5 h-44 bg-canvas overflow-hidden border-b border-ink-divider">
                     <img
                       src={b.image_url}
                       alt={b.name}
@@ -101,7 +101,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
 
                 <div className="flex items-start justify-between gap-3 mb-3.5">
                   <div
-                    className="w-11 h-11 bg-mint-100 border border-mint-300 rounded-xl flex items-center justify-center text-mint-900 group-hover:bg-accent group-hover:border-accent group-hover:text-white transition-colors shrink-0"
+                    className="w-11 h-11 bg-accent-soft border border-accent-border rounded-xl flex items-center justify-center text-accent group-hover:bg-accent group-hover:border-accent group-hover:text-white transition-colors shrink-0"
                     aria-hidden="true"
                   >
                     <Building2 className="w-5 h-5" />
@@ -109,7 +109,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
                   {b.city && <DSBadge variant="neutral" size="sm">{b.city}</DSBadge>}
                 </div>
 
-                <h2 className="font-display font-semibold text-ds-h2 text-ink group-hover:text-accent transition-colors break-words">
+                <h2 className="font-semibold text-ds-h2 text-ink group-hover:text-accent transition-colors break-words">
                   {b.name}
                 </h2>
 

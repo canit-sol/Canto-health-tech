@@ -61,7 +61,7 @@ export function AdminTabs<T extends string = string>({
             onClick={onBack}
             aria-label={backLabel}
             title={backLabel}
-            className="min-w-[40px] min-h-[40px] rounded-xl text-ink-body hover:text-ink hover:bg-cream-100 inline-flex items-center justify-center transition-colors shrink-0 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="min-w-[40px] min-h-[40px] rounded-xl text-ink-body hover:text-ink hover:bg-canvas inline-flex items-center justify-center transition-colors shrink-0 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -90,10 +90,10 @@ export function AdminTabs<T extends string = string>({
                 className={`min-h-[40px] px-3.5 sm:px-4 py-2 rounded-xl text-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-all focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-accent ${
                   isActive
                     ? 'bg-accent text-white font-semibold shadow-subtle'
-                    : 'bg-transparent text-ink-body font-medium hover:text-ink hover:bg-cream-100'
+                    : 'bg-transparent text-ink-body font-medium hover:text-ink hover:bg-canvas'
                 }`}
               >
-                <span className="shrink-0" aria-hidden="true">
+                <span className={`shrink-0 ${isActive ? 'text-white' : 'text-ink-icon'}`} aria-hidden="true">
                   {tab.icon}
                 </span>
                 <span>{tab.label}</span>

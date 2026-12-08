@@ -8,6 +8,7 @@ interface PortalHeaderProps {
   onTabChange: (tab: string) => void;
   onBackToOverview: () => void;
   appointmentCount: number;
+  doctorName?: string;
 }
 
 export const PortalHeader: React.FC<PortalHeaderProps> = ({
@@ -15,7 +16,8 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
   activeTab,
   onTabChange,
   onBackToOverview,
-  appointmentCount
+  appointmentCount,
+  doctorName
 }) => {
   const getRoleTitle = () => {
     switch (currentRole) {
@@ -28,31 +30,31 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
 
   const getRoleIcon = () => {
     switch (currentRole) {
-      case 'patient': return <User className="w-3.5 h-3.5 text-canto-teal" />;
-      case 'doctor': return <Stethoscope className="w-3.5 h-3.5 text-canto-teal" />;
+      case 'patient': return <User className="w-3.5 h-3.5 text-accent" />;
+      case 'doctor': return <Stethoscope className="w-3.5 h-3.5 text-accent" />;
       case 'hospital_admin':
-      case 'super_admin': return <Building2 className="w-3.5 h-3.5 text-canto-teal" />;
+      case 'super_admin': return <Building2 className="w-3.5 h-3.5 text-accent" />;
     }
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-canto-border transition-all">
+    <header className="sticky top-0 z-40 bg-white backdrop-blur-md border-b border-ink-divider transition-all">
       {/* Sub-header navigation row */}
       <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-5">
           {/* Back to Overview Link */}
           <button
             onClick={onBackToOverview}
-            className="flex items-center gap-1.5 text-xs font-semibold text-canto-secondary hover:text-canto-primary transition-colors py-1 px-2.5 rounded hover:bg-canto-surface border border-canto-border"
+            className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink transition-colors py-1.5 px-3 rounded-xl hover:bg-canvas border border-ink-divider whitespace-nowrap"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
             <span>CANTO Overview</span>
           </button>
 
           {/* Logo & Portal Badge */}
           <div className="flex items-center gap-2.5">
             <img src="/CANTO.png" alt="CANTO Health Tech" className="h-8 sm:h-9 object-contain" />
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 text-xs font-bold text-canto-deep-teal bg-canto-soft-teal rounded-full border border-canto-teal/20">
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-accent bg-accent-soft rounded-full">
               {getRoleIcon()}
               {getRoleTitle()}
             </span>
@@ -65,7 +67,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('doctors')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctors' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'doctors' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Find Doctors
@@ -73,7 +75,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('branches')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'branches' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'branches' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Care Hubs
@@ -81,7 +83,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('specialities')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'specialities' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'specialities' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Specialties
@@ -94,7 +96,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('doctor-queue')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-queue' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'doctor-queue' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Today's Queue
@@ -102,7 +104,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('doctor-schedule')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-schedule' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'doctor-schedule' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Schedule Rules
@@ -110,7 +112,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('doctor-calendar')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-calendar' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'doctor-calendar' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Upcoming Appointments
@@ -123,7 +125,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('admin-overview')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'admin-overview' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'admin-overview' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Metrics
@@ -131,7 +133,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('admin-doctors')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'admin-doctors' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'admin-doctors' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Doctors
@@ -139,7 +141,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('admin-branches')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'admin-branches' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'admin-branches' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Facilities
@@ -147,7 +149,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('admin-outbox')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'admin-outbox' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'admin-outbox' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Zoho WhatsApp Outbox
@@ -155,7 +157,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
                 <button
                   onClick={() => onTabChange('admin-master-log')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'admin-master-log' ? 'text-canto-teal bg-canto-soft-teal/60' : 'text-canto-secondary hover:text-canto-primary'
+                    activeTab === 'admin-master-log' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Master Log
@@ -170,12 +172,12 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
           {currentRole === 'patient' && (
             <button
               onClick={() => onTabChange('my-appointments')}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold text-canto-primary hover:bg-canto-surface border border-canto-border transition-colors relative"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-semibold text-ink hover:bg-canvas border border-ink-divider transition-colors relative whitespace-nowrap"
             >
-              <CalendarCheck className="w-3.5 h-3.5 text-canto-teal" />
+              <CalendarCheck className="w-3.5 h-3.5 text-accent shrink-0" />
               <span>My Appointments</span>
               {appointmentCount > 0 && (
-                <span className="bg-canto-teal text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center">
+                <span className="bg-accent text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center shrink-0">
                   {appointmentCount}
                 </span>
               )}
@@ -184,13 +186,13 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
 
           {currentRole === 'doctor' && (
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span className="text-xs font-semibold text-canto-primary">Dr. Ananya Sharma</span>
+              <span className="w-2 h-2 rounded-full bg-status-successSolid animate-pulse"></span>
+              <span className="text-xs font-semibold text-ink">{doctorName || 'Dr. Specialist'}</span>
             </div>
           )}
 
           {(currentRole === 'hospital_admin' || currentRole === 'super_admin') && (
-            <span className="text-xs font-medium text-canto-secondary hidden sm:inline">
+            <span className="text-xs font-medium text-ink-muted hidden sm:inline">
               CANTO Central Health &bull; License: REG-KA-2026-9812
             </span>
           )}

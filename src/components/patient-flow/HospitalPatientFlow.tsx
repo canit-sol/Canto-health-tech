@@ -876,7 +876,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
   // Helper for dynamic Lucide icon rendering
   const renderSpecialityIcon = (iconName?: string) => {
-    const iconClass = 'w-6 h-6 text-mint-900';
+    const iconClass = 'w-6 h-6 text-accent';
     switch (iconName?.toLowerCase()) {
       case 'heartpulse':
       case 'heart':
@@ -959,7 +959,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   // Loading skeleton while resolving route or hospital
   if (resolveStatus === 'loading' || isLoadingHospital) {
     return (
-      <div className="min-h-screen bg-cream py-6 sm:py-8">
+      <div className="min-h-screen bg-canvas py-6 sm:py-8">
         <DSPageContainer className="space-y-6">
           <DSCard surface="white" padding="md">
             <div className="flex items-center gap-4">
@@ -985,12 +985,12 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   // ============================================================================
   if (confirmedReceipt) {
     return (
-      <div className="min-h-screen bg-cream py-8 sm:py-12">
+      <div className="min-h-screen bg-canvas py-8 sm:py-12">
         <DSPageContainer className="max-w-[600px]">
           <DSCard surface="white" padding="lg">
             <div className="text-center mb-6">
               <div
-                className="w-14 h-14 bg-mint-100 border border-mint-300 rounded-2xl flex items-center justify-center mx-auto mb-4 text-mint-900"
+                className="w-14 h-14 bg-accent-soft border border-accent-border rounded-2xl flex items-center justify-center mx-auto mb-4 text-accent"
                 aria-hidden="true"
               >
                 <CheckCircle2 className="w-8 h-8" />
@@ -998,7 +998,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
               <div className="mb-3">
                 <DSBadge variant="success" size="sm">Booked</DSBadge>
               </div>
-              <h1 className="font-display font-semibold text-ds-h1 text-ink tracking-[-0.02em] break-words">
+              <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] break-words">
                 Your Consultation is Booked
               </h1>
               <p className="text-sm text-ink-muted mt-1.5">
@@ -1008,19 +1008,19 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
             {/* Digital Queue Token Highlight (Soft Mint Surface) */}
             <DSCard surface="mint" padding="md" className="text-center mb-5 shadow-none">
-              <DSSectionLabel className="text-mint-900">
+              <DSSectionLabel className="text-accent">
                 Digital Queue Token
               </DSSectionLabel>
-              <div className="font-display font-semibold text-4xl sm:text-5xl text-mint-900 my-1.5 tracking-wide tabular-nums">
+              <div className="font-semibold text-4xl sm:text-5xl text-accent my-1.5 tracking-wide tabular-nums">
                 {confirmedReceipt.digital_token}
               </div>
-              <div className="text-xs text-mint-900 font-mono">
+              <div className="text-xs text-accent tabular-nums">
                 Reference: {confirmedReceipt.booking_reference}
               </div>
             </DSCard>
 
             {/* Appointment Details List */}
-            <div className="rounded-[20px] border border-ink-divider bg-cream-50 p-5 space-y-3.5 text-sm text-ink mb-6">
+            <div className="rounded-[20px] border border-ink-divider bg-white p-5 space-y-3.5 text-sm text-ink mb-6">
               {confirmedReceipt.patient_name && (
                 <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 border-b border-ink-divider pb-3">
                   <span className="text-ink-muted">Patient</span>
@@ -1063,7 +1063,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
               <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 border-b border-ink-divider pb-3">
                 <span className="text-ink-muted">Visit Type</span>
-                <span className="font-semibold text-mint-900 inline-flex items-center gap-1.5">
+                <span className="font-semibold text-accent inline-flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 shrink-0" aria-hidden="true" />
                   In-Person Clinical Visit
                 </span>
@@ -1112,9 +1112,9 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   const hospitalInitial = hospital?.name?.trim().charAt(0).toUpperCase() || '';
 
   return (
-    <div className="min-h-screen bg-cream flex flex-col">
+    <div className="min-h-screen bg-canvas flex flex-col">
       {/* 1. TOP HOSPITAL BRANDING HEADER (100% DB-DRIVEN) */}
-      <header className="bg-cream-50/95 backdrop-blur-md border-b border-ink-divider sticky top-0 z-20">
+      <header className="bg-white backdrop-blur-md border-b border-ink-divider sticky top-0 z-20">
         <DSPageContainer className="py-3 flex items-center justify-between gap-3">
           <button
             type="button"
@@ -1129,7 +1129,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
               />
             ) : (
               <div
-                className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-display font-semibold text-base shrink-0"
+                className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-semibold text-base shrink-0"
                 aria-hidden="true"
               >
                 {hospitalInitial || <Building2 className="w-5 h-5" />}
@@ -1138,7 +1138,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-display font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
+                <span className="font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
                   {hospital?.name}
                 </span>
                 {hospital?.accreditations && hospital.accreditations.length > 0 && (
@@ -1160,7 +1160,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
             <a
               href={`tel:${hospital.contact_phone}`}
               aria-label={`Call ${hospital.name} at ${hospital.contact_phone}`}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] min-w-[44px] px-3 py-1.5 text-[13px] font-semibold text-ink bg-white hover:bg-cream-100 border border-ink-divider rounded-xl transition-colors shadow-subtle shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] min-w-[44px] px-3 py-1.5 text-[13px] font-semibold text-ink bg-white hover:bg-canvas border border-ink-divider rounded-xl transition-colors shadow-subtle shrink-0"
             >
               <Phone className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">{hospital.contact_phone}</span>
@@ -1188,11 +1188,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         onClick={() =>
                           handleBackStep(step.key as 'branch' | 'speciality' | 'doctors')
                         }
-                        className={`${pillBase} bg-mint-100 border-mint-300 text-mint-900 hover:bg-mint-200 active:scale-[0.98] cursor-pointer`}
+                        className={`${pillBase} bg-accent-soft border-accent-border text-accent hover:bg-accent-soft active:scale-[0.98] cursor-pointer`}
                         aria-label={`Go back to step ${step.number}: ${step.label}`}
                       >
                         <span
-                          className="w-5 h-5 rounded-full bg-mint-900 text-white inline-flex items-center justify-center shrink-0"
+                          className="w-5 h-5 rounded-full bg-accent text-white inline-flex items-center justify-center shrink-0"
                           aria-hidden="true"
                         >
                           <Check className="w-3.5 h-3.5" />
@@ -1228,10 +1228,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 return (
                   <li key={step.key}>
                     <div
-                      className={`${pillBase} bg-cream-50 border-ink-divider text-ink-muted`}
+                      className={`${pillBase} bg-white border-ink-divider text-ink-muted`}
                     >
                       <span
-                        className="w-5 h-5 rounded-full bg-cream-200 text-ink-muted text-xs font-semibold inline-flex items-center justify-center shrink-0"
+                        className="w-5 h-5 rounded-full bg-canvas-subtle text-ink-muted text-xs font-semibold inline-flex items-center justify-center shrink-0"
                         aria-hidden="true"
                       >
                         {step.number}
@@ -1329,12 +1329,12 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   >
                     <div>
                       <div
-                        className="w-11 h-11 bg-mint-100 border border-mint-300 rounded-xl flex items-center justify-center mb-3.5 group-hover:scale-105 transition-transform"
+                        className="w-11 h-11 bg-accent-soft border border-accent-border rounded-xl flex items-center justify-center mb-3.5 group-hover:scale-105 transition-transform"
                         aria-hidden="true"
                       >
                         {renderSpecialityIcon(spec.icon_name)}
                       </div>
-                      <h2 className="font-display font-semibold text-ds-h3 text-ink group-hover:text-accent transition-colors break-words">
+                      <h2 className="font-semibold text-ds-h3 text-ink group-hover:text-accent transition-colors break-words">
                         {spec.name}
                       </h2>
                       {spec.description && (
@@ -1437,7 +1437,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                             />
                           ) : (
                             <div
-                              className="w-12 h-12 rounded-xl bg-mint-100 border border-mint-300 text-mint-900 flex items-center justify-center font-display font-semibold text-lg shrink-0"
+                              className="w-12 h-12 rounded-xl bg-accent-soft border border-accent-border text-accent flex items-center justify-center font-semibold text-lg shrink-0"
                               aria-hidden="true"
                             >
                               {getInitials(doc.name) || 'DR'}
@@ -1445,11 +1445,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           )}
 
                           <div className="min-w-0 flex-1">
-                            <h3 className="font-display font-semibold text-ds-h2 text-ink leading-snug break-words">
+                            <h3 className="font-semibold text-ds-h2 text-ink leading-snug break-words">
                               {doc.name}
                             </h3>
                             {displaySpeciality && (
-                              <p className="text-[13px] font-semibold text-mint-900 mt-0.5">
+                              <p className="text-[13px] font-semibold text-accent mt-0.5">
                                 {displaySpeciality}
                               </p>
                             )}
@@ -1510,7 +1510,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           <span className="text-[13px] text-ink-muted block leading-tight">
                             Consultation Fee
                           </span>
-                          <span className="font-display font-semibold text-ds-h2 text-ink tabular-nums">
+                          <span className="font-semibold text-ds-h2 text-ink tabular-nums">
                             ₹{doc.consultation_fee}
                           </span>
                         </div>
@@ -1569,7 +1569,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
               <DSCard surface="white" padding="md" className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-5">
                   {/* Left: Compact Portrait Tile or Soft Mint Initials */}
-                  <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-mint-100 via-cream-50 to-accent-soft shrink-0">
+                  <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0">
                     {activeDoctor?.avatar_url ? (
                       <img
                         src={activeDoctor.avatar_url}
@@ -1578,10 +1578,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       />
                     ) : (
                       <div
-                        className="w-full h-full flex items-center justify-center text-mint-900 select-none"
+                        className="w-full h-full flex items-center justify-center text-accent select-none"
                         aria-hidden="true"
                       >
-                        <span className="font-display font-semibold text-2xl sm:text-3xl tracking-tight">
+                        <span className="font-semibold text-2xl sm:text-3xl tracking-tight">
                           {getInitials(activeDoctor?.name) || 'DR'}
                         </span>
                       </div>
@@ -1595,7 +1595,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <h2
                             id="booking-step-heading"
-                            className="font-display font-semibold text-ds-h1 text-ink break-words"
+                            className="font-semibold text-ds-h1 text-ink break-words"
                           >
                             {activeDoctor?.name}
                           </h2>
@@ -1608,7 +1608,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </div>
 
                         {(activeDoctor?.designation || activeDoctor?.speciality_name || activeSpeciality?.name) && (
-                          <p className="text-sm font-semibold text-mint-900">
+                          <p className="text-sm font-semibold text-accent">
                             {[
                               activeDoctor?.designation,
                               activeDoctor?.speciality_name || activeSpeciality?.name,
@@ -1660,7 +1660,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         ].map((item, idx) => (
                           <span
                             key={idx}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-divider bg-cream-50 text-[13px] font-medium text-ink"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-divider bg-white text-[13px] font-medium text-ink"
                           >
                             <Award className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
                             <span>{item}</span>
@@ -1718,7 +1718,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       className={`rounded-xl border border-ink-divider/80 bg-ink-divider/60 grid ${gridColsClass} gap-px overflow-hidden`}
                     >
                       {statBoxes.map((box) => (
-                        <div key={box.label} className="px-4 py-3 min-w-0 bg-cream-50/90">
+                        <div key={box.label} className="px-4 py-3 min-w-0 bg-white">
                           <DSSectionLabel as="span" className="block">
                             {box.label}
                           </DSSectionLabel>
@@ -1748,13 +1748,13 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   <div className="space-y-3 border-b border-ink-divider/70 pb-4">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                       <div>
-                        <h3 className="font-display font-semibold text-ds-h2 text-ink">
+                        <h3 className="font-semibold text-ds-h2 text-ink">
                           Schedule an Appointment
                         </h3>
                         {activeBranch ? (
                           <div className="text-[13px] text-ink-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="inline-flex items-center gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 shrink-0 text-mint-900" aria-hidden="true" />
+                              <MapPin className="w-3.5 h-3.5 shrink-0 text-accent" aria-hidden="true" />
                               <span>
                                 <span className="font-semibold text-ink">{activeBranch.name}</span>
                                 {activeBranch.address_line1 ? ` · ${activeBranch.address_line1}` : ''}
@@ -1796,7 +1796,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                                 className={`text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
                                   isCurrent
                                     ? 'bg-accent-soft/40 border-accent text-ink ring-1 ring-accent'
-                                    : 'bg-cream-50 border-ink-divider text-ink hover:border-accent-vivid'
+                                    : 'bg-white border-ink-divider text-ink hover:border-accent-vivid'
                                 }`}
                               >
                                 <span className="text-sm font-semibold block">
@@ -1839,7 +1839,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   {/* 1. Date Picker (7-day balanced grid with week stepper) */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display font-semibold text-ds-h2 text-ink">
+                      <h3 className="font-semibold text-ds-h2 text-ink">
                         1. Select Date
                       </h3>
                       <div className="flex items-center gap-1.5">
@@ -1851,7 +1851,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           aria-label="Previous 7 days"
                           disabled={dateWeekPage === 0}
                           onClick={() => setDateWeekPage(0)}
-                          className="w-8 h-8 rounded-lg border border-ink-divider bg-cream-50 flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
+                          className="w-8 h-8 rounded-lg border border-ink-divider bg-white flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
                         >
                           <ChevronLeft className="w-4 h-4" />
                         </button>
@@ -1860,7 +1860,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           aria-label="Next 7 days"
                           disabled={dateWeekPage === 1}
                           onClick={() => setDateWeekPage(1)}
-                          className="w-8 h-8 rounded-lg border border-ink-divider bg-cream-50 flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
+                          className="w-8 h-8 rounded-lg border border-ink-divider bg-white flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
                         >
                           <ChevronRight className="w-4 h-4" />
                         </button>
@@ -1889,16 +1889,16 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                             }}
                             className={`h-[72px] py-2 px-1.5 rounded-xl flex flex-col items-center justify-center border transition-all duration-150 ${
                               isDisabled
-                                ? 'bg-cream-200/60 text-ink-muted/50 border-ink-divider/60 opacity-60 cursor-not-allowed'
+                                ? 'bg-canvas-subtle text-ink-muted/50 border-ink-divider/60 opacity-60 cursor-not-allowed'
                                 : isSelected
                                 ? 'bg-accent text-white border-accent shadow-subtle'
-                                : 'bg-cream-50 text-ink border-ink-divider hover:border-accent-vivid hover:bg-accent-soft/40'
+                                : 'bg-white text-ink border-ink-divider hover:border-accent-vivid hover:bg-accent-soft/40'
                             }`}
                           >
                             <span className="text-[11px] uppercase font-semibold tracking-wider leading-none">
                               {item.isToday ? 'Today' : item.weekday}
                             </span>
-                            <span className="font-display font-semibold text-lg leading-tight my-1">
+                            <span className="font-semibold text-lg leading-tight my-1">
                               {item.dayNum}
                             </span>
                             <span className="text-[12px] font-medium leading-none">{item.month}</span>
@@ -1924,7 +1924,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       return (
                         <>
                           <div className="flex items-baseline justify-between gap-2">
-                            <h3 className="font-display font-semibold text-ds-h2 text-ink">
+                            <h3 className="font-semibold text-ds-h2 text-ink">
                               2. Select Time Slot
                             </h3>
                             {appointmentDuration && (
@@ -1937,7 +1937,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           {isLoadingSlots ? (
                             <DSSkeletonSlotGrid count={12} />
                           ) : groupedSlots.length === 0 ? (
-                            <div className="rounded-[20px] bg-cream-50/90 border border-ink-divider/80 px-4 py-4 text-center max-w-md mx-auto">
+                            <div className="rounded-[20px] bg-white border border-ink-divider/80 px-4 py-4 text-center max-w-md mx-auto">
                               <div className="w-8 h-8 rounded-full bg-white border border-ink-divider text-ink-muted flex items-center justify-center mx-auto mb-2">
                                 <Clock className="w-4 h-4" aria-hidden="true" />
                               </div>
@@ -1985,8 +1985,8 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                                             onClick={() => handleSelectSlot(slot)}
                                             className={`h-[40px] px-1.5 rounded-[10px] border font-sans text-[14px] font-medium tabular-nums whitespace-nowrap flex items-center justify-center transition-colors ${
                                               isChosen
-                                                ? 'bg-[#021245] text-white border-[#021245]'
-                                                : 'bg-cream-50 text-ink border-ink-divider hover:border-[#021245] hover:bg-accent-soft/40'
+                                                ? 'bg-accent text-white border-accent'
+                                                : 'bg-white text-ink border-ink-divider hover:border-accent hover:bg-accent-soft/40'
                                             }`}
                                           >
                                             {formatTime12Hour(slot.start_time)}
@@ -2024,7 +2024,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   {/* Proceed to Book CTA Bar below Slots */}
                   <div
                     ref={proceedSectionRef}
-                    className="rounded-xl bg-cream-50 border border-ink-divider px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 scroll-mt-36"
+                    className="rounded-xl bg-white border border-ink-divider px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 scroll-mt-36"
                   >
                     <div className="text-sm text-ink-body">
                       {effectiveSlot ? (
@@ -2070,7 +2070,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-ink-divider/70">
                       <div>
-                        <h2 id="patient-details-heading" className="font-display font-semibold text-ds-h1 text-ink">
+                        <h2 id="patient-details-heading" className="font-semibold text-ds-h1 text-ink">
                           Patient Details
                         </h2>
                         <p className="text-[13px] text-ink-muted mt-0.5">
@@ -2078,7 +2078,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </p>
                       </div>
 
-                      <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-cream-50 border border-ink-divider hover:border-accent-border cursor-pointer select-none self-start sm:self-center">
+                      <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-ink-divider hover:border-accent-border cursor-pointer select-none self-start sm:self-center">
                         <input
                           type="checkbox"
                           checked={bookingForSelf}
@@ -2162,7 +2162,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         <div
                           role="radiogroup"
                           aria-label="Patient gender"
-                          className={`rounded-xl border bg-cream-50 p-1 grid grid-cols-3 gap-1 ${
+                          className={`rounded-xl border bg-white p-1 grid grid-cols-3 gap-1 ${
                             formErrors.gender ? 'border-status-dangerSolid' : 'border-ink-border'
                           }`}
                         >
@@ -2214,7 +2214,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           }`}
                         >
                           <span
-                            className="inline-flex items-center px-3 bg-cream-200 border-r border-ink-border text-sm font-semibold text-ink select-none shrink-0"
+                            className="inline-flex items-center px-3 bg-canvas-subtle border-r border-ink-border text-sm font-semibold text-ink select-none shrink-0"
                             aria-hidden="true"
                           >
                             +91
@@ -2325,7 +2325,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                     </div>
 
                     {/* WhatsApp consent (unchecked by default) + Privacy link */}
-                    <div className="rounded-xl bg-cream-50/90 border border-ink-divider p-3.5 space-y-1.5">
+                    <div className="rounded-xl bg-white border border-ink-divider p-3.5 space-y-1.5">
                       <label className="flex items-start gap-2.5 cursor-pointer">
                         <input
                           type="checkbox"
@@ -2360,19 +2360,19 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 <aside className="hidden lg:block lg:sticky lg:top-36" aria-label="Appointment summary">
                   <DSCard surface="white" padding="md" className="space-y-4">
                     <div className="flex items-center justify-between border-b border-ink-divider pb-3">
-                      <h3 className="font-display font-semibold text-lg text-ink whitespace-nowrap">
+                      <h3 className="font-semibold text-lg text-ink whitespace-nowrap">
                         Appointment Summary
                       </h3>
                     </div>
 
                     <div className="space-y-3.5 text-sm">
                       <div className="flex items-start gap-2.5">
-                        <User className="w-4 h-4 mt-0.5 text-mint-900 shrink-0" aria-hidden="true" />
+                        <User className="w-4 h-4 mt-0.5 text-accent shrink-0" aria-hidden="true" />
                         <div className="min-w-0">
                           <span className="text-[13px] text-ink-muted block leading-tight">Doctor</span>
                           <span className="font-semibold text-ink block mt-0.5">{activeDoctor?.name || 'Clinician'}</span>
                           {(activeDoctor?.speciality_name || activeSpeciality?.name) && (
-                            <span className="text-[13px] text-mint-900 font-medium block">
+                            <span className="text-[13px] text-accent font-medium block">
                               {activeDoctor?.speciality_name || activeSpeciality?.name}
                             </span>
                           )}
@@ -2380,7 +2380,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       </div>
 
                       <div className="flex items-start gap-2.5">
-                        <MapPin className="w-4 h-4 mt-0.5 text-mint-900 shrink-0" aria-hidden="true" />
+                        <MapPin className="w-4 h-4 mt-0.5 text-accent shrink-0" aria-hidden="true" />
                         <div className="min-w-0">
                           <span className="text-[13px] text-ink-muted block leading-tight">Branch &amp; Address</span>
                           <span className="font-semibold text-ink block mt-0.5">
@@ -2396,7 +2396,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       </div>
 
                       <div className="flex items-start gap-2.5">
-                        <Calendar className="w-4 h-4 mt-0.5 text-mint-900 shrink-0" aria-hidden="true" />
+                        <Calendar className="w-4 h-4 mt-0.5 text-accent shrink-0" aria-hidden="true" />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[13px] text-ink-muted block leading-tight">Date &amp; Time</span>
@@ -2416,14 +2416,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </div>
                       </div>
 
-                      <div className="rounded-xl bg-cream-50 border border-ink-divider px-3.5 py-3 flex items-center justify-between gap-2">
+                      <div className="rounded-xl bg-white border border-ink-divider px-3.5 py-3 flex items-center justify-between gap-2">
                         <div>
                           <span className="text-[13px] text-ink-muted block leading-tight">Consultation Fee</span>
-                          <span className="text-[13px] font-semibold text-mint-900 block mt-0.5">
+                          <span className="text-[13px] font-semibold text-accent block mt-0.5">
                             Pay at the hospital
                           </span>
                         </div>
-                        <span className="font-display font-semibold text-ds-h2 text-ink tabular-nums">
+                        <span className="font-semibold text-ds-h2 text-ink tabular-nums">
                           ₹{activeDoctor?.consultation_fee}
                         </span>
                       </div>
@@ -2447,11 +2447,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
             {/* MOBILE STICKY BOTTOM SUMMARY BAR (Patient Details step only) */}
             {isDetailsStep && (
-              <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-ink-divider py-2.5 safe-bottom-bar shadow-[0_-6px_24px_rgba(2,18,69,0.08)]">
+              <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-ink-divider py-2.5 safe-bottom-bar shadow-elevated">
                 <DSPageContainer className="flex items-center justify-between gap-2.5">
                   <div className="min-w-0 leading-tight">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="font-display font-semibold text-base text-ink tabular-nums">
+                      <span className="font-semibold text-base text-ink tabular-nums">
                         ₹{activeDoctor?.consultation_fee}
                       </span>
                       {effectiveSlot && (
@@ -2460,7 +2460,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </span>
                       )}
                     </div>
-                    <p className="text-[13px] font-medium text-mint-900">
+                    <p className="text-[13px] font-medium text-accent">
                       Pay at the hospital
                     </p>
                   </div>
@@ -2485,7 +2485,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
       {/* DB-DRIVEN HOSPITAL FOOTER (Zero Hardcoded Details) */}
       {hospital && (
-        <footer className="border-t border-ink-divider bg-cream-50 py-6">
+        <footer className="border-t border-ink-divider bg-white py-6">
           <DSPageContainer className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-[13px] text-ink-muted">
             <div className="font-semibold text-ink text-sm">{hospital.name}</div>
             <div className="flex flex-wrap items-center gap-4">

@@ -44,7 +44,7 @@ export const StickySaveBar: React.FC<StickySaveBarProps> = ({
 
   return (
     <div
-      className="fixed bottom-0 inset-x-0 z-30 w-full bg-white/95 backdrop-blur-md border-t border-ink-divider shadow-[0_-4px_20px_rgba(30,36,32,0.06)] safe-bottom-bar"
+      className="fixed bottom-0 inset-x-0 z-30 w-full bg-white/95 backdrop-blur-md border-t border-ink-divider shadow-elevated safe-bottom-bar"
       role="region"
       aria-label="Save changes bar"
     >
