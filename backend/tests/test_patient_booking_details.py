@@ -72,6 +72,13 @@ class TestPatientBookingDetails(unittest.TestCase):
                 VALUES ('bd-det-1', 'br-det-1', 'dept-det-1', 1)
                 """
             )
+            conn.execute(
+                """
+                INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at)
+                VALUES ('hs-det-1', 'hosp-det-1', 'spec-1', 'Cardiology', 'cardiology', 1, ?)
+                """,
+                (now_iso,),
+            )
             # Doctor 1: complete profile + weekly schedule across all days so next_available always resolves
             conn.execute(
                 """

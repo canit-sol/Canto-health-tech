@@ -17,7 +17,7 @@ import time
 import shutil
 import unittest
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 
 TEST_DB_PATH = Path(__file__).resolve().parent / "test_prod_readiness.db"
@@ -101,6 +101,10 @@ class TestProductionReadiness(unittest.TestCase):
                 INSERT INTO branch_departments (id, branch_id, department_id, is_active)
                 VALUES ('bd-a1', 'br-a1', 'dept-a1', 1)
             """)
+            conn.execute("""
+                INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at)
+                VALUES ('hs-a1', 'hosp-a', 'spec-1', 'Cardiology', 'cardiology', 1, ?)
+            """, (now_iso,))
 
             # Hospital A Doctor
             doc_a_pw = hash_password("DoctorPass123456!")
@@ -188,6 +192,10 @@ class TestProductionReadiness(unittest.TestCase):
                 INSERT INTO branch_departments (id, branch_id, department_id, is_active)
                 VALUES ('bd-b1', 'br-b1', 'dept-b1', 1)
             """)
+            conn.execute("""
+                INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at)
+                VALUES ('hs-b1', 'hosp-b', 'spec-1', 'Cardiology', 'cardiology', 1, ?)
+            """, (now_iso,))
 
             # Hospital B Doctor
             doc_b_pw = hash_password("DoctorPassB123456!")
@@ -626,9 +634,11 @@ class TestProductionReadiness(unittest.TestCase):
         - Patient booking at Hospital B with same phone does NOT overwrite Hospital A's contact
         - Hospital A Admin can only see Hospital A's CRM contact
         """
-        # 1. Fetch available slots for Doctor A on Monday 2026-12-07
+        # 1. Fetch available slots for Doctor A on strictly future Monday
+        today_d = date.today()
+        future_monday = (today_d + timedelta(days=(7 - today_d.weekday()) or 7)).isoformat()
         res_slots = self.client.get(
-            "/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date=2026-12-07"
+            f"/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={future_monday}"
         )
         self.assertEqual(res_slots.status_code, 200)
         slots_data = res_slots.json()
@@ -642,7 +652,7 @@ class TestProductionReadiness(unittest.TestCase):
             "branch_slug": "jayanagar",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-ramesh-babu",
-            "appointment_date": "2026-12-07",
+            "appointment_date": future_monday,
             "start_time": "10:00",
             "end_time": "10:20",
             "patient_name": "Priya Sharma",
@@ -657,7 +667,7 @@ class TestProductionReadiness(unittest.TestCase):
 
         # 3. Confirm slot 10:00 disappeared from available slots
         res_slots_after = self.client.get(
-            "/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date=2026-12-07"
+            f"/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={future_monday}"
         )
         slots_after = [s["start_time"] for s in res_slots_after.json().get("slots", [])]
         self.assertNotIn("10:00", slots_after)
@@ -683,7 +693,7 @@ class TestProductionReadiness(unittest.TestCase):
             "branch_slug": "old-airport-rd",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-sunil-rao",
-            "appointment_date": "2026-12-07",
+            "appointment_date": future_monday,
             "start_time": "10:00",
             "end_time": "10:20",
             "patient_name": "Priya Sharma (Manipal)",
@@ -728,13 +738,15 @@ class TestProductionReadiness(unittest.TestCase):
         Two simultaneous booking requests for the exact same slot:
         Exactly one must succeed (HTTP 201) and the second must receive HTTP 409 Conflict.
         """
+        today_d = date.today()
+        future_monday = (today_d + timedelta(days=(7 - today_d.weekday()) or 7)).isoformat()
         target_slot = "14:00"
         payload_1 = {
             "hospital_slug": "apollo-bangalore",
             "branch_slug": "jayanagar",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-ramesh-babu",
-            "appointment_date": "2026-12-07",
+            "appointment_date": future_monday,
             "start_time": target_slot,
             "end_time": "14:20",
             "patient_name": "Concurrent Patient One",
@@ -746,7 +758,7 @@ class TestProductionReadiness(unittest.TestCase):
             "branch_slug": "jayanagar",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-ramesh-babu",
-            "appointment_date": "2026-12-07",
+            "appointment_date": future_monday,
             "start_time": target_slot,
             "end_time": "14:20",
             "patient_name": "Concurrent Patient Two",
@@ -775,9 +787,9 @@ class TestProductionReadiness(unittest.TestCase):
             appts = conn.execute(
                 """
                 SELECT id, patient_name FROM appointments
-                WHERE doctor_assignment_id = 'da-a1' AND appointment_date = '2026-12-07' AND start_time = ?
+                WHERE doctor_assignment_id = 'da-a1' AND appointment_date = ? AND start_time = ?
                 """,
-                (target_slot,)
+                (future_monday, target_slot)
             ).fetchall()
             self.assertEqual(len(appts), 1)
 
@@ -788,9 +800,12 @@ class TestProductionReadiness(unittest.TestCase):
         """
         Creating a doctor leave exception for a date suppresses all slots for that doctor on that date.
         """
-        # 1. Verify slots exist on 2026-12-14 (next Monday)
+        # 1. Verify slots exist on future Monday (+7 days after future_monday)
+        today_d = date.today()
+        future_monday = today_d + timedelta(days=(7 - today_d.weekday()) or 7)
+        leave_monday = (future_monday + timedelta(days=7)).isoformat()
         res_before = self.client.get(
-            "/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date=2026-12-14"
+            f"/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={leave_monday}"
         )
         self.assertEqual(res_before.status_code, 200)
         self.assertGreater(res_before.json().get("available_count", 0), 0)
@@ -801,7 +816,7 @@ class TestProductionReadiness(unittest.TestCase):
             "doctor_assignment_id": "da-a1",
             "hospital_id": "hosp-a",
             "branch_id": "br-a1",
-            "exception_date": "2026-12-14",
+            "exception_date": leave_monday,
             "session_type": "full_day",
             "exception_type": "doctor_leave",
             "reason": "Attending Annual Cardiology Conference"
@@ -810,7 +825,7 @@ class TestProductionReadiness(unittest.TestCase):
 
         # 3. Verify all slots on that date are now suppressed
         res_after = self.client.get(
-            "/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date=2026-12-14"
+            f"/api/catalyst/public/flow/apollo-bangalore/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={leave_monday}"
         )
         self.assertEqual(res_after.status_code, 200)
         data = res_after.json()

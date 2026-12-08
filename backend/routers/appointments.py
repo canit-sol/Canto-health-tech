@@ -119,7 +119,8 @@ def book_appointment_slot(
         # 1. Fetch slot with write lock
         slot = conn.execute(
             """
-            SELECT s.*, da.doctor_id, da.branch_department_id, da.is_active as assignment_is_active,
+            SELECT s.*, da.doctor_id, da.branch_department_id, da.speciality_id as assignment_speciality_id,
+                   da.is_active as assignment_is_active,
                    COALESCE(da.consultation_fee, d.consultation_fee) as fee,
                    bd.branch_id, b.hospital_id, b.is_active as branch_is_active,
                    p.first_name as doc_first_name, p.last_name as doc_last_name,
@@ -165,6 +166,30 @@ def book_appointment_slot(
             patient_id = "usr-patient-arjun"
             patient = conn.execute("SELECT * FROM profiles WHERE id = ?", (patient_id,)).fetchone()
 
+        # Resolve speciality_id from assignment or doctor's primary speciality (and verify active if present)
+        resolved_spec_id = slot["assignment_speciality_id"]
+        if not resolved_spec_id:
+            prim_row = conn.execute(
+                """
+                SELECT speciality_id FROM doctor_specialities
+                WHERE doctor_id = ? AND is_active = 1 AND (hospital_id = ? OR hospital_id IS NULL)
+                ORDER BY is_primary DESC LIMIT 1
+                """,
+                (slot["doctor_id"], slot["hospital_id"]),
+            ).fetchone()
+            resolved_spec_id = prim_row["speciality_id"] if prim_row else None
+
+        if resolved_spec_id:
+            hs_active = conn.execute(
+                "SELECT is_active FROM hospital_specialities WHERE hospital_id = ? AND speciality_id = ?",
+                (slot["hospital_id"], resolved_spec_id),
+            ).fetchone()
+            if hs_active is not None and not bool(hs_active["is_active"]):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Cannot book: this speciality has been deactivated by the hospital.",
+                )
+
         # 2. Mark slot booked
         conn.execute(
             "UPDATE appointment_slots SET status = 'booked' WHERE id = ?",
@@ -183,14 +208,14 @@ def book_appointment_slot(
                 id, booking_reference, digital_token, patient_id, doctor_id, hospital_id, branch_id,
                 doctor_assignment_id, slot_id, appointment_date, start_time, end_time,
                 consultation_type, consultation_fee, currency, status, chief_complaint,
-                symptoms, payment_status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                symptoms, payment_status, speciality_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 appt_id, booking_ref, digital_token, patient_id, slot["doctor_id"], slot["hospital_id"],
                 slot["branch_id"], slot["doctor_assignment_id"], req.slot_id, slot["slot_date"],
                 slot["start_time"], slot["end_time"], req.consultation_type, slot["fee"],
-                "INR", "booked", req.chief_complaint, req.symptoms, "pending", now_iso, now_iso
+                "INR", "booked", req.chief_complaint, req.symptoms, "pending", resolved_spec_id, now_iso, now_iso
             )
         )
 
@@ -416,14 +441,18 @@ def list_appointments(
                 d.qualification as doctor_qualification,
                 h.name as hospital_name, h.slug as hospital_slug,
                 b.name as branch_name, b.code as branch_code,
-                sp.name as speciality_name
+                COALESCE(a.speciality_id, da.speciality_id) as resolved_speciality_id,
+                COALESCE(NULLIF(trim(hs.name), ''), sp.name) as speciality_name
             FROM appointments a
             LEFT JOIN profiles pat_p ON a.patient_id = pat_p.id AND a.patient_id != ''
             JOIN doctors d ON a.doctor_id = d.id
             JOIN profiles doc_p ON d.id = doc_p.id
             JOIN hospitals h ON a.hospital_id = h.id
             JOIN branches b ON a.branch_id = b.id
-            LEFT JOIN specialities sp ON a.speciality_id = sp.id
+            LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
+            LEFT JOIN hospital_specialities hs
+                ON hs.hospital_id = a.hospital_id AND hs.speciality_id = COALESCE(a.speciality_id, da.speciality_id)
+            LEFT JOIN specialities sp ON COALESCE(a.speciality_id, da.speciality_id) = sp.id
             WHERE 1=1
         """
         params = []
@@ -485,6 +514,7 @@ def list_appointments(
                     "qualification": r["doctor_qualification"],
                     "speciality": r["speciality_name"]
                 },
+                "speciality_id": r["resolved_speciality_id"],
                 "speciality_name": r["speciality_name"],
                 "hospital_id": r["hospital_id"],
                 "hospital": {
@@ -527,7 +557,19 @@ def get_appointment_details(
     Enforces tenant boundaries: hospital admins can only view their hospital's appointments.
     """
     with get_db() as conn:
-        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (id,)).fetchone()
+        appt = conn.execute(
+            """
+            SELECT a.*,
+                   COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS speciality_name
+            FROM appointments a
+            LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
+            LEFT JOIN hospital_specialities hs
+                ON hs.hospital_id = a.hospital_id AND hs.speciality_id = COALESCE(a.speciality_id, da.speciality_id)
+            LEFT JOIN specialities sp ON COALESCE(a.speciality_id, da.speciality_id) = sp.id
+            WHERE a.id = ?
+            """,
+            (id,),
+        ).fetchone()
         if not appt:
             raise HTTPException(status_code=404, detail="Appointment not found.")
 

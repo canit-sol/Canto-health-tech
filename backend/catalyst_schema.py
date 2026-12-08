@@ -17,6 +17,7 @@ TABLES_TOPOLOGICAL_ORDER = [
 
     # Level 2: Facilities, Clinical Identities & Audit Logs
     "branches",
+    "hospital_specialities",
     "doctors",
     "patients",
     "login_logs",
@@ -175,6 +176,21 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "emergency24x7", "type": "Boolean", "is_mandatory": True, "default": True},
             {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "active"},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
+        ]
+    },
+    "hospital_specialities": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": True},
+            {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": True},
+            {"name": "name", "type": "Var Char", "max_length": 100, "is_mandatory": True},
+            {"name": "slug", "type": "Var Char", "max_length": 100, "is_mandatory": True},
+            {"name": "description", "type": "Text", "is_mandatory": False},
+            {"name": "icon_name", "type": "Var Char", "max_length": 50, "is_mandatory": False, "default": "Stethoscope"},
+            {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True},
+            {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True},
+            {"name": "name_key", "type": "Var Char", "max_length": 180, "is_unique": True, "is_mandatory": True},
+            {"name": "slug_key", "type": "Var Char", "max_length": 180, "is_unique": True, "is_mandatory": True}
         ]
     },
     "doctors": {
@@ -430,7 +446,8 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "patient_pin_code", "type": "Var Char", "max_length": 10, "is_mandatory": False},
             {"name": "whatsapp_consent", "type": "Boolean", "is_mandatory": True, "default": False},
             {"name": "whatsapp_consent_at", "type": "DateTime", "is_mandatory": False},
-            {"name": "booking_for_self", "type": "Boolean", "is_mandatory": True, "default": True}
+            {"name": "booking_for_self", "type": "Boolean", "is_mandatory": True, "default": True},
+            {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": False}
         ]
     },
 

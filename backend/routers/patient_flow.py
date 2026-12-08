@@ -25,7 +25,8 @@ from pydantic import BaseModel, Field
 
 from backend.database import get_db
 from backend.auth import get_client_ip, require_super_admin, UserContext
-from hospital_profile_utils import build_coming_soon_payload
+from hospital_profile_utils import build_coming_soon_payload, parse_social_links
+from speciality_sync import get_branch_active_specialities
 
 router = APIRouter(prefix="/api/catalyst/public/flow", tags=["Patient Flow"])
 
@@ -416,12 +417,11 @@ def get_hospital_flow_data(hospital_slug: str):
         if not bool(h["is_published"]):
             return _coming_soon_for_row(h, {"branches": []})
 
-        # Fetch branches with count of active doctors and specialities
+        # Fetch branches with count of active doctors; derive branch specialities strictly from active hospital_specialities
         branches = conn.execute(
             """
             SELECT b.*,
-                   COUNT(DISTINCT da.doctor_id) as doctor_count,
-                   COUNT(DISTINCT da.speciality_id) as speciality_count
+                   COUNT(DISTINCT da.doctor_id) as doctor_count
             FROM branches b
             LEFT JOIN branch_departments bd ON b.id = bd.branch_id AND bd.is_active = 1
             LEFT JOIN doctor_assignments da ON bd.id = da.branch_department_id AND da.is_active = 1
@@ -431,6 +431,11 @@ def get_hospital_flow_data(hospital_slug: str):
             """,
             (h["id"],)
         ).fetchall()
+
+        branch_specs_map = {
+            b["id"]: get_branch_active_specialities(conn, h["id"], b["id"])
+            for b in branches
+        }
 
         accreditations = []
         if h["accreditations"]:
@@ -461,6 +466,7 @@ def get_hospital_flow_data(hospital_slug: str):
                 "website_url": h["website_url"],
                 "contact_email": h["contact_email"],
                 "contact_phone": h["contact_phone"],
+                "social_links": parse_social_links(h_dict.get("social_links")),
                 "city": h["city"],
                 "state": h["state"],
                 "postal_code": h["postal_code"],
@@ -480,8 +486,14 @@ def get_hospital_flow_data(hospital_slug: str):
                     "timezone": b["timezone"],
                     "phone": b["phone"],
                     "email": b["email"],
+                    "image_url": dict(b).get("image_url"),
+                    "map_url": dict(b).get("map_url"),
+                    "operating_hours": dict(b).get("operating_hours"),
+                    "emergency_phone": dict(b).get("emergency_phone"),
+                    "description": dict(b).get("description"),
                     "doctor_count": b["doctor_count"],
-                    "speciality_count": b["speciality_count"]
+                    "speciality_count": len(branch_specs_map.get(b["id"], [])),
+                    "specialities": branch_specs_map.get(b["id"], []),
                 }
                 for b in branches
             ]
@@ -495,8 +507,8 @@ def get_hospital_flow_data(hospital_slug: str):
 @router.get("/{hospital_slug}/branches/{branch_slug}/specialities")
 def get_branch_specialities(hospital_slug: str, branch_slug: str):
     """
-    Returns only active specialities that have active doctor assignments at this branch.
-    A speciality with no doctors never appears.
+    Returns ONLY active hospital_specialities for this hospital that have active doctor
+    assignments at this branch. Never uses global catalog or dummy items.
     """
     with get_db() as conn:
         h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (hospital_slug,)).fetchone()
@@ -512,30 +524,7 @@ def get_branch_specialities(hospital_slug: str, branch_slug: str):
         if not b:
             raise HTTPException(status_code=404, detail="Branch not found")
 
-        # Query specialities with active doctor assignments at this branch
-        specialities = conn.execute(
-            """
-            SELECT s.id, s.name, s.slug, s.description, s.icon_name,
-                   COUNT(DISTINCT da.doctor_id) as doctor_count
-            FROM specialities s
-            JOIN doctor_assignments da ON da.is_active = 1 AND (
-                da.speciality_id = s.id
-                OR EXISTS (
-                    SELECT 1 FROM doctor_specialities ds
-                    WHERE ds.doctor_id = da.doctor_id
-                      AND ds.speciality_id = s.id
-                      AND ds.is_active = 1
-                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
-                )
-            )
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            WHERE bd.branch_id = ? AND bd.is_active = 1 AND s.is_active = 1
-            GROUP BY s.id
-            HAVING doctor_count > 0
-            ORDER BY s.name ASC
-            """,
-            (h["id"], b["id"])
-        ).fetchall()
+        specialities = get_branch_active_specialities(conn, h["id"], b["id"])
 
         return {
             "branch": {
@@ -543,7 +532,7 @@ def get_branch_specialities(hospital_slug: str, branch_slug: str):
                 "name": b["name"],
                 "slug": b["slug"]
             },
-            "specialities": [dict(s) for s in specialities]
+            "specialities": specialities
         }
 
 
@@ -554,7 +543,7 @@ def get_branch_specialities(hospital_slug: str, branch_slug: str):
 @router.get("/{hospital_slug}/branches/{branch_slug}/specialities/{spec_slug}/doctors")
 def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: str):
     """
-    Returns active doctors assigned to this branch for this speciality.
+    Returns active doctors assigned to this branch for this hospital-scoped active speciality.
     Resolves doctor slug exclusively from hospital_doctor_slugs.
     """
     with get_db() as conn:
@@ -571,7 +560,21 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
         if not b:
             raise HTTPException(status_code=404, detail="Branch not found")
 
-        s = conn.execute("SELECT id, name, slug FROM specialities WHERE slug = ? AND is_active = 1", (spec_slug,)).fetchone()
+        s = conn.execute(
+            """
+            SELECT
+                hs.speciality_id AS id,
+                COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS name,
+                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) AS slug
+            FROM hospital_specialities hs
+            JOIN specialities sp ON sp.id = hs.speciality_id
+            WHERE hs.hospital_id = ?
+              AND hs.is_active = 1
+              AND (lower(trim(COALESCE(NULLIF(trim(hs.slug), ''), sp.slug))) = lower(?) OR lower(sp.slug) = lower(?))
+            LIMIT 1
+            """,
+            (h["id"], spec_slug, spec_slug),
+        ).fetchone()
         if not s:
             raise HTTPException(status_code=404, detail="Speciality not found")
 
@@ -706,17 +709,21 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
         if not d or not p:
             raise HTTPException(status_code=404, detail="Doctor profile data missing")
 
-        # Query all active assignments for this doctor within this hospital
+        # Query all active assignments for this doctor within this hospital (resolved via hospital_specialities)
         assignments = conn.execute(
             """
             SELECT da.*,
                    b.id as branch_id, b.name as branch_name, b.slug as branch_slug,
-                   b.address_line1, b.city, b.timezone,
-                   s.id as speciality_id, s.name as speciality_name, s.slug as speciality_slug, s.icon_name
+                   b.address_line1, b.city, b.timezone, b.image_url as branch_image_url, b.map_url as branch_map_url,
+                   s.id as speciality_id,
+                   COALESCE(NULLIF(trim(hs.name), ''), s.name) as speciality_name,
+                   COALESCE(NULLIF(trim(hs.slug), ''), s.slug) as speciality_slug,
+                   COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') as icon_name
             FROM doctor_assignments da
             JOIN branch_departments bd ON da.branch_department_id = bd.id
             JOIN branches b ON bd.branch_id = b.id
-            LEFT JOIN specialities s ON da.speciality_id = s.id
+            LEFT JOIN hospital_specialities hs ON hs.hospital_id = b.hospital_id AND hs.speciality_id = da.speciality_id AND hs.is_active = 1
+            LEFT JOIN specialities s ON da.speciality_id = s.id AND hs.id IS NOT NULL
             WHERE da.doctor_id = ? AND b.hospital_id = ? AND da.is_active = 1 AND b.is_active = 1
             ORDER BY b.name ASC
             """,
@@ -750,6 +757,8 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 "address": a["address_line1"],
                 "city": a["city"],
                 "full_address": full_branch_address,
+                "image_url": dict(a).get("branch_image_url"),
+                "map_url": dict(a).get("branch_map_url"),
                 "timezone": a["timezone"],
                 "consultation_fee": a["consultation_fee"] or d["consultation_fee"],
                 "designation": dict(a).get("designation") or None,
@@ -784,13 +793,22 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
 
         doc_specs_rows = conn.execute(
             """
-            SELECT s.id, s.name, s.slug, ds.is_primary
-            FROM specialities s
-            JOIN doctor_specialities ds ON s.id = ds.speciality_id
-            WHERE ds.doctor_id = ? AND ds.is_active = 1 AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
-            ORDER BY ds.is_primary DESC, s.name ASC
+            SELECT
+                hs.speciality_id AS id,
+                COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
+                COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
+                ds.is_primary
+            FROM hospital_specialities hs
+            JOIN specialities s ON s.id = hs.speciality_id
+            JOIN doctor_specialities ds ON hs.speciality_id = ds.speciality_id
+            WHERE hs.hospital_id = ?
+              AND hs.is_active = 1
+              AND ds.doctor_id = ?
+              AND ds.is_active = 1
+              AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
+            ORDER BY ds.is_primary DESC, lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
             """,
-            (doctor_id, h["id"]),
+            (h["id"], doctor_id, h["id"]),
         ).fetchall()
         doc_specialities = [dict(sp) for sp in doc_specs_rows]
         if not doc_specialities:
@@ -1256,9 +1274,23 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
 
         doctor_id = hds["doctor_id"]
 
-        s = conn.execute("SELECT id, name, slug FROM specialities WHERE slug = ? AND is_active = 1", (req.speciality_slug,)).fetchone()
+        s = conn.execute(
+            """
+            SELECT
+                hs.speciality_id AS id,
+                COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS name,
+                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) AS slug
+            FROM hospital_specialities hs
+            JOIN specialities sp ON sp.id = hs.speciality_id
+            WHERE hs.hospital_id = ?
+              AND hs.is_active = 1
+              AND (lower(trim(COALESCE(NULLIF(trim(hs.slug), ''), sp.slug))) = lower(?) OR lower(sp.slug) = lower(?))
+            LIMIT 1
+            """,
+            (h["id"], req.speciality_slug, req.speciality_slug),
+        ).fetchone()
         if not s:
-            raise HTTPException(status_code=404, detail="Speciality not found")
+            raise HTTPException(status_code=404, detail="Speciality not found or inactive for this hospital")
 
         da = conn.execute(
             """

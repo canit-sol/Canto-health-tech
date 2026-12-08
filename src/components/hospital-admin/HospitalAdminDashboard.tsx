@@ -241,7 +241,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       };
       const mappedAppointments = (Array.isArray(apptPayload) ? apptPayload : []).map((a: any) => {
         const resolvedBranchName = a.branch?.name || a.branch_name || '';
-        const resolvedSpec = a.doctor?.speciality || a.speciality_name || 'General Medicine';
+        const resolvedSpec = a.speciality_name || a.doctor?.speciality || '—';
         return {
           ...a,
           branch_name: resolvedBranchName,
@@ -1474,9 +1474,8 @@ export const HospitalAdminDashboard: React.FC = () => {
     }
   };
 
-  // Edit Speciality Handler
-  const handleEditDept = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // Edit Speciality Handler (supports Rule 6 additional-speciality removal offer)
+  const submitEditDept = async (removeFromAdditional = false) => {
     if (!session?.token || !editingDept) return;
 
     setIsSubmittingDept(true);
@@ -1498,6 +1497,7 @@ export const HospitalAdminDashboard: React.FC = () => {
               description: deptFormDesc,
               is_active: deptFormIsActive,
               doctor_ids: deptFormDoctorIds,
+              remove_from_additional: removeFromAdditional,
             }),
           })
         : await fetch(
@@ -1514,19 +1514,36 @@ export const HospitalAdminDashboard: React.FC = () => {
                 description: deptFormDesc.trim(),
                 is_active: deptFormIsActive,
                 doctor_ids: deptFormDoctorIds.map(String),
+                remove_from_additional: removeFromAdditional,
               }),
             }
           );
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to update speciality.');
+        const detail = err.detail;
+        if (
+          res.status === 409 &&
+          detail &&
+          typeof detail === 'object' &&
+          detail.code === 'USED_AS_ADDITIONAL_SPECIALITY' &&
+          detail.can_remove_from_additional &&
+          !removeFromAdditional
+        ) {
+          setIsSubmittingDept(false);
+          if (window.confirm(detail.message)) {
+            await submitEditDept(true);
+          }
+          return;
+        }
+        const msg = typeof detail === 'object' && detail?.message ? detail.message : (detail || 'Failed to update speciality.');
+        throw new Error(msg);
       }
 
       showToast({
         type: 'success',
         title: 'Speciality Saved',
-        message: `Speciality "${deptFormName}" updated with ${deptFormDoctorIds.length} assigned doctor(s).`,
+        message: `Speciality "${deptFormName}" updated successfully.`,
       });
 
       setEditingDept(null);
@@ -1538,6 +1555,74 @@ export const HospitalAdminDashboard: React.FC = () => {
         type: 'error',
         title: 'Error',
         message: err.message || 'Failed to update speciality.',
+      });
+    } finally {
+      setIsSubmittingDept(false);
+    }
+  };
+
+  const handleEditDept = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitEditDept(false);
+  };
+
+  // Delete Speciality Handler (Rule 6 guarded; offers removing additional-only doctor links)
+  const handleDeleteDept = async (removeFromAdditional = false) => {
+    if (!session?.token || !editingDept) return;
+    const deptId = editingDept.ROWID || editingDept.id;
+    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    if (!hospId || /^\d+$/.test(String(hospId))) return;
+
+    if (!removeFromAdditional && !window.confirm(`Delete speciality "${editingDept.name}"?`)) {
+      return;
+    }
+
+    setIsSubmittingDept(true);
+    try {
+      const qs = removeFromAdditional ? '?remove_from_additional=true' : '';
+      const res = await fetch(
+        apiUrl(`/api/hospitals/${encodeURIComponent(String(hospId))}/specialities/${encodeURIComponent(String(deptId))}${qs}`),
+        {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${session.token}` },
+        }
+      );
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        const detail = err.detail;
+        if (
+          res.status === 409 &&
+          detail &&
+          typeof detail === 'object' &&
+          detail.code === 'USED_AS_ADDITIONAL_SPECIALITY' &&
+          detail.can_remove_from_additional &&
+          !removeFromAdditional
+        ) {
+          setIsSubmittingDept(false);
+          if (window.confirm(detail.message)) {
+            await handleDeleteDept(true);
+          }
+          return;
+        }
+        const msg = typeof detail === 'object' && detail?.message ? detail.message : (detail || 'Failed to delete speciality.');
+        throw new Error(msg);
+      }
+
+      showToast({
+        type: 'success',
+        title: 'Speciality Deleted',
+        message: `Speciality "${editingDept.name}" removed.`,
+      });
+      setEditingDept(null);
+      setDeptFormDoctorIds([]);
+      setDeptDocSearch('');
+      fetchDashboardData();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Cannot Delete Speciality',
+        message: err.message || 'Failed to delete speciality.',
       });
     } finally {
       setIsSubmittingDept(false);
@@ -2176,7 +2261,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const pName = a.patient?.name || a.patient_name || 'Patient';
                         const pPhone = a.patient?.phone || a.patient_phone || '+91 98000 00000';
                         const docName = a.doctor?.name || 'Dr. Consultant';
-                        const dept = a.doctor?.speciality || 'General Medicine';
+                        const dept = a.speciality_name || a.doctor?.speciality || '—';
                         const branch = a.branch?.name || a.branch_name || '—';
                         const fee = a.consultation_fee || 1000;
                         const status = (a.status || 'booked').toLowerCase();
@@ -3712,17 +3797,19 @@ export const HospitalAdminDashboard: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="font-bold text-ink-muted block mb-1">Primary Speciality *</label>
-                {specialitiesCatalog.length > 0 && !/^\d+$/.test(String(currentHospital?.id || '')) ? (
+                {specialitiesCatalog.filter((sp: any) => sp.is_active !== false).length > 0 && !/^\d+$/.test(String(currentHospital?.id || '')) ? (
                   <select
-                    value={newDocSpecId || specialitiesCatalog[0]?.id || ''}
+                    value={newDocSpecId || specialitiesCatalog.find((sp: any) => sp.is_active !== false)?.id || ''}
                     onChange={(e) => setNewDocSpecId(e.target.value)}
                     className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                   >
-                    {specialitiesCatalog.map((sp: any) => (
-                      <option key={sp.id} value={sp.id}>
-                        {sp.name}
-                      </option>
-                    ))}
+                    {specialitiesCatalog
+                      .filter((sp: any) => sp.is_active !== false)
+                      .map((sp: any) => (
+                        <option key={sp.id} value={sp.id}>
+                          {sp.name}
+                        </option>
+                      ))}
                   </select>
                 ) : (
                   <select
@@ -4200,25 +4287,40 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
-            <button
-              type="button"
-              onClick={() => {
-                setIsAddDeptOpen(false);
-                setEditingDept(null);
-              }}
-              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmittingDept}
-              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
-            >
-              {isSubmittingDept && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-              <span>{editingDept ? 'Update Speciality' : 'Create Speciality'}</span>
-            </button>
+          <div className="pt-4 flex items-center justify-between gap-2 border-t border-ink-divider">
+            <div>
+              {editingDept && !/^\d+$/.test(String(currentHospital?.id || '')) && (
+                <button
+                  type="button"
+                  disabled={isSubmittingDept}
+                  onClick={() => handleDeleteDept(false)}
+                  className="px-3.5 py-2 border border-status-dangerBorder bg-status-dangerBg text-status-dangerInk hover:opacity-90 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-opacity"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>Delete Speciality</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddDeptOpen(false);
+                  setEditingDept(null);
+                }}
+                className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isSubmittingDept}
+                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
+              >
+                {isSubmittingDept && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>{editingDept ? 'Update Speciality' : 'Create Speciality'}</span>
+              </button>
+            </div>
           </div>
         </form>
       </Modal>

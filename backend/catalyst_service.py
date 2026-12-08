@@ -2419,7 +2419,9 @@ class CatalystHealthService:
         if not admin_ctx.can_access_hospital(hospital_id):
             raise HTTPException(status_code=403, detail="Cross-hospital access forbidden.")
 
-        dept_name = dept_data["name"].strip()
+        dept_name = (dept_data.get("name") or "").strip()
+        if not dept_name:
+            raise HTTPException(status_code=422, detail="Speciality name is required.")
         icon = dept_data.get("icon") or dept_data.get("icon_name") or "Heart"
         description = dept_data.get("description", "Comprehensive clinical diagnostics and care.")
         is_active = dept_data.get("is_active", True)
@@ -2427,61 +2429,54 @@ class CatalystHealthService:
             is_active = is_active.lower() not in ("false", "0", "inactive")
         doctor_ids = dept_data.get("doctor_ids") or []
 
+        # Rule 1: Case-insensitive trimmed uniqueness per hospital (ENT == ent)
+        existing_hosp_depts = self.client.execute_query(
+            f"SELECT ROWID, name FROM departments WHERE hospital_id = {hospital_id}"
+        )
+        for ed in existing_hosp_depts:
+            if (ed["departments"].get("name") or "").strip().lower() == dept_name.lower():
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Speciality '{dept_name}' already exists in this hospital.",
+                )
+
         base_code = dept_data.get("code") or re.sub(r'[^A-Z0-9]', '', dept_name.upper())[:6] or "DEPT"
         code = f"{base_code}-{secrets.token_hex(2).upper()}"
         slug = re.sub(r'[^a-z0-9]+', '-', dept_name.lower()).strip('-')
 
-        # Insert or update in departments table
-        existing_dept = self.client.execute_query(f"SELECT ROWID FROM departments WHERE name = '{dept_name}' AND hospital_id = {hospital_id} LIMIT 1")
-        if existing_dept:
-            dept_rowid = existing_dept[0]["departments"]["ROWID"]
-            d = self.client.table("departments").update_row({
-                "ROWID": dept_rowid,
-                "description": description,
-                "icon_name": icon,
-                "is_active": is_active
-            })
-        else:
-            d = self.client.table("departments").insert_row({
-                "name": dept_name,
-                "code": code,
-                "description": description,
-                "icon_name": icon,
-                "hospital_id": hospital_id,
-                "is_active": is_active
-            })
-            dept_rowid = d["ROWID"]
+        d = self.client.table("departments").insert_row({
+            "name": dept_name,
+            "code": code,
+            "description": description,
+            "icon_name": icon,
+            "hospital_id": hospital_id,
+            "is_active": is_active
+        })
+        dept_rowid = d["ROWID"]
 
-        # Ensure corresponding speciality entry exists
-        existing_spec = self.client.execute_query(f"SELECT ROWID FROM specialities WHERE name = '{dept_name}' LIMIT 1")
-        if existing_spec:
-            spec_rowid = existing_spec[0]["specialities"]["ROWID"]
-            self.client.table("specialities").update_row({
-                "ROWID": spec_rowid,
-                "description": description,
-                "icon_name": icon,
-                "is_active": is_active
-            })
-        else:
-            spec_row = self.client.table("specialities").insert_row({
-                "name": dept_name,
-                "slug": slug,
-                "description": description,
-                "icon_name": icon,
-                "hospital_id": hospital_id,
-                "is_active": is_active
-            })
-            spec_rowid = spec_row["ROWID"]
+        # Create hospital-owned speciality entry (never mutate another hospital's speciality row)
+        spec_row = self.client.table("specialities").insert_row({
+            "name": dept_name,
+            "slug": slug,
+            "description": description,
+            "icon_name": icon,
+            "hospital_id": hospital_id,
+            "is_active": is_active
+        })
+        spec_rowid = spec_row["ROWID"]
 
-        # Assign doctors (Strict multi-tenant security: only doctors belonging to this hospital)
+        # Assign doctors (Strict multi-tenant security: reject foreign doctor with 403)
         valid_hosp_docs = self._get_hospital_doctor_ids(hospital_id)
         for doc_id_raw in doctor_ids:
             try:
                 did = int(doc_id_raw)
             except (ValueError, TypeError):
                 continue
-            if valid_hosp_docs and did not in valid_hosp_docs:
-                continue
+            if did not in valid_hosp_docs:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Forbidden: Doctor ID {did} does not belong to this hospital.",
+                )
 
             for sid_to_link in (dept_rowid, spec_rowid):
                 comp_key = f"{hospital_id}_{did}_{sid_to_link}"
@@ -2511,7 +2506,7 @@ class CatalystHealthService:
         dept_data: Dict[str, Any],
         admin_ctx: HospitalAdminContext
     ) -> Dict[str, Any]:
-        """Updates department details and synchronizes doctor assignments."""
+        """Updates department/speciality details and synchronizes doctor assignments with full per-hospital guards."""
         d = self.client.table("departments").get_row(dept_id)
         if not d:
             raise HTTPException(status_code=404, detail="Department not found.")
@@ -2520,27 +2515,144 @@ class CatalystHealthService:
         if target_hosp_id and not admin_ctx.can_access_hospital(target_hosp_id):
             raise HTTPException(status_code=403, detail="Cross-hospital access forbidden.")
 
+        old_name = (d.get("name") or "").strip()
         payload = {"ROWID": dept_id}
-        for k in ("name", "description", "icon_name", "status"):
+
+        if "name" in dept_data:
+            new_name = (dept_data.get("name") or "").strip()
+            if not new_name:
+                raise HTTPException(status_code=422, detail="Speciality name is required.")
+            # Rule 1: Case-insensitive trimmed uniqueness per hospital
+            if target_hosp_id:
+                existing_hosp_depts = self.client.execute_query(
+                    f"SELECT ROWID, name FROM departments WHERE hospital_id = {target_hosp_id}"
+                )
+                for ed in existing_hosp_depts:
+                    row_d = ed["departments"]
+                    if str(row_d.get("ROWID")) != str(dept_id) and (row_d.get("name") or "").strip().lower() == new_name.lower():
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"Speciality '{new_name}' already exists in this hospital.",
+                        )
+            payload["name"] = new_name
+
+        for k in ("description", "icon_name", "status"):
             if k in dept_data:
                 payload[k] = dept_data[k]
         if "icon" in dept_data:
             payload["icon_name"] = dept_data["icon"]
+
+        deactivating = False
         if "is_active" in dept_data:
             val = dept_data["is_active"]
             if isinstance(val, str):
                 val = val.lower() not in ("false", "0", "inactive")
             payload["is_active"] = bool(val)
+            if not payload["is_active"] and d.get("is_active") is not False:
+                deactivating = True
+
+        # Locate this hospital's matching specialities row (matched by hospital_id + old_name)
+        spec_rowid = None
+        if target_hosp_id:
+            hosp_specs = self.client.execute_query(
+                f"SELECT ROWID, name FROM specialities WHERE hospital_id = {target_hosp_id}"
+            )
+            for hs in hosp_specs:
+                srow = hs["specialities"]
+                if (srow.get("name") or "").strip().lower() == old_name.lower():
+                    spec_rowid = srow["ROWID"]
+                    break
+
+        target_spec_ids = {dept_id}
+        if spec_rowid:
+            target_spec_ids.add(spec_rowid)
+
+        # Rule 6: Deactivation safeguards in code (no triggers on Catalyst)
+        if deactivating and target_hosp_id:
+            remove_from_additional = bool(dept_data.get("remove_from_additional", False))
+            # 1. Block if any doctor in this hospital uses it as primary speciality
+            primary_docs = []
+            for s_id in target_spec_ids:
+                prim_ds = self.client.execute_query(
+                    f"SELECT doctor_id FROM doctor_specialities WHERE speciality_id = {s_id} AND is_active = true AND is_primary = true"
+                )
+                for row in prim_ds:
+                    primary_docs.append(row["doctor_specialities"].get("doctor_id"))
+            if primary_docs:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "USED_AS_PRIMARY_SPECIALITY",
+                        "message": f"Cannot deactivate '{old_name}' while assigned as primary speciality for {len(set(primary_docs))} doctor(s).",
+                    },
+                )
+
+            # 2. Block if any future booked appointment uses it
+            today_str = datetime.utcnow().strftime("%Y-%m-%d")
+            for s_id in target_spec_ids:
+                fut_appts = self.client.execute_query(
+                    f"SELECT ROWID FROM appointments WHERE hospital_id = {target_hosp_id} AND speciality_id = {s_id} AND appointment_date >= '{today_str}' AND status IN ('booked', 'confirmed') LIMIT 1"
+                )
+                if fut_appts:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "HAS_FUTURE_APPOINTMENTS",
+                            "message": f"Cannot deactivate '{old_name}' while future booked appointments use it.",
+                        },
+                    )
+
+            # 3. Additional-only check: offer removal unless confirmed
+            additional_rows = []
+            for s_id in target_spec_ids:
+                add_ds = self.client.execute_query(
+                    f"SELECT ROWID, doctor_id FROM doctor_specialities WHERE speciality_id = {s_id} AND is_active = true AND is_primary = false"
+                )
+                for row in add_ds:
+                    additional_rows.append(row["doctor_specialities"])
+            if additional_rows and not remove_from_additional:
+                affected_ids = sorted({str(r.get("doctor_id")) for r in additional_rows})
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "USED_AS_ADDITIONAL_SPECIALITY",
+                        "can_remove_from_additional": True,
+                        "affected_doctors": [{"id": did} for did in affected_ids],
+                        "message": f"'{old_name}' is used as an additional speciality by {len(affected_ids)} doctor(s). Confirm removal to deactivate.",
+                    },
+                )
+            if additional_rows and remove_from_additional:
+                for r in additional_rows:
+                    self.client.table("doctor_specialities").update_row({
+                        "ROWID": r["ROWID"],
+                        "is_active": False,
+                    })
+
+        # Validate doctor_ids before mutating (Rule 2/3: reject foreign doctors with 403)
+        desired_dids = None
+        if "doctor_ids" in dept_data and isinstance(dept_data["doctor_ids"], list):
+            desired_dids = set()
+            valid_docs = self._get_hospital_doctor_ids(target_hosp_id) if target_hosp_id else set()
+            for x in dept_data["doctor_ids"]:
+                try:
+                    did = int(x)
+                except (ValueError, TypeError):
+                    continue
+                if target_hosp_id and did not in valid_docs:
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Forbidden: Doctor ID {did} does not belong to this hospital.",
+                    )
+                desired_dids.add(did)
 
         updated = self.client.table("departments").update_row(payload)
 
-        # Synchronize matching row in specialities table
-        dept_name = updated.get("name", "")
-        spec_rowid = None
-        exist_spec = self.client.execute_query(f"SELECT ROWID FROM specialities WHERE name = '{dept_name}' LIMIT 1")
-        if exist_spec:
-            spec_rowid = exist_spec[0]["specialities"]["ROWID"]
+        # Propagate updates (including rename & slug) to this hospital's own specialities row
+        if spec_rowid:
             spec_payload = {"ROWID": spec_rowid}
+            if "name" in payload:
+                spec_payload["name"] = payload["name"]
+                spec_payload["slug"] = re.sub(r'[^a-z0-9]+', '-', payload["name"].lower()).strip('-')
             if "description" in payload:
                 spec_payload["description"] = payload["description"]
             if "icon_name" in payload:
@@ -2550,21 +2662,7 @@ class CatalystHealthService:
             self.client.table("specialities").update_row(spec_payload)
 
         # Synchronize doctor assignments if doctor_ids provided
-        if "doctor_ids" in dept_data and isinstance(dept_data["doctor_ids"], list):
-            target_spec_ids = {dept_id}
-            if spec_rowid:
-                target_spec_ids.add(spec_rowid)
-
-            desired_dids = set()
-            valid_docs = self._get_hospital_doctor_ids(target_hosp_id) if target_hosp_id else set()
-            for x in dept_data["doctor_ids"]:
-                try:
-                    did = int(x)
-                    if not valid_docs or did in valid_docs:
-                        desired_dids.add(did)
-                except (ValueError, TypeError):
-                    pass
-
+        if desired_dids is not None:
             for s_id in target_spec_ids:
                 existing_ds = self.client.execute_query(f"SELECT * FROM doctor_specialities WHERE speciality_id = {s_id}")
                 for eds in existing_ds:
@@ -2661,7 +2759,7 @@ class CatalystHealthService:
         for d in depts_res:
             dept = d["departments"]
             d_hosp = dept.get("hospital_id")
-            if d_hosp is not None and str(d_hosp) != str(hosp_id):
+            if d_hosp is None or str(d_hosp) != str(hosp_id):
                 continue
 
             dept_name = dept.get("name")
@@ -3043,10 +3141,44 @@ class CatalystHealthService:
             if (visible_hospital_ids is None or int(b["branches"].get("hospital_id") or 0) in visible_hospital_ids)
             and (not is_branch_only or int(b["branches"]["ROWID"]) in allowed_branch_ids)
         ]
-        all_specialities = [
-            {"speciality_id": s["specialities"]["ROWID"], "name": s["specialities"].get("name"), "code": s["specialities"].get("slug")}
-            for s in self.client.execute_query("SELECT ROWID, name, slug FROM specialities WHERE is_active = true")
-        ]
+        # Scope available specialities strictly to the doctor's/viewer's hospital(s) — NEVER global catalog
+        scoped_spec_hosp_ids = visible_hospital_ids
+        if scoped_spec_hosp_ids is None and doc_hb_map:
+            scoped_spec_hosp_ids = set(doc_hb_map.keys())
+        all_specialities = []
+        seen_spec_ids = set()
+        for d_row in self.client.execute_query("SELECT * FROM departments WHERE is_active = true"):
+            dept = d_row["departments"]
+            dh = dept.get("hospital_id")
+            if dh is None:
+                continue
+            if scoped_spec_hosp_ids is not None and int(dh) not in scoped_spec_hosp_ids:
+                continue
+            sid = dept["ROWID"]
+            if sid not in seen_spec_ids:
+                seen_spec_ids.add(sid)
+                all_specialities.append({
+                    "speciality_id": sid,
+                    "hospital_id": int(dh),
+                    "name": dept.get("name"),
+                    "code": dept.get("code"),
+                })
+        for s_row in self.client.execute_query("SELECT * FROM specialities WHERE is_active = true"):
+            sp = s_row["specialities"]
+            sh = sp.get("hospital_id")
+            if sh is None:
+                continue
+            if scoped_spec_hosp_ids is not None and int(sh) not in scoped_spec_hosp_ids:
+                continue
+            sid = sp["ROWID"]
+            if sid not in seen_spec_ids:
+                seen_spec_ids.add(sid)
+                all_specialities.append({
+                    "speciality_id": sid,
+                    "hospital_id": int(sh),
+                    "name": sp.get("name"),
+                    "code": sp.get("slug"),
+                })
 
         # Permissions metadata
         scoped_hosp_id = (sorted(allowed_hospital_ids)[0] if allowed_hospital_ids else None) if is_admin else None
@@ -3197,10 +3329,60 @@ class CatalystHealthService:
         if "memberships" in quals:
             doc_payload["memberships"] = json.dumps(quals["memberships"])
 
-        # Specialities (Section C)
+        # Specialities (Section C) — Rule 2 enforced purely in code (Catalyst has no triggers/FKs)
         specs = payload.get("specialities", {})
+        doc_hosp_id = next(iter(sorted(doc_hb_map.keys())), None)
+        if doc_hosp_id is None and is_admin and allowed_hospital_ids:
+            doc_hosp_id = next(iter(sorted(allowed_hospital_ids)), None)
+
+        def _validate_catalyst_spec_belongs_to_hospital(spec_rowid_val: int) -> None:
+            if not doc_hosp_id:
+                return
+            d_rec = self.client.table("departments").get_row(spec_rowid_val)
+            s_rec = self.client.table("specialities").get_row(spec_rowid_val)
+            rec = d_rec or s_rec
+            if not rec:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Speciality ID {spec_rowid_val} does not exist in this hospital.",
+                )
+            rec_hosp = rec.get("hospital_id")
+            if rec_hosp is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Speciality ID {spec_rowid_val} is not configured for this hospital.",
+                )
+            if int(rec_hosp) != int(doc_hosp_id):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Forbidden: Speciality ID {spec_rowid_val} belongs to another hospital.",
+                )
+            if rec.get("is_active") is False:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Speciality ID {spec_rowid_val} is inactive in this hospital.",
+                )
+
         if specs.get("primary_speciality_id"):
-            doc_payload["speciality_id"] = int(specs["primary_speciality_id"])
+            prim_sid = int(specs["primary_speciality_id"])
+            _validate_catalyst_spec_belongs_to_hospital(prim_sid)
+            if "speciality_ids" in specs and isinstance(specs["speciality_ids"], list):
+                explicit_ids = {int(x) for x in specs["speciality_ids"] if x}
+                if explicit_ids and prim_sid not in explicit_ids:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Primary speciality must be one of the doctor's selected specialities.",
+                    )
+            doc_payload["speciality_id"] = prim_sid
+
+        if "additional_speciality_ids" in specs and isinstance(specs["additional_speciality_ids"], list):
+            for s_id in specs["additional_speciality_ids"]:
+                if s_id:
+                    _validate_catalyst_spec_belongs_to_hospital(int(s_id))
+        if "speciality_ids" in specs and isinstance(specs["speciality_ids"], list):
+            for s_id in specs["speciality_ids"]:
+                if s_id:
+                    _validate_catalyst_spec_belongs_to_hospital(int(s_id))
 
         # Clinical (Section D)
         clin = payload.get("clinical", {})

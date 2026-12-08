@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS hospitals (
     postal_code TEXT,
     timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
     accreditations TEXT NOT NULL DEFAULT '[]', -- JSON array string
+    social_links TEXT NOT NULL DEFAULT '{}', -- JSON object string (website, instagram, facebook, linkedin, youtube)
     quote TEXT,
     about TEXT,
     hero_image_url TEXT,
@@ -49,6 +50,12 @@ CREATE TABLE IF NOT EXISTS branches (
     timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
     phone TEXT NOT NULL,
     email TEXT NOT NULL,
+    image_url TEXT,
+    map_url TEXT,
+    category TEXT,
+    operating_hours TEXT,
+    emergency_phone TEXT,
+    description TEXT,
     is_active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
@@ -86,10 +93,26 @@ CREATE TABLE IF NOT EXISTS specialities (
     is_active INTEGER NOT NULL DEFAULT 1
 );
 
+-- 5b. HOSPITAL_SPECIALITIES (Tenant-Scoped Active Specialities per Hospital)
+CREATE TABLE IF NOT EXISTS hospital_specialities (
+    id TEXT PRIMARY KEY,
+    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+    speciality_id TEXT NOT NULL REFERENCES specialities(id) ON DELETE CASCADE,
+    name TEXT,
+    slug TEXT,
+    description TEXT,
+    icon_name TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT,
+    UNIQUE(hospital_id, speciality_id)
+);
+
 -- 6. PROFILES (Identity Profiles)
 CREATE TABLE IF NOT EXISTS profiles (
     id TEXT PRIMARY KEY,
     email TEXT NOT NULL UNIQUE,
+    username TEXT,
     first_name TEXT NOT NULL,
     last_name TEXT NOT NULL,
     phone TEXT,
@@ -154,7 +177,8 @@ CREATE TABLE IF NOT EXISTS doctors (
     qualifications_detail TEXT,
     social_links TEXT,
     show_social_public INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    hospital_id TEXT REFERENCES hospitals(id) ON DELETE RESTRICT
 );
 
 -- 11. DOCTOR_SPECIALITIES (Junction)
@@ -388,8 +412,10 @@ CREATE INDEX IF NOT EXISTS idx_appt_doctor ON appointments(doctor_id, appointmen
 CREATE INDEX IF NOT EXISTS idx_appt_hospital ON appointments(hospital_id, appointment_date DESC);
 CREATE INDEX IF NOT EXISTS idx_appt_branch ON appointments(branch_id, appointment_date DESC);
 CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_roles_doctor_single_hospital ON user_roles(user_id) WHERE role_id = 'doctor';
 CREATE INDEX IF NOT EXISTS idx_sessions_token ON user_sessions(token);
 CREATE INDEX IF NOT EXISTS idx_hds_slug ON hospital_doctor_slugs(hospital_id, slug);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_hds_single_hospital_doctor ON hospital_doctor_slugs(doctor_id);
 CREATE INDEX IF NOT EXISTS idx_slug_redirects ON slug_redirects(entity_type, old_slug);
 CREATE INDEX IF NOT EXISTS idx_crm_contacts_hosp_phone ON crm_contacts(hospital_id, phone);
 CREATE INDEX IF NOT EXISTS idx_pw_reset_token ON password_reset_tokens(token);

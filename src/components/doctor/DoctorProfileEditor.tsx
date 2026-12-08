@@ -255,7 +255,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       // Populate specialities
       const s = data.specialities || {};
       setPrimarySpecId(s.primary_speciality_id || null);
-      setPrimarySpecName(s.primary_speciality_name || 'General Medicine');
+      setPrimarySpecName(s.primary_speciality_name || '');
       setAdditionalSpecs(s.additional_specialities || []);
 
       // Populate clinical

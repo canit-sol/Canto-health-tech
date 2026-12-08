@@ -229,13 +229,57 @@ def init_db():
             conn.execute("CREATE INDEX IF NOT EXISTS idx_crm_contacts_hosp_phone ON crm_contacts(hospital_id, phone);")
             conn.execute("PRAGMA foreign_keys = ON;")
 
-        # Profiles password_hash migration
+        # Profiles password_hash & username migration
         prof_cols = [r["name"] for r in conn.execute("PRAGMA table_info(profiles);").fetchall()]
         if "password_hash" not in prof_cols:
             conn.execute("ALTER TABLE profiles ADD COLUMN password_hash TEXT;")
+        if "username" not in prof_cols:
+            conn.execute("ALTER TABLE profiles ADD COLUMN username TEXT;")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_username_lower ON profiles(lower(username)) WHERE username IS NOT NULL AND username != '';"
+        )
 
-        # Hospitals landing & publishing columns
+        # Hospital specialities mapping table (per-hospital source of truth)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS hospital_specialities (
+                id TEXT PRIMARY KEY,
+                hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE CASCADE,
+                speciality_id TEXT NOT NULL REFERENCES specialities(id) ON DELETE CASCADE,
+                name TEXT,
+                slug TEXT,
+                description TEXT,
+                icon_name TEXT,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT,
+                UNIQUE(hospital_id, speciality_id)
+            );
+        """)
+        hs_cols = [r["name"] for r in conn.execute("PRAGMA table_info(hospital_specialities);").fetchall()]
+        if "name" not in hs_cols:
+            conn.execute("ALTER TABLE hospital_specialities ADD COLUMN name TEXT;")
+        if "slug" not in hs_cols:
+            conn.execute("ALTER TABLE hospital_specialities ADD COLUMN slug TEXT;")
+        if "updated_at" not in hs_cols:
+            conn.execute("ALTER TABLE hospital_specialities ADD COLUMN updated_at TEXT;")
+        # Backfill missing name/slug on existing hospital_specialities rows from specialities
+        conn.execute("""
+            UPDATE hospital_specialities
+            SET name = COALESCE(NULLIF(trim(name), ''), (SELECT s.name FROM specialities s WHERE s.id = hospital_specialities.speciality_id)),
+                slug = COALESCE(NULLIF(trim(slug), ''), (SELECT s.slug FROM specialities s WHERE s.id = hospital_specialities.speciality_id))
+            WHERE name IS NULL OR trim(name) = '' OR slug IS NULL OR trim(slug) = '';
+        """)
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_hosp_spec_unique_name ON hospital_specialities(hospital_id, lower(trim(name))) WHERE name IS NOT NULL AND trim(name) != '';"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_hosp_spec_unique_slug ON hospital_specialities(hospital_id, lower(trim(slug))) WHERE slug IS NOT NULL AND trim(slug) != '';"
+        )
+
+        # Hospitals landing, publishing & social_links columns
         h_cols = [r["name"] for r in conn.execute("PRAGMA table_info(hospitals);").fetchall()]
+        if "social_links" not in h_cols:
+            conn.execute("ALTER TABLE hospitals ADD COLUMN social_links TEXT NOT NULL DEFAULT '{}';")
         if "quote" not in h_cols:
             conn.execute("ALTER TABLE hospitals ADD COLUMN quote TEXT;")
         if "about" not in h_cols:
@@ -255,6 +299,18 @@ def init_db():
         b_cols = [r["name"] for r in conn.execute("PRAGMA table_info(branches);").fetchall()]
         if "slug" not in b_cols:
             conn.execute("ALTER TABLE branches ADD COLUMN slug TEXT;")
+        if "image_url" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN image_url TEXT;")
+        if "map_url" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN map_url TEXT;")
+        if "category" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN category TEXT;")
+        if "operating_hours" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN operating_hours TEXT;")
+        if "emergency_phone" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN emergency_phone TEXT;")
+        if "description" not in b_cols:
+            conn.execute("ALTER TABLE branches ADD COLUMN description TEXT;")
 
         a_cols = [r["name"] for r in conn.execute("PRAGMA table_info(appointments);").fetchall()]
         if "patient_name" not in a_cols:
@@ -436,6 +492,283 @@ def init_db():
                 """,
                 (ur_id, row["doctor_id"], row["hospital_id"], row["branch_id"], now_iso),
             )
+
+        # 10. Single-Hospital Doctor Invariant: one doctor can belong to ONLY ONE hospital
+        doc_cols = [r["name"] for r in conn.execute("PRAGMA table_info(doctors);").fetchall()]
+        if "hospital_id" not in doc_cols:
+            conn.execute("ALTER TABLE doctors ADD COLUMN hospital_id TEXT REFERENCES hospitals(id);")
+
+        conn.execute(
+            """
+            UPDATE doctors
+            SET hospital_id = COALESCE(
+                (SELECT b.hospital_id
+                 FROM doctor_assignments da
+                 JOIN branch_departments bd ON da.branch_department_id = bd.id
+                 JOIN branches b ON bd.branch_id = b.id
+                 WHERE da.doctor_id = doctors.id
+                 ORDER BY da.is_active DESC, da.created_at ASC
+                 LIMIT 1),
+                (SELECT ur.hospital_id
+                 FROM user_roles ur
+                 WHERE ur.user_id = doctors.id AND ur.role_id = 'doctor' AND ur.hospital_id IS NOT NULL
+                 ORDER BY ur.granted_at ASC
+                 LIMIT 1),
+                (SELECT hds.hospital_id
+                 FROM hospital_doctor_slugs hds
+                 WHERE hds.doctor_id = doctors.id
+                 ORDER BY hds.created_at ASC
+                 LIMIT 1)
+            )
+            WHERE hospital_id IS NULL;
+            """
+        )
+
+        # Backfill hospital_specialities ONLY from real existing hospital-scoped doctor/assignment/owned records
+        # (Never from unreferenced global specialities — brand-new hospitals start with 0 specialities)
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO hospital_specialities (
+                id, hospital_id, speciality_id, name, slug, description, icon_name, is_active, created_at
+            )
+            SELECT
+                'hs-' || substr(hex(randomblob(4)), 1, 8),
+                src.hospital_id,
+                s.id,
+                s.name,
+                s.slug,
+                s.description,
+                COALESCE(s.icon_name, 'Stethoscope'),
+                COALESCE(s.is_active, 1),
+                ?
+            FROM (
+                SELECT DISTINCT COALESCE(ds.hospital_id, d.hospital_id) AS hospital_id, ds.speciality_id
+                FROM doctor_specialities ds
+                JOIN doctors d ON ds.doctor_id = d.id
+                WHERE COALESCE(ds.hospital_id, d.hospital_id) IS NOT NULL
+                UNION
+                SELECT DISTINCT b.hospital_id, da.speciality_id
+                FROM doctor_assignments da
+                JOIN branch_departments bd ON da.branch_department_id = bd.id
+                JOIN branches b ON bd.branch_id = b.id
+                WHERE da.speciality_id IS NOT NULL
+                UNION
+                SELECT DISTINCT s2.hospital_id, s2.id AS speciality_id
+                FROM specialities s2
+                WHERE s2.hospital_id IS NOT NULL
+            ) src
+            JOIN specialities s ON s.id = src.speciality_id
+            JOIN hospitals h ON h.id = src.hospital_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM hospital_specialities hs
+                WHERE hs.hospital_id = src.hospital_id AND hs.speciality_id = s.id
+            );
+            """,
+            (now_iso,),
+        )
+        # Ensure doctor_specialities.hospital_id is populated from doctors.hospital_id where NULL
+        conn.execute(
+            """
+            UPDATE doctor_specialities
+            SET hospital_id = (SELECT d.hospital_id FROM doctors d WHERE d.id = doctor_specialities.doctor_id)
+            WHERE hospital_id IS NULL
+              AND EXISTS (SELECT 1 FROM doctors d WHERE d.id = doctor_specialities.doctor_id AND d.hospital_id IS NOT NULL);
+            """
+        )
+
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_doctors_hospital ON doctors(hospital_id);")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_hds_single_hospital_doctor ON hospital_doctor_slugs(doctor_id);"
+        )
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_user_roles_doctor_single_hospital ON user_roles(user_id) WHERE role_id = 'doctor';"
+        )
+
+        # Database triggers preventing a single doctor from spanning multiple hospitals
+        conn.executescript(
+            """
+            CREATE TRIGGER IF NOT EXISTS trg_doctors_single_hospital_immutable
+            BEFORE UPDATE OF hospital_id ON doctors
+            FOR EACH ROW
+            WHEN OLD.hospital_id IS NOT NULL AND (NEW.hospital_id IS NULL OR NEW.hospital_id != OLD.hospital_id)
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot be reassigned to another hospital.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_doctor_assignments_single_hospital_insert
+            BEFORE INSERT ON doctor_assignments
+            FOR EACH ROW
+            WHEN (
+                (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) IS NOT NULL
+                AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) != (
+                    SELECT b.hospital_id
+                    FROM branch_departments bd
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE bd.id = NEW.branch_department_id
+                )
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM doctor_assignments da2
+                JOIN branch_departments bd2 ON da2.branch_department_id = bd2.id
+                JOIN branches b2 ON bd2.branch_id = b2.id
+                WHERE da2.doctor_id = NEW.doctor_id
+                  AND b2.hospital_id != (
+                      SELECT b_new.hospital_id
+                      FROM branch_departments bd_new
+                      JOIN branches b_new ON bd_new.branch_id = b_new.id
+                      WHERE bd_new.id = NEW.branch_department_id
+                  )
+            )
+            OR EXISTS (
+                SELECT 1 FROM user_roles ur
+                WHERE ur.user_id = NEW.doctor_id
+                  AND ur.role_id = 'doctor'
+                  AND ur.hospital_id IS NOT NULL
+                  AND ur.hospital_id != (
+                      SELECT b_new.hospital_id
+                      FROM branch_departments bd_new
+                      JOIN branches b_new ON bd_new.branch_id = b_new.id
+                      WHERE bd_new.id = NEW.branch_department_id
+                  )
+            )
+            OR EXISTS (
+                SELECT 1 FROM hospital_doctor_slugs hds
+                WHERE hds.doctor_id = NEW.doctor_id
+                  AND hds.hospital_id != (
+                      SELECT b_new.hospital_id
+                      FROM branch_departments bd_new
+                      JOIN branches b_new ON bd_new.branch_id = b_new.id
+                      WHERE bd_new.id = NEW.branch_department_id
+                  )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot be assigned across multiple hospitals.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_doctor_assignments_single_hospital_update
+            BEFORE UPDATE OF doctor_id, branch_department_id ON doctor_assignments
+            FOR EACH ROW
+            WHEN (
+                (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) IS NOT NULL
+                AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) != (
+                    SELECT b.hospital_id
+                    FROM branch_departments bd
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE bd.id = NEW.branch_department_id
+                )
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM doctor_assignments da2
+                JOIN branch_departments bd2 ON da2.branch_department_id = bd2.id
+                JOIN branches b2 ON bd2.branch_id = b2.id
+                WHERE da2.doctor_id = NEW.doctor_id
+                  AND da2.id != NEW.id
+                  AND b2.hospital_id != (
+                      SELECT b_new.hospital_id
+                      FROM branch_departments bd_new
+                      JOIN branches b_new ON bd_new.branch_id = b_new.id
+                      WHERE bd_new.id = NEW.branch_department_id
+                  )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot be assigned across multiple hospitals.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_hds_single_hospital_insert
+            BEFORE INSERT ON hospital_doctor_slugs
+            FOR EACH ROW
+            WHEN (
+                (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) IS NOT NULL
+                AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) != NEW.hospital_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM doctor_assignments da
+                JOIN branch_departments bd ON da.branch_department_id = bd.id
+                JOIN branches b ON bd.branch_id = b.id
+                WHERE da.doctor_id = NEW.doctor_id
+                  AND b.hospital_id != NEW.hospital_id
+            )
+            OR EXISTS (
+                SELECT 1 FROM user_roles ur
+                WHERE ur.user_id = NEW.doctor_id
+                  AND ur.role_id = 'doctor'
+                  AND ur.hospital_id IS NOT NULL
+                  AND ur.hospital_id != NEW.hospital_id
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot hold slugs in multiple hospitals.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_hds_single_hospital_update
+            BEFORE UPDATE OF hospital_id, doctor_id ON hospital_doctor_slugs
+            FOR EACH ROW
+            WHEN (
+                (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) IS NOT NULL
+                AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.doctor_id) != NEW.hospital_id
+            )
+            OR EXISTS (
+                SELECT 1
+                FROM doctor_assignments da
+                JOIN branch_departments bd ON da.branch_department_id = bd.id
+                JOIN branches b ON bd.branch_id = b.id
+                WHERE da.doctor_id = NEW.doctor_id
+                  AND b.hospital_id != NEW.hospital_id
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot hold slugs in multiple hospitals.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_user_roles_doctor_single_hospital_insert
+            BEFORE INSERT ON user_roles
+            FOR EACH ROW
+            WHEN NEW.role_id = 'doctor' AND NEW.hospital_id IS NOT NULL AND (
+                (
+                    (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.user_id) IS NOT NULL
+                    AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.user_id) != NEW.hospital_id
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM doctor_assignments da
+                    JOIN branch_departments bd ON da.branch_department_id = bd.id
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE da.doctor_id = NEW.user_id
+                      AND b.hospital_id != NEW.hospital_id
+                )
+                OR EXISTS (
+                    SELECT 1 FROM hospital_doctor_slugs hds
+                    WHERE hds.doctor_id = NEW.user_id
+                      AND hds.hospital_id != NEW.hospital_id
+                )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot hold doctor roles in multiple hospitals.');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS trg_user_roles_doctor_single_hospital_update
+            BEFORE UPDATE OF user_id, role_id, hospital_id ON user_roles
+            FOR EACH ROW
+            WHEN NEW.role_id = 'doctor' AND NEW.hospital_id IS NOT NULL AND (
+                (
+                    (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.user_id) IS NOT NULL
+                    AND (SELECT d.hospital_id FROM doctors d WHERE d.id = NEW.user_id) != NEW.hospital_id
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM doctor_assignments da
+                    JOIN branch_departments bd ON da.branch_department_id = bd.id
+                    JOIN branches b ON bd.branch_id = b.id
+                    WHERE da.doctor_id = NEW.user_id
+                      AND b.hospital_id != NEW.hospital_id
+                )
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'A doctor can belong to only one hospital and cannot hold doctor roles in multiple hospitals.');
+            END;
+            """
+        )
 
 if __name__ == "__main__":
     print(f"Initializing database and applying Phase 2 migrations at: {DB_PATH}")

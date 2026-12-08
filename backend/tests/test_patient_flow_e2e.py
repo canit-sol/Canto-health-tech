@@ -6,7 +6,7 @@ Tests all requirements specified by the user.
 import os
 import shutil
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
 
@@ -78,6 +78,10 @@ class TestPatientFlowE2E(unittest.TestCase):
                 INSERT INTO branch_departments (id, branch_id, department_id, is_active)
                 VALUES ('bd-1', 'br-1', 'dept-1', 1)
             """)
+            conn.execute("""
+                INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at)
+                VALUES ('hs-1', 'hosp-1', 'spec-1', 'Cardiology', 'cardiology', 1, ?)
+            """, (now_iso,))
 
             # 4. Doctor Profile & Doctor
             conn.execute("""
@@ -225,9 +229,18 @@ class TestPatientFlowE2E(unittest.TestCase):
         for s in specs:
             self.assertGreater(s["doctor_count"], 0, f"Speciality {s['name']} has 0 doctors but appeared!")
 
+    @staticmethod
+    def _next_monday() -> str:
+        today = date.today()
+        days_ahead = (0 - today.weekday()) % 7
+        if days_ahead == 0:
+            days_ahead = 7
+        return (today + timedelta(days=days_ahead)).isoformat()
+
     def test_07_server_side_slot_generation(self):
         """Slots must be computed server-side in branch timezone minus leaves/appointments."""
-        res = self.client.get("/api/catalyst/public/flow/canto-central/doctors/dr-rohit-menon/slots?branch_slug=indiranagar&date=2026-12-07")
+        monday = self._next_monday()
+        res = self.client.get(f"/api/catalyst/public/flow/canto-central/doctors/dr-rohit-menon/slots?branch_slug=indiranagar&date={monday}")
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertIn("slots", data)
@@ -239,13 +252,14 @@ class TestPatientFlowE2E(unittest.TestCase):
 
     def test_08_accountless_booking_and_crm_upsert(self):
         """Booking must store patient_name and phone directly on appointment and upsert CRM contact."""
+        monday = self._next_monday()
         unique_phone = f"+91 99000 {datetime.now().strftime('%H%M%S')}"
         payload = {
             "hospital_slug": "canto-central",
             "branch_slug": "indiranagar",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-rohit-menon",
-            "appointment_date": "2026-12-07",
+            "appointment_date": monday,
             "start_time": "10:10",
             "end_time": "10:30",
             "patient_name": "Kavitha Ramanathan",
@@ -276,12 +290,13 @@ class TestPatientFlowE2E(unittest.TestCase):
 
     def test_09_double_booking_protection(self):
         """Attempting to book the same slot must return HTTP 409 Conflict."""
+        monday = self._next_monday()
         payload = {
             "hospital_slug": "canto-central",
             "branch_slug": "indiranagar",
             "speciality_slug": "cardiology",
             "doctor_slug": "dr-rohit-menon",
-            "appointment_date": "2026-12-07",
+            "appointment_date": monday,
             "start_time": "10:30",
             "end_time": "10:50",
             "patient_name": "Patient Alpha",

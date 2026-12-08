@@ -82,6 +82,10 @@ class TestBranchNameResolution(unittest.TestCase):
                 "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-bn', 'br-bn-jay', 'dept-bn', 1)"
             )
             conn.execute(
+                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-bn-1', 'hosp-bn', 'spec-1', 'Cardiology', 'cardiology', 1, ?)",
+                (now_iso,),
+            )
+            conn.execute(
                 "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('doc-bn', 'doc@bn.test', 'Ramesh', 'Babu', '+91 98000 00012', ?, ?)",
                 (now_iso, now_iso),
             )

@@ -5,7 +5,7 @@ and confirms generated slots appear on the public patient landing/booking flow.
 
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from fastapi.testclient import TestClient
 
@@ -72,6 +72,14 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
             )
             conn.execute(
                 "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-sc', 'br-sc', 'dept-sc', 1)"
+            )
+            conn.execute(
+                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-sc-1', 'hosp-sc', 'spec-1', 'Cardiology', 'cardiology', 1, ?)",
+                (now_iso,),
+            )
+            conn.execute(
+                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-sc-8', 'hosp-sc', 'spec-8', 'Internal Medicine', 'internal-med', 1, ?)",
+                (now_iso,),
             )
             conn.execute(
                 "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('doc-sc', 'doc@sc.test', 'Ramesh', 'Babu', '+91 98000 00021', ?, ?)",
@@ -141,9 +149,11 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
         self.assertEqual(branch_entry["working_days"], ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"])
         self.assertEqual(branch_entry["slot_duration_minutes"], 20)
 
-        # Upcoming Mon..Sat (2026-12-07..2026-12-12) each have 21 slots (10:00 through 16:40)
-        for day_num in range(7, 13):
-            date_str = f"2026-12-{day_num:02d}"
+        # Upcoming Mon..Sat (strictly future week) each have 21 slots (10:00 through 16:40)
+        today_d = date.today()
+        next_monday = today_d + timedelta(days=(7 - today_d.weekday()) or 7)
+        for offset in range(6):
+            date_str = (next_monday + timedelta(days=offset)).isoformat()
             r_slots = self.client.get(
                 f"/api/catalyst/public/flow/apollo-sc/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={date_str}"
             )
@@ -153,9 +163,10 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
             self.assertEqual(slots[0]["start_time"], "10:00")
             self.assertEqual(slots[-1]["start_time"], "16:40")
 
-        # Sunday (2026-12-13) has 0 slots
+        # Next Sunday has 0 slots
+        next_sunday = (next_monday + timedelta(days=6)).isoformat()
         r_sun = self.client.get(
-            "/api/catalyst/public/flow/apollo-sc/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date=2026-12-13"
+            f"/api/catalyst/public/flow/apollo-sc/doctors/dr-ramesh-babu/slots?branch_slug=jayanagar&date={next_sunday}"
         )
         self.assertEqual(r_sun.status_code, 200)
         self.assertEqual(r_sun.json()["slots"], [])

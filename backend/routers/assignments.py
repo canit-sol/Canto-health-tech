@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from database import get_db
+from speciality_sync import resolve_hospital_speciality
 from auth import (
     get_current_user,
     require_hospital_admin,
@@ -69,7 +70,8 @@ def list_assignments(
                 bd.id as branch_dept_id, dept.name as department_name, dept.code as department_code,
                 b.id as branch_id, b.name as branch_name, b.code as branch_code,
                 h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug,
-                sp.name as speciality_name, sp.slug as speciality_slug
+                COALESCE(NULLIF(trim(hs.name), ''), sp.name) as speciality_name,
+                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) as speciality_slug
             FROM doctor_assignments da
             JOIN doctors d ON da.doctor_id = d.id
             JOIN profiles p ON d.id = p.id
@@ -77,6 +79,7 @@ def list_assignments(
             JOIN departments dept ON bd.department_id = dept.id
             JOIN branches b ON bd.branch_id = b.id
             JOIN hospitals h ON b.hospital_id = h.id
+            LEFT JOIN hospital_specialities hs ON hs.hospital_id = h.id AND hs.speciality_id = da.speciality_id
             LEFT JOIN specialities sp ON da.speciality_id = sp.id
             WHERE 1=1
         """
@@ -145,7 +148,8 @@ def get_assignment(
                 bd.id as branch_dept_id, dept.name as department_name, dept.code as department_code,
                 b.id as branch_id, b.name as branch_name, b.code as branch_code,
                 h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug,
-                sp.name as speciality_name, sp.slug as speciality_slug
+                COALESCE(NULLIF(trim(hs.name), ''), sp.name) as speciality_name,
+                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) as speciality_slug
             FROM doctor_assignments da
             JOIN doctors d ON da.doctor_id = d.id
             JOIN profiles p ON d.id = p.id
@@ -153,6 +157,7 @@ def get_assignment(
             JOIN departments dept ON bd.department_id = dept.id
             JOIN branches b ON bd.branch_id = b.id
             JOIN hospitals h ON b.hospital_id = h.id
+            LEFT JOIN hospital_specialities hs ON hs.hospital_id = h.id AND hs.speciality_id = da.speciality_id
             LEFT JOIN specialities sp ON da.speciality_id = sp.id
             WHERE da.id = ?
             """,
@@ -222,16 +227,41 @@ def create_assignment(
                     detail="You do not have permission to create assignments in this hospital.",
                 )
 
-        # Validate doctor exists
+        # Validate doctor exists and enforce single-hospital invariant
         doctor = conn.execute("SELECT * FROM doctors WHERE id = ?", (req.doctor_id,)).fetchone()
         if not doctor:
             raise HTTPException(status_code=404, detail="Doctor not found.")
 
-        # Validate speciality if provided
+        doc_hosp_rows = conn.execute(
+            """
+            SELECT hospital_id FROM doctors WHERE id = ? AND hospital_id IS NOT NULL
+            UNION
+            SELECT DISTINCT b.hospital_id
+            FROM doctor_assignments da
+            JOIN branch_departments bd ON da.branch_department_id = bd.id
+            JOIN branches b ON bd.branch_id = b.id
+            WHERE da.doctor_id = ?
+            UNION
+            SELECT DISTINCT hospital_id FROM user_roles
+            WHERE user_id = ? AND role_id = 'doctor' AND hospital_id IS NOT NULL
+            UNION
+            SELECT DISTINCT hospital_id FROM hospital_doctor_slugs
+            WHERE doctor_id = ? AND hospital_id IS NOT NULL
+            """,
+            (req.doctor_id, req.doctor_id, req.doctor_id, req.doctor_id),
+        ).fetchall()
+        existing_hosp_ids = {r["hospital_id"] for r in doc_hosp_rows if r["hospital_id"]}
+        if existing_hosp_ids and bd["hospital_id"] not in existing_hosp_ids:
+            raise HTTPException(
+                status_code=409,
+                detail="A doctor can belong to only one hospital and cannot be assigned across multiple hospitals.",
+            )
+
+        # Validate speciality belongs to this hospital and is active (Rule 2)
+        resolved_spec_id = None
         if req.speciality_id:
-            sp = conn.execute("SELECT id FROM specialities WHERE id = ?", (req.speciality_id,)).fetchone()
-            if not sp:
-                raise HTTPException(status_code=404, detail="Speciality not found.")
+            sp = resolve_hospital_speciality(conn, bd["hospital_id"], req.speciality_id, require_active=True)
+            resolved_spec_id = sp["speciality_id"]
 
         # Check for duplicate active assignment
         existing = conn.execute(
@@ -258,9 +288,15 @@ def create_assignment(
             """,
             (
                 assignment_id, req.doctor_id, req.branch_department_id,
-                req.speciality_id, req.consultation_fee, req.consultation_mode,
+                resolved_spec_id, req.consultation_fee, req.consultation_mode,
                 req.start_date, req.end_date, now_iso,
             ),
+        )
+        if not doctor["hospital_id"]:
+            conn.execute("UPDATE doctors SET hospital_id = ? WHERE id = ?", (bd["hospital_id"], req.doctor_id))
+        conn.execute(
+            "INSERT OR IGNORE INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at) VALUES (?, ?, 'doctor', ?, ?, ?)",
+            (f"ur-doc-{req.doctor_id}-{bd['hospital_id']}", req.doctor_id, bd["hospital_id"], bd["branch_id"], now_iso),
         )
 
         return {
@@ -305,7 +341,8 @@ def update_assignment(
         # Build update clauses for provided fields only
         updates = {}
         if req.speciality_id is not None:
-            updates["speciality_id"] = req.speciality_id
+            sp = resolve_hospital_speciality(conn, da["hospital_id"], req.speciality_id, require_active=True)
+            updates["speciality_id"] = sp["speciality_id"]
         if req.consultation_fee is not None:
             updates["consultation_fee"] = req.consultation_fee
         if req.consultation_mode is not None:
