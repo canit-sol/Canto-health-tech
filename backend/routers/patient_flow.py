@@ -700,6 +700,8 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "consultation_fee": fee,
                 "assignment_id": da["id"],
                 "consultation_mode": da.get("consultation_mode"),
+                "social_links": _parse_json_field(d.get("social_links"), {}),
+                "show_social_public": bool(d.get("show_social_public", True)),
             }
         )
 
@@ -764,6 +766,8 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "working_days": working_days_text,
                 "has_rules": len(rules) > 0,
                 "next_available": next_available,
+                "social_links": r.get("social_links") or {},
+                "show_social_public": r.get("show_social_public", True),
             }
         )
 
@@ -973,6 +977,8 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
             "awards": _parse_json_field(d.get("awards"), []),
             "memberships": _parse_json_field(d.get("memberships"), []),
             "qualifications_detail": _parse_json_field(d.get("qualifications_detail"), []),
+            "social_links": _parse_json_field(d.get("social_links"), {}),
+            "show_social_public": bool(d.get("show_social_public", True)),
         },
         "hospital": {
             "id": h["id"],

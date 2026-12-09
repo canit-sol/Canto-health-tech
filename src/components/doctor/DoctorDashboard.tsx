@@ -14,6 +14,12 @@ import { useToast } from '../common/Toast';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DoctorProfileEditor } from './DoctorProfileEditor';
 import { DSEmptyState, DSSkeletonCard } from '../design-system';
+import { DayWiseScheduleEditor } from '../schedule/DayWiseScheduleEditor';
+import {
+  buildDayWiseScheduleFromRules,
+  DayScheduleConfig,
+  validateDayWiseSchedule,
+} from '../../lib/scheduleUtils';
 
 interface DoctorDashboardProps {
   doctor?: Doctor | null;
@@ -71,17 +77,17 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
 
   // Branch Schedule Form State
-  const [branchFee, setBranchFee] = useState<number>(doctor?.consultation_fee || 900);
-  const [branchWorkingDays, setBranchWorkingDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
-  const [morningStart, setMorningStart] = useState('09:30');
-  const [morningEnd, setMorningEnd] = useState('13:00');
-  const [hasAfternoon, setHasAfternoon] = useState(false);
-  const [afternoonStart, setAfternoonStart] = useState('14:00');
-  const [afternoonEnd, setAfternoonEnd] = useState('17:00');
-  const [hasEvening, setHasEvening] = useState(false);
-  const [eveningStart, setEveningStart] = useState('17:30');
-  const [eveningEnd, setEveningEnd] = useState('20:30');
-  const [slotDuration, setSlotDuration] = useState('20');
+  const [branchFee, setBranchFee] = useState<string>(
+    doctor?.consultation_fee != null ? String(doctor.consultation_fee) : ''
+  );
+  const [dayWiseDays, setDayWiseDays] = useState<DayScheduleConfig[]>(() =>
+    buildDayWiseScheduleFromRules([], 20)
+  );
+  const [slotDuration, setSlotDuration] = useState<number>(20);
+  const [scheduleConflictWarning, setScheduleConflictWarning] = useState<{
+    message: string;
+    conflicts: any[];
+  } | null>(null);
   const [isGeneratingSlots, setIsGeneratingSlots] = useState(false);
 
   // Fetch doctor branches safely
@@ -104,6 +110,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           sqlAssignments.map(async (assign: any) => {
             let workingDays: string[] = [];
             let scheduleRows: any[] = [];
+            let fetchedRules: any[] = [];
             let slotDuration = 20;
             const sRes = await fetch(apiUrl(`/api/schedules/assignments/${encodeURIComponent(assign.id)}`), {
               headers: { Authorization: `Bearer ${docToken}` },
@@ -114,6 +121,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
             if (sRes.ok) {
               const sData = await sRes.json();
               const rules: any[] = sData.rules || [];
+              fetchedRules = rules;
               const activeDayIndices = Array.from(new Set(rules.map((r: any) => Number(r.day_of_week))));
               workingDays = activeDayIndices.map((idx) => dayNames[idx]).filter(Boolean);
               if (rules[0]?.slot_duration_minutes) {
@@ -137,11 +145,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               hospitalName: assign.hospital_name || 'Hospital',
               hospitalSlug: assign.hospital_slug || '',
               city: '',
-              fee: Number(assign.consultation_fee || doctor.consultation_fee || 900),
+              fee: assign.consultation_fee ?? doctor.consultation_fee ?? null,
               working_days: workingDays,
               slotDuration,
               schedule: scheduleRows,
-            } as CatalystBranch;
+              rawRules: fetchedRules,
+            } as any;
           })
         );
         setBranches(mappedBranches);
@@ -182,39 +191,30 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   }, [fetchDoctorBranches]);
 
   // Load a branch's stored settings into the form
-  const applyBranchScheduleToForm = (b: CatalystBranch) => {
-    setBranchFee(b.fee || 900);
-    if (b.working_days && b.working_days.length > 0) {
-      setBranchWorkingDays(b.working_days);
-    } else {
-      setBranchWorkingDays(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
+  const applyBranchScheduleToForm = (b: any) => {
+    setBranchFee(b.fee != null ? String(b.fee) : '');
+    setScheduleConflictWarning(null);
+    const dur = Number(b.slotDuration || 20);
+    setSlotDuration(dur);
+    if (Array.isArray(b.rawRules)) {
+      setDayWiseDays(buildDayWiseScheduleFromRules(b.rawRules, dur));
+      return;
     }
-
-    // Parse morning and evening from first active schedule row
-    const activeDay = b.schedule?.find(s => !s.isOff);
-    if (activeDay) {
-      if (activeDay.morning) {
-        const parts = activeDay.morning.split(' to ');
-        if (parts[0]) setMorningStart(parts[0].trim());
-        if (parts[1]) setMorningEnd(parts[1].trim());
-      }
-      if (activeDay.afternoon) {
-        setHasAfternoon(true);
-        const parts = activeDay.afternoon.split(' to ');
-        if (parts[0]) setAfternoonStart(parts[0].trim());
-        if (parts[1]) setAfternoonEnd(parts[1].trim());
-      } else {
-        setHasAfternoon(false);
-      }
-      if (activeDay.evening) {
-        setHasEvening(true);
-        const parts = activeDay.evening.split(' to ');
-        if (parts[0]) setEveningStart(parts[0].trim());
-        if (parts[1]) setEveningEnd(parts[1].trim());
-      } else {
-        setHasEvening(false);
-      }
+    const dayToDow: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const syntheticRules: any[] = [];
+    for (const dLabel of b.working_days || ['Mon', 'Wed', 'Fri']) {
+      const dow = dayToDow[dLabel];
+      if (dow === undefined) continue;
+      syntheticRules.push({
+        day_of_week: dow,
+        session_type: 'morning',
+        start_time: '09:00',
+        end_time: '13:00',
+        slot_duration_minutes: dur,
+        is_active: true,
+      });
     }
+    setDayWiseDays(buildDayWiseScheduleFromRules(syntheticRules, dur));
   };
 
   const handleSelectBranch = (bId: string) => {
@@ -313,8 +313,8 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
     }
   };
 
-  // Update & Regenerate Weekly Slots for the Selected Branch
-  const handleRegenerateSlots = async () => {
+  // Update & Regenerate Weekly Slots for the Selected Branch (Day-wise, unified with Manage Schedule)
+  const handleRegenerateSlots = async (confirmOverride = false) => {
     if (!doctor?.id) return;
     if (!selectedBranchId) {
       showToast({
@@ -325,124 +325,75 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       return;
     }
 
-    if (branchWorkingDays.length === 0) {
+    const validationErr = validateDayWiseSchedule(dayWiseDays);
+    if (validationErr) {
       showToast({
         type: 'error',
-        title: 'Working days required',
-        message: 'Please select at least one active working day.'
+        title: 'Invalid Schedule',
+        message: validationErr,
       });
       return;
     }
 
     setIsGeneratingSlots(true);
+    if (!confirmOverride) setScheduleConflictWarning(null);
     try {
       const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
       const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
       const targetBranch = branches.find((b) => b.id === selectedBranchId) || branches[0];
 
       if (docToken && targetBranch?.assignment_id) {
-        const activeSessions: Array<{ key: 'morning' | 'afternoon' | 'evening'; start: string; end: string }> = [
-          { key: 'morning', start: morningStart, end: morningEnd },
-        ];
-        if (hasAfternoon) activeSessions.push({ key: 'afternoon', start: afternoonStart, end: afternoonEnd });
-        if (hasEvening) activeSessions.push({ key: 'evening', start: eveningStart, end: eveningEnd });
-
         const headers = {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${docToken}`,
         };
-        const existingRes = await fetch(
-          apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetBranch.assignment_id))}`),
-          { headers }
-        );
-        const existingJson = existingRes.ok ? await existingRes.json() : { rules: [] };
-        const existingRules: any[] = Array.isArray(existingJson.rules) ? existingJson.rules : [];
-
-        const DAY_TO_DOW: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-        const selectedDows = new Set(branchWorkingDays.map((d) => DAY_TO_DOW[d]).filter((n) => n !== undefined));
-        const enabledSessions = new Set(activeSessions.map((s) => s.key));
-
-        for (const r of existingRules) {
-          if (!selectedDows.has(Number(r.day_of_week)) || !enabledSessions.has(r.session_type)) {
-            await fetch(apiUrl('/api/schedules/rules'), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                id: r.id,
-                doctor_assignment_id: targetBranch.assignment_id,
-                day_of_week: Number(r.day_of_week),
-                session_type: r.session_type,
-                start_time: r.start_time,
-                end_time: r.end_time,
-                slot_duration_minutes: Number(r.slot_duration_minutes || slotDuration),
-                is_active: false,
-              }),
-            });
-          }
-        }
-        for (const dow of selectedDows) {
-          for (const sess of activeSessions) {
-            const rRes = await fetch(apiUrl('/api/schedules/rules'), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                doctor_assignment_id: targetBranch.assignment_id,
-                day_of_week: dow,
-                session_type: sess.key,
-                start_time: sess.start,
-                end_time: sess.end,
+        const res = await fetch(
+          apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetBranch.assignment_id))}/day-wise`),
+          {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({
+              days: dayWiseDays.map((d) => ({
+                day_of_week: d.day_of_week,
+                is_active: d.is_active,
                 slot_duration_minutes: Number(slotDuration),
-                is_active: true,
-              }),
-            });
-            if (!rRes.ok) {
-              const errData = await rRes.json().catch(() => ({}));
-              throw new Error(errData.detail || `Failed to save ${sess.key} session.`);
-            }
+                sessions: d.sessions,
+              })),
+              confirm_override: confirmOverride,
+            }),
           }
+        );
+
+        if (res.status === 409) {
+          const errBody = await res.json().catch(() => ({}));
+          const detail = errBody.detail;
+          if (detail && typeof detail === 'object' && detail.code === 'FUTURE_BOOKINGS_OUTSIDE_HOURS') {
+            setScheduleConflictWarning({
+              message: detail.message || 'Future booked appointments fall outside the updated hours.',
+              conflicts: Array.isArray(detail.conflicts) ? detail.conflicts : [],
+            });
+            setIsGeneratingSlots(false);
+            return;
+          }
+          throw new Error(typeof detail === 'string' ? detail : detail?.message || 'Schedule conflict.');
+        }
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(typeof errData.detail === 'string' ? errData.detail : 'Failed to save schedule.');
         }
 
         showToast({
           type: 'success',
           title: 'Branch Schedule Saved',
-          message: `Updated ${targetBranch.name} (${activeSessions.length} session${activeSessions.length > 1 ? 's' : ''}). Immediately live on patient booking page!`,
+          message: `Updated ${targetBranch.name} per-day schedule. Existing booked appointments remain untouched.`,
         });
+        setScheduleConflictWarning(null);
         fetchDoctorBranches();
         return;
       }
 
-      const res = await fetch(apiUrl(`/api/catalyst/doctors/${doctor.id}/branches/${selectedBranchId}/schedule`), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          consultation_fee: Number(branchFee),
-          working_days: branchWorkingDays,
-          morning_start: morningStart,
-          morning_end: morningEnd,
-          has_afternoon: hasAfternoon,
-          afternoon_start: hasAfternoon ? afternoonStart : null,
-          afternoon_end: hasAfternoon ? afternoonEnd : null,
-          has_evening: hasEvening,
-          evening_start: hasEvening ? eveningStart : null,
-          evening_end: hasEvening ? eveningEnd : null,
-          slot_duration: Number(slotDuration),
-        }),
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.detail || 'Failed to update branch schedule on Catalyst Data Store.');
-      }
-
-      const resData = await res.json();
-      showToast({
-        type: 'success',
-        title: 'Branch Schedule Saved',
-        message: `Updated ${currentBranch.name} to ₹${branchFee} with ${resData.generated_slots_count || 0} discrete slots. Immediately live on patient booking page!`
-      });
-
-      // Refresh branches from Catalyst
-      fetchDoctorBranches();
+      throw new Error('No active branch assignment found for this doctor.');
     } catch (err: any) {
       showToast({
         type: 'error',
@@ -815,192 +766,62 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
               <input
                 type="number"
                 value={branchFee}
-                onChange={(e) => setBranchFee(Number(e.target.value))}
+                onChange={(e) => setBranchFee(e.target.value)}
                 min="0"
                 step="50"
+                placeholder="Optional"
                 className="w-full px-3 py-2 bg-white border border-ink-border rounded-xl text-sm font-bold text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
           </div>
 
-          {/* Active Working Days for this Branch */}
-          <div className="p-4 rounded-xl bg-white border border-ink-divider">
-            <label className="text-xs font-bold text-ink block mb-1">
-              Active Working Days for {currentBranch.name}
-            </label>
-            <p className="text-xs text-ink-muted mb-3">
-              Select the days when {doctor.profile?.first_name || 'the doctor'} conducts outpatient consultations at this branch.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {ALL_WEEKDAYS.map((day) => {
-                const isActive = branchWorkingDays.includes(day);
-                return (
+          {/* Per-Day Practice Schedule (Shared Day-Wise Editor) */}
+          <div className="p-4 rounded-xl bg-white border border-ink-divider space-y-4">
+            <DayWiseScheduleEditor
+              days={dayWiseDays}
+              onChange={setDayWiseDays}
+              globalSlotDuration={slotDuration}
+              onGlobalSlotDurationChange={setSlotDuration}
+            />
+
+            {scheduleConflictWarning && (
+              <div className="p-3 bg-warning-bg border border-warning-border rounded-xl space-y-2 text-xs text-warning">
+                <p className="font-bold">{scheduleConflictWarning.message}</p>
+                <ul className="space-y-1 text-[11px]">
+                  {scheduleConflictWarning.conflicts.slice(0, 5).map((c: any) => (
+                    <li key={c.id || c.booking_reference}>
+                      • {c.appointment_date} {c.start_time}–{c.end_time} — {c.patient_name} ({c.booking_reference || c.id})
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex justify-end gap-2 pt-1">
                   <button
-                    key={day}
                     type="button"
-                    onClick={() => {
-                      if (isActive) setBranchWorkingDays(branchWorkingDays.filter(d => d !== day));
-                      else setBranchWorkingDays([...branchWorkingDays, day]);
-                    }}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                      isActive
-                        ? 'bg-accent text-white border-accent shadow-sm'
-                        : 'bg-white text-ink-muted border-ink-border hover:border-accent'
-                    }`}
+                    onClick={() => setScheduleConflictWarning(null)}
+                    className="px-3 py-1.5 rounded-lg border border-warning-border bg-white text-ink text-xs font-semibold"
                   >
-                    {day}
+                    Adjust Hours
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Morning & Evening Shifts */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Morning Shift */}
-            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">Morning OPD Window</h3>
-                <span className="text-[11px] font-semibold text-accent bg-accent-soft px-2 py-0.5 rounded-full">
-                  Primary Shift
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
-                  <input
-                    type="time"
-                    value={morningStart}
-                    onChange={(e) => setMorningStart(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                  />
-                </div>
-                <div>
-                  <label className="text-ink-muted block mb-1 font-medium">End Time</label>
-                  <input
-                    type="time"
-                    value={morningEnd}
-                    onChange={(e) => setMorningEnd(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                  />
+                  <button
+                    type="button"
+                    disabled={isGeneratingSlots}
+                    onClick={() => handleRegenerateSlots(true)}
+                    className="px-3 py-1.5 rounded-lg bg-warning text-white text-xs font-semibold"
+                  >
+                    Confirm &amp; Save Anyway
+                  </button>
                 </div>
               </div>
-            </div>
-
-            {/* Session 2: Afternoon Shift */}
-            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">Session 2 — Afternoon OPD</h3>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hasAfternoon}
-                    onChange={(e) => setHasAfternoon(e.target.checked)}
-                    className="rounded text-accent focus:ring-accent"
-                  />
-                  <span className="text-xs text-ink font-semibold">Enable Session 2</span>
-                </label>
-              </div>
-
-              {hasAfternoon ? (
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
-                    <input
-                      type="time"
-                      value={afternoonStart}
-                      onChange={(e) => setAfternoonStart(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-ink-muted block mb-1 font-medium">End Time</label>
-                    <input
-                      type="time"
-                      value={afternoonEnd}
-                      onChange={(e) => setAfternoonEnd(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="py-4 text-center text-xs text-ink-icon italic">
-                  Session 2 (Afternoon OPD) is disabled for this branch.
-                </div>
-              )}
-            </div>
-
-            {/* Session 3: Evening Shift */}
-            <div className="p-4 rounded-xl bg-canvas border border-ink-divider space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink">Session 3 — Evening OPD</h3>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hasEvening}
-                    onChange={(e) => setHasEvening(e.target.checked)}
-                    className="rounded text-accent focus:ring-accent"
-                  />
-                  <span className="text-xs text-ink font-semibold">Enable Session 3</span>
-                </label>
-              </div>
-
-              {hasEvening ? (
-                <div className="grid grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="text-ink-muted block mb-1 font-medium">Start Time</label>
-                    <input
-                      type="time"
-                      value={eveningStart}
-                      onChange={(e) => setEveningStart(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-ink-muted block mb-1 font-medium">End Time</label>
-                    <input
-                      type="time"
-                      value={eveningEnd}
-                      onChange={(e) => setEveningEnd(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-ink-divider rounded-lg text-sm font-medium"
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="py-4 text-center text-xs text-ink-icon italic">
-                  Session 3 (Evening OPD) is disabled for this branch.
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Slot Interval & Update Action */}
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pt-4 border-t border-ink-divider">
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-ink-muted">Slot Duration:</span>
-              <select
-                value={slotDuration}
-                onChange={(e) => setSlotDuration(e.target.value)}
-                className="px-3 py-1.5 bg-white border border-ink-border rounded-xl text-xs font-bold text-ink focus:outline-none focus:ring-2 focus:ring-accent"
-              >
-                <option value="5">5 Minutes</option>
-                <option value="10">10 Minutes</option>
-                <option value="15">15 Minutes</option>
-                <option value="20">20 Minutes</option>
-                <option value="30">30 Minutes</option>
-                <option value="45">45 Minutes</option>
-                <option value="60">60 Minutes</option>
-              </select>
-            </div>
+            )}
 
             <Button
               variant="primary"
               size="md"
-              onClick={handleRegenerateSlots}
+              onClick={() => handleRegenerateSlots(false)}
               isLoading={isGeneratingSlots}
               icon={<RefreshCw className={`w-4 h-4 ${isGeneratingSlots ? 'animate-spin' : ''}`} />}
             >
-              Update &amp; Regenerate Weekly Slots for {currentBranch.name}
+              Save Weekly Schedule for {currentBranch.name}
             </Button>
           </div>
           </>

@@ -386,6 +386,224 @@ class GenerateSlotsRequest(BaseModel):
     days_count: int = Field(7, ge=1, le=90)
 
 
+class DaySessionInput(BaseModel):
+    session_type: str = Field("morning", pattern="^(morning|afternoon|evening|full_day|custom)$")
+    start_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+    end_time: str = Field(..., pattern=r"^\d{2}:\d{2}$")
+
+
+class DayScheduleInput(BaseModel):
+    day_of_week: int = Field(..., ge=0, le=6)
+    is_active: bool = True
+    slot_duration_minutes: int = Field(20, ge=5, le=120)
+    sessions: List[DaySessionInput] = Field(default_factory=list, max_length=3)
+
+
+class DayWiseScheduleSaveRequest(BaseModel):
+    days: List[DayScheduleInput]
+    confirm_override: bool = False
+
+
+def _hhmm_to_minutes(hhmm: str) -> int:
+    parts = hhmm.split(":")
+    return int(parts[0]) * 60 + int(parts[1])
+
+
+@router.put("/assignments/{assignment_id}/day-wise")
+def save_day_wise_schedule(
+    assignment_id: str,
+    req: DayWiseScheduleSaveRequest,
+    user: UserContext = Depends(require_any_role),
+):
+    """
+    Atomically replaces per-day sessions (up to 3 per day) for a doctor assignment.
+    Validates per day (end > start, slot duration fits, no overlaps) and warns with HTTP 409
+    if future booked appointments would fall outside the new hours unless confirm_override=True.
+    Never cancels existing appointments automatically.
+    """
+    ctx = _resolve_assignment_context(assignment_id)
+    if not ctx:
+        raise HTTPException(status_code=404, detail="Doctor assignment not found.")
+
+    _enforce_assignment_schedule_access(
+        user, ctx["hospital_id"], ctx["doctor_id"], "update schedule"
+    )
+
+    seen_dows: set[int] = set()
+    active_by_dow: Dict[int, Dict[str, Any]] = {}
+    day_names = {0: "Sunday", 1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday"}
+
+    for day in req.days:
+        if day.day_of_week in seen_dows:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Duplicate schedule entry for {day_names.get(day.day_of_week, day.day_of_week)}.",
+            )
+        seen_dows.add(day.day_of_week)
+        if day.slot_duration_minutes not in ALLOWED_SLOT_DURATIONS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"slot_duration_minutes must be one of {sorted(ALLOWED_SLOT_DURATIONS)}.",
+            )
+        if not day.is_active:
+            continue
+        if not day.sessions:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{day_names.get(day.day_of_week)} is enabled and must have at least 1 session.",
+            )
+        if len(day.sessions) > 3:
+            raise HTTPException(
+                status_code=422,
+                detail=f"{day_names.get(day.day_of_week)} cannot have more than 3 sessions.",
+            )
+
+        sorted_sess = sorted(day.sessions, key=lambda s: s.start_time)
+        for idx, s in enumerate(sorted_sess):
+            s_min = _hhmm_to_minutes(s.start_time)
+            e_min = _hhmm_to_minutes(s.end_time)
+            if s_min >= e_min:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{day_names.get(day.day_of_week)}: session end time must be after start time.",
+                )
+            if (e_min - s_min) < day.slot_duration_minutes:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"{day_names.get(day.day_of_week)}: session {s.start_time}-{s.end_time} "
+                        f"is shorter than the {day.slot_duration_minutes}-minute slot duration."
+                    ),
+                )
+            if idx > 0 and s.start_time < sorted_sess[idx - 1].end_time:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"{day_names.get(day.day_of_week)}: sessions cannot overlap.",
+                )
+        active_by_dow[day.day_of_week] = {
+            "slot_duration_minutes": day.slot_duration_minutes,
+            "sessions": sorted_sess,
+        }
+
+    # Check future booked appointments in Asia/Kolkata
+    try:
+        from zoneinfo import ZoneInfo
+        ist_tz = ZoneInfo("Asia/Kolkata")
+    except Exception:
+        ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist = datetime.now(ist_tz)
+    today_ist = now_ist.strftime("%Y-%m-%d")
+    now_hhmm = now_ist.strftime("%H:%M")
+
+    appts = catalyst_store.select("appointments", where={"doctor_assignment_id": assignment_id})
+    conflicts: List[Dict[str, Any]] = []
+    for a in appts:
+        if str(a.get("status") or "").lower() not in ("booked", "confirmed"):
+            continue
+        adate = str(a.get("appointment_date") or "")[:10]
+        if not adate or adate < today_ist:
+            continue
+        astart = str(a.get("start_time") or "")[:5]
+        aend = str(a.get("end_time") or "")[:5]
+        if adate == today_ist and astart and astart < now_hhmm:
+            continue
+        try:
+            dt = datetime.strptime(adate, "%Y-%m-%d")
+        except ValueError:
+            continue
+        # Python weekday(): Mon=0..Sun=6 -> convert to Sun=0..Sat=6
+        dow = (dt.weekday() + 1) % 7
+        day_cfg = active_by_dow.get(dow)
+        inside = False
+        if day_cfg:
+            for s in day_cfg["sessions"]:
+                if s.start_time <= astart and aend <= s.end_time:
+                    inside = True
+                    break
+        if not inside:
+            conflicts.append(
+                {
+                    "id": a.get("id"),
+                    "booking_reference": a.get("booking_reference"),
+                    "appointment_date": adate,
+                    "start_time": astart,
+                    "end_time": aend,
+                    "patient_name": a.get("patient_name") or "Patient",
+                }
+            )
+
+    if conflicts and not req.confirm_override:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "FUTURE_BOOKINGS_OUTSIDE_HOURS",
+                "message": (
+                    f"{len(conflicts)} future booked appointment(s) fall outside the updated hours. "
+                    "Confirm to save schedule without cancelling those appointments."
+                ),
+                "conflicts": conflicts,
+            },
+        )
+
+    # Replace rules cleanly so Doctor Dashboard, Doctor Edit, and Manage Schedule share 1 source with 0 duplicates
+    existing_rules = catalyst_store.select("schedule_rules", where={"doctor_assignment_id": assignment_id})
+    for old_r in existing_rules:
+        catalyst_store.delete_by_rowid("schedule_rules", str(old_r["ROWID"]))
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created_rules: List[Dict[str, Any]] = []
+    for dow in sorted(active_by_dow.keys()):
+        cfg = active_by_dow[dow]
+        for idx, s in enumerate(cfg["sessions"]):
+            rule_id = f"sr-{secrets.token_hex(5)}"
+            row = catalyst_store.insert(
+                "schedule_rules",
+                {
+                    "id": rule_id,
+                    "doctor_assignment_id": assignment_id,
+                    "day_of_week": dow,
+                    "weekday": dow,
+                    "session_type": s.session_type,
+                    "session": s.session_type,
+                    "session_label": f"Session {idx + 1}",
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "slot_duration_minutes": cfg["slot_duration_minutes"],
+                    "slot_duration": cfg["slot_duration_minutes"],
+                    "is_active": True,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
+            created_rules.append(row)
+
+    catalyst_store.insert(
+        "audit_logs",
+        {
+            "id": f"aud-{secrets.token_hex(5)}",
+            "user_id": user.user_id,
+            "action": "SCHEDULE_DAYWISE_UPDATED",
+            "entity_type": "doctor_assignments",
+            "entity_id": assignment_id,
+            "new_values": json.dumps(
+                {
+                    "active_days": sorted(active_by_dow.keys()),
+                    "rules_count": len(created_rules),
+                    "conflicts_acknowledged": len(conflicts),
+                }
+            ),
+            "created_at": now_iso,
+        },
+    )
+
+    return {
+        "success": True,
+        "doctor_assignment_id": assignment_id,
+        "rules": created_rules,
+        "conflicts_acknowledged": len(conflicts),
+    }
+
+
 # ---------------------------------------------------------------------------
 # GET /assignments/{id} — Weekly schedule for one assignment
 # ---------------------------------------------------------------------------

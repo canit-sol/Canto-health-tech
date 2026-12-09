@@ -445,7 +445,7 @@ def update_assignment(
             None, target_hospital_id, req.speciality_id, require_active=True
         )
         updates["speciality_id"] = sp["speciality_id"]
-    if req.consultation_fee is not None:
+    if "consultation_fee" in req.model_fields_set:
         updates["consultation_fee"] = req.consultation_fee
     if req.consultation_mode is not None:
         updates["consultation_mode"] = req.consultation_mode

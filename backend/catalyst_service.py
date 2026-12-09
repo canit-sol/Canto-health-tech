@@ -1503,14 +1503,18 @@ class CatalystHealthService:
         hosp_rowid = ha["hospital_id"]
         hosp_row = self.client.table("hospitals").get_row(hosp_rowid)
 
-        # Log success
-        self.client.table("login_logs").insert_row({
-            "user_id": user_rowid,
-            "login_time": now_str,
-            "ip_address": client_ip,
-            "status": "success",
-            "failure_reason": None
-        })
+        # Log success (best-effort; never fail login on audit log write)
+        try:
+            self.client.table("login_logs").insert_row({
+                "id": f"ll-{uuid.uuid4().hex[:12]}",
+                "user_id": str(user_rowid),
+                "login_time": now_str,
+                "ip_address": client_ip,
+                "status": "success",
+                "failure_reason": None
+            })
+        except Exception:
+            pass
 
         # Record audit log entry
         try:
@@ -1556,6 +1560,334 @@ class CatalystHealthService:
         }
 
 
+    def _get_live_hospital_dashboard_data(self, hosp: Dict[str, Any], hospital_rowid: int, admin_context: HospitalAdminContext) -> Dict[str, Any]:
+        """Unified live Catalyst Data Store dashboard loader matching both string IDs (hosp-*, branch-*, doc-*) and numeric ROWIDs."""
+        from catalyst_store import catalyst_store
+        from slug_utils import generate_doctor_slug, normalize_slug
+
+        effective_hosp_id = hosp.get("ROWID")
+        hosp_keys = {str(hospital_rowid), str(effective_hosp_id)}
+        if hosp.get("id"):
+            hosp_keys.add(str(hosp["id"]))
+
+        batch = catalyst_store.fetch_parallel([
+            "branches", "branch_departments", "doctor_assignments", "doctors", "users",
+            "specialities", "hospital_specialities", "doctor_specialities", "hospital_doctor_slugs",
+            "schedule_rules", "appointments", "patients", "departments", "audit_logs",
+        ])
+
+        branches = [
+            b for b in batch["branches"]
+            if str(b.get("hospital_id") or "") in hosp_keys and b.get("is_active") is not False
+        ]
+        if admin_context.role == "branch_admin" and admin_context.branch_id:
+            branches = [b for b in branches if str(b.get("ROWID")) == str(admin_context.branch_id) or str(b.get("id")) == str(admin_context.branch_id)]
+
+        branch_by_key: Dict[str, Dict[str, Any]] = {}
+        branch_name_map: Dict[Any, str] = {}
+        for b in branches:
+            bname = b.get("branch_name") or b.get("name") or "Branch"
+            if b.get("ROWID") is not None:
+                branch_by_key[str(b["ROWID"])] = b
+                branch_name_map[b["ROWID"]] = bname
+                branch_name_map[str(b["ROWID"])] = bname
+            if b.get("id"):
+                branch_by_key[str(b["id"])] = b
+                branch_name_map[str(b["id"])] = bname
+
+        bdept_map: Dict[str, Dict[str, Any]] = {}
+        for bd in batch["branch_departments"]:
+            if bd.get("is_active") is False:
+                continue
+            b = branch_by_key.get(str(bd.get("branch_id") or ""))
+            if not b:
+                continue
+            info = {
+                "branch_id": b.get("id") or b.get("ROWID"),
+                "branch_rowid": b.get("ROWID"),
+                "branch_name": b.get("branch_name") or b.get("name") or "Branch",
+                "department_id": bd.get("department_id"),
+            }
+            if bd.get("ROWID") is not None:
+                bdept_map[str(bd["ROWID"])] = info
+            if bd.get("id"):
+                bdept_map[str(bd["id"])] = info
+
+        docs_by_key: Dict[str, Dict[str, Any]] = {}
+        for d in batch["doctors"]:
+            if d.get("ROWID") is not None:
+                docs_by_key[str(d["ROWID"])] = d
+            if d.get("id"):
+                docs_by_key[str(d["id"])] = d
+
+        users_by_key: Dict[str, Dict[str, Any]] = {}
+        for u in batch["users"]:
+            if u.get("ROWID") is not None:
+                users_by_key[str(u["ROWID"])] = u
+            if u.get("id"):
+                users_by_key[str(u["id"])] = u
+
+        specs_by_key: Dict[str, Dict[str, Any]] = {}
+        specs_by_name: Dict[str, Dict[str, Any]] = {}
+        for sp in batch["specialities"]:
+            if sp.get("ROWID") is not None:
+                specs_by_key[str(sp["ROWID"])] = sp
+            if sp.get("id"):
+                specs_by_key[str(sp["id"])] = sp
+            if sp.get("name"):
+                specs_by_name[sp["name"].strip().lower()] = sp
+
+        hs_by_spec_key: Dict[str, Dict[str, Any]] = {}
+        hosp_hs_rows = []
+        for hs in batch["hospital_specialities"]:
+            if str(hs.get("hospital_id") or "") in hosp_keys and hs.get("is_active") is not False:
+                hosp_hs_rows.append(hs)
+                if hs.get("speciality_id"):
+                    hs_by_spec_key[str(hs["speciality_id"])] = hs
+
+        hds_by_doc: Dict[str, str] = {}
+        for hds in batch["hospital_doctor_slugs"]:
+            if str(hds.get("hospital_id") or "") in hosp_keys and hds.get("doctor_id") and hds.get("slug"):
+                hds_by_doc[str(hds["doctor_id"])] = hds["slug"]
+
+        rules_by_assign: Dict[str, List[Dict[str, Any]]] = {}
+        for r in batch["schedule_rules"]:
+            if r.get("is_active") is False:
+                continue
+            aid = str(r.get("doctor_assignment_id") or "")
+            if aid:
+                rules_by_assign.setdefault(aid, []).append(r)
+
+        doctor_assignment_meta: Dict[str, Dict[str, Any]] = {}
+        for da in batch["doctor_assignments"]:
+            if da.get("is_active") is False:
+                continue
+            bd_info = bdept_map.get(str(da.get("branch_department_id") or ""))
+            b = branch_by_key.get(str(da.get("branch_id") or "")) if not bd_info else None
+            if not bd_info and not b:
+                continue
+            b_id = bd_info["branch_id"] if bd_info else (b.get("id") or b.get("ROWID"))
+            b_name = bd_info["branch_name"] if bd_info else (b.get("branch_name") or b.get("name") or "Branch")
+            doc = docs_by_key.get(str(da.get("doctor_id") or ""))
+            if not doc:
+                continue
+            canonical_did = str(doc.get("id") or doc.get("ROWID"))
+            if canonical_did not in doctor_assignment_meta:
+                doctor_assignment_meta[canonical_did] = {
+                    "doc": doc,
+                    "assignment": da,
+                    "campuses": [b_name],
+                    "branch_ids": [b_id],
+                    "department_id": bd_info.get("department_id") if bd_info else None,
+                }
+            else:
+                if b_name not in doctor_assignment_meta[canonical_did]["campuses"]:
+                    doctor_assignment_meta[canonical_did]["campuses"].append(b_name)
+                    doctor_assignment_meta[canonical_did]["branch_ids"].append(b_id)
+
+        dept_id_by_name = {
+            (d.get("name") or "").strip().lower(): d.get("ROWID")
+            for d in batch["departments"]
+            if d.get("name")
+        }
+
+        ds_by_doc: Dict[str, List[Dict[str, Any]]] = {}
+        for ds in batch["doctor_specialities"]:
+            if ds.get("is_active") is False:
+                continue
+            if ds.get("hospital_id") and str(ds["hospital_id"]) not in hosp_keys:
+                continue
+            did_str = str(ds.get("doctor_id") or "")
+            if did_str:
+                ds_by_doc.setdefault(did_str, []).append(ds)
+
+        hosp_slug = hosp.get("slug") or normalize_slug(hosp.get("name", ""))
+        day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
+        doctors = []
+        for canonical_did, meta in doctor_assignment_meta.items():
+            doc = dict(meta["doc"])
+            doc_keys = {str(doc.get("ROWID")), str(doc.get("id") or "")}
+            user_res = (
+                users_by_key.get(str(doc.get("user_id") or ""))
+                or users_by_key.get(str(doc.get("id") or ""))
+            )
+            doc["profile"] = user_res or {
+                "first_name": doc.get("name", "Dr. Specialist"),
+                "last_name": "",
+                "email": "",
+                "avatar_url": doc.get("avatar_url"),
+            }
+            doc["campuses"] = meta["campuses"]
+            doc["branch_ids"] = meta["branch_ids"]
+            doc["assignment"] = meta["assignment"]
+            doc["designation"] = doc.get("designation") or "Consultant Specialist"
+
+            primary_spec_key = str(
+                meta["assignment"].get("speciality_id")
+                or doc.get("speciality_id")
+                or ""
+            )
+            spec_row = hs_by_spec_key.get(primary_spec_key) or specs_by_key.get(primary_spec_key)
+            doc["speciality_name"] = spec_row.get("name", "Specialist") if spec_row else "Specialist"
+
+            extra_names: List[str] = []
+            extra_ids: List[Any] = []
+            for k in doc_keys:
+                for ds in ds_by_doc.get(k, []):
+                    sid = ds.get("speciality_id")
+                    if sid and sid not in extra_ids:
+                        extra_ids.append(sid)
+                        srow = hs_by_spec_key.get(str(sid)) or specs_by_key.get(str(sid))
+                        if srow and srow.get("name"):
+                            extra_names.append(srow["name"])
+            doc["additional_specialities"] = extra_names
+            doc["additional_speciality_ids"] = extra_ids
+            all_spec_ids = set(extra_ids)
+            if primary_spec_key:
+                all_spec_ids.add(primary_spec_key)
+            for n in extra_names + ([doc.get("speciality_name")] if doc.get("speciality_name") else []):
+                if n and n.lower() in dept_id_by_name:
+                    all_spec_ids.add(dept_id_by_name[n.lower()])
+            doc["speciality_ids"] = list(all_spec_ids)
+
+            doc["branches"] = [
+                {
+                    "branch_id": b_id,
+                    "branch_name": branch_name_map.get(b_id, "Branch"),
+                    "consultation_fee": meta["assignment"].get("consultation_fee", doc.get("consultation_fee", 800)),
+                    "designation": doc["designation"],
+                }
+                for b_id in doc["branch_ids"]
+            ]
+
+            assign_id = meta["assignment"].get("id")
+            assign_rowid = meta["assignment"].get("ROWID")
+            rules_list = (
+                rules_by_assign.get(str(assign_id or ""), [])
+                or rules_by_assign.get(str(assign_rowid or ""), [])
+            )
+            practice_days = ["Mon", "Wed", "Fri"]
+            slot_timing = "09:00 AM - 05:00 PM"
+            if rules_list:
+                custom_days = [
+                    day_names.get(r.get("day_of_week", r.get("weekday")), "Mon")
+                    for r in rules_list
+                    if r.get("day_of_week") is not None or r.get("weekday") is not None
+                ]
+                if custom_days:
+                    practice_days = list(dict.fromkeys(custom_days))
+                first_rule = rules_list[0]
+                if first_rule.get("start_time") and first_rule.get("end_time"):
+                    slot_timing = f"{first_rule['start_time']} - {first_rule['end_time']}"
+
+            doc_full_name = (
+                doc["profile"].get("name")
+                or f"{doc['profile'].get('first_name', '')} {doc['profile'].get('last_name', '')}".strip()
+                or doc.get("name", "")
+            )
+            doc_slug = hds_by_doc.get(str(doc.get("id") or "")) or doc.get("slug") or generate_doctor_slug(doc_full_name)
+            doc["doctor_slug"] = doc_slug
+            doc["booking_url"] = f"/{hosp_slug}/{doc_slug}" if hosp_slug else f"/{doc_slug}"
+            doc["practice_days"] = practice_days
+            doc["slot_timing"] = slot_timing
+            doc["schedule_rules"] = rules_list
+            doc["slot_duration_minutes"] = rules_list[0].get("slot_duration_minutes", 15) if rules_list else 15
+            doctors.append(doc)
+
+        patients_by_key: Dict[str, Dict[str, Any]] = {}
+        for p in batch["patients"]:
+            if p.get("ROWID") is not None:
+                patients_by_key[str(p["ROWID"])] = p
+            if p.get("id"):
+                patients_by_key[str(p["id"])] = p
+
+        appointments = []
+        for a in batch["appointments"]:
+            if str(a.get("hospital_id") or "") not in hosp_keys:
+                continue
+            if admin_context.role == "branch_admin" and admin_context.branch_id:
+                if str(a.get("branch_id") or "") != str(admin_context.branch_id):
+                    continue
+            patient_res = patients_by_key.get(str(a.get("patient_id") or ""))
+            doc_res = docs_by_key.get(str(a.get("doctor_id") or ""))
+            branch_res = branch_by_key.get(str(a.get("branch_id") or ""))
+            doc_user = users_by_key.get(str((doc_res or {}).get("user_id") or (doc_res or {}).get("id") or ""))
+            enriched_appt = dict(a)
+            enriched_appt["patient"] = patient_res or {
+                "name": a.get("patient_name", "Patient"),
+                "phone": a.get("patient_phone") or "",
+                "gender": "",
+                "date_of_birth": "",
+            }
+            doc_full = (
+                (doc_user.get("name") or f"{doc_user.get('first_name', '')} {doc_user.get('last_name', '')}".strip())
+                if doc_user
+                else ((doc_res or {}).get("name") or "Dr. Consultant")
+            )
+            enriched_appt["doctor"] = {
+                "name": doc_full,
+                "qualification": (doc_res or {}).get("qualification", ""),
+                "speciality": (doc_res or {}).get("speciality_name", ""),
+            }
+            enriched_appt["branch_name"] = (
+                (branch_res.get("branch_name") or branch_res.get("name"))
+                if branch_res
+                else branch_name_map.get(a.get("branch_id"), "Branch")
+            )
+            enriched_appt["branch_type"] = "Multi-Speciality & Critical Care"
+            enriched_appt.setdefault("sheets_sync_status", "synced" if a.get("status") == "completed" else "pending")
+            enriched_appt.setdefault("sheets_retry_count", 0)
+            enriched_appt.setdefault("whatsapp_status", "sent" if a.get("status") == "booked" else "queued")
+            appointments.append(enriched_appt)
+
+        departments = []
+        for hs in hosp_hs_rows:
+            sid = str(hs.get("speciality_id") or "")
+            assigned_docs = [
+                {
+                    "ROWID": d.get("ROWID"),
+                    "id": d.get("id"),
+                    "name": d["profile"].get("name") or f"{d['profile'].get('first_name', '')} {d['profile'].get('last_name', '')}".strip(),
+                    "avatar_url": d.get("avatar_url") or d["profile"].get("avatar_url"),
+                    "designation": d.get("designation", "Consultant Specialist"),
+                    "qualification": d.get("qualification", "MBBS"),
+                    "speciality_name": d.get("speciality_name", hs.get("name", "")),
+                }
+                for d in doctors
+                if sid in {str(x) for x in d.get("speciality_ids", [])}
+                or str(d.get("assignment", {}).get("speciality_id") or "") == sid
+            ]
+            departments.append({
+                "ROWID": hs.get("ROWID"),
+                "id": hs.get("id"),
+                "speciality_id": hs.get("speciality_id"),
+                "name": hs.get("name") or (specs_by_key.get(sid) or {}).get("name") or "Speciality",
+                "slug": hs.get("slug") or (specs_by_key.get(sid) or {}).get("slug") or "",
+                "icon": "Heart",
+                "icon_name": "Heart",
+                "is_active": True,
+                "assigned_doctor_ids": [d["id"] for d in assigned_docs if d.get("id")],
+                "assigned_doctors": assigned_docs,
+                "specialists_count": len(assigned_docs),
+            })
+
+        audit_logs = [
+            al for al in batch["audit_logs"]
+            if al.get("entity_type") == "hospitals" and str(al.get("entity_id") or "") in hosp_keys
+        ][:20]
+
+        return {
+            "hospital": hosp,
+            "branches": branches,
+            "doctors": doctors,
+            "appointments": appointments,
+            "departments": departments,
+            "audit_logs": audit_logs,
+            "viewer_role": admin_context.role,
+            "is_superadmin_access": admin_context.is_superadmin_access,
+            "auditor_email": admin_context.auditor_email,
+        }
+
     def get_hospital_dashboard_data(self, hospital_rowid: int, admin_context: HospitalAdminContext) -> Dict[str, Any]:
         """
         Retrieves complete operational dashboard data for a hospital.
@@ -1570,6 +1902,9 @@ class CatalystHealthService:
                 status_code=403,
                 detail=f"Cross-hospital access forbidden: You are only authorized for hospital ID {admin_context.hospital_id}."
             )
+
+        if getattr(self.client, "is_live", False):
+            return self._get_live_hospital_dashboard_data(hosp, hospital_rowid, admin_context)
 
         # 1. Real Branches belonging strictly to this hospital
         branches_res = self.client.execute_query(f"SELECT * FROM branches WHERE hospital_id = {effective_hosp_id}")
@@ -2891,12 +3226,298 @@ class CatalystHealthService:
                 
         raise HTTPException(status_code=404, detail=f"Doctor '{doctor_identifier}' not found in Catalyst registry.")
 
+    def _get_live_complete_doctor_profile(self, doc: Dict[str, Any], viewer_ctx: Any) -> Dict[str, Any]:
+        """Live Catalyst Data Store loader for Doctor Profile Editor matching both string IDs and numeric ROWIDs."""
+        from catalyst_store import catalyst_store
+        from slug_utils import normalize_slug
+
+        batch = catalyst_store.fetch_parallel([
+            "users", "hospitals", "branches", "branch_departments",
+            "doctor_assignments", "specialities", "hospital_specialities",
+            "doctor_specialities", "schedule_rules", "schedule_exceptions",
+        ])
+
+        users_by_key: Dict[str, Dict[str, Any]] = {}
+        for u in batch["users"]:
+            if u.get("ROWID") is not None:
+                users_by_key[str(u["ROWID"])] = u
+            if u.get("id"):
+                users_by_key[str(u["id"])] = u
+
+        user_row = (
+            users_by_key.get(str(doc.get("user_id") or ""))
+            or users_by_key.get(str(doc.get("id") or ""))
+            or {}
+        )
+
+        is_super, is_admin, is_branch_only, allowed_hospital_ids, allowed_branch_ids = self._get_viewer_scope(viewer_ctx)
+        if not is_super and not is_admin:
+            viewer_uid = str(getattr(viewer_ctx, "user_id", "") or "")
+            viewer_rowid = str(getattr(viewer_ctx, "user_rowid", "") or "")
+            doc_uid = str(doc.get("user_id") or "")
+            doc_id_str = str(doc.get("id") or "")
+            if viewer_uid not in (doc_uid, doc_id_str) and viewer_rowid not in (doc_uid, str(user_row.get("ROWID") or "")):
+                raise HTTPException(status_code=403, detail="Access forbidden: You can only view your own doctor profile.")
+
+        def safe_json(val, default):
+            if val is None:
+                return default
+            if isinstance(val, (dict, list)):
+                return val
+            try:
+                return json.loads(val)
+            except Exception:
+                return default
+
+        hosp_by_key: Dict[str, Dict[str, Any]] = {}
+        for h in batch["hospitals"]:
+            if h.get("ROWID") is not None:
+                hosp_by_key[str(h["ROWID"])] = h
+            if h.get("id"):
+                hosp_by_key[str(h["id"])] = h
+
+        branch_by_key: Dict[str, Dict[str, Any]] = {}
+        for b in batch["branches"]:
+            if b.get("ROWID") is not None:
+                branch_by_key[str(b["ROWID"])] = b
+            if b.get("id"):
+                branch_by_key[str(b["id"])] = b
+
+        bd_by_key: Dict[str, Dict[str, Any]] = {}
+        for bd in batch["branch_departments"]:
+            if bd.get("ROWID") is not None:
+                bd_by_key[str(bd["ROWID"])] = bd
+            if bd.get("id"):
+                bd_by_key[str(bd["id"])] = bd
+
+        specs_by_key: Dict[str, Dict[str, Any]] = {}
+        for sp in batch["specialities"]:
+            if sp.get("ROWID") is not None:
+                specs_by_key[str(sp["ROWID"])] = sp
+            if sp.get("id"):
+                specs_by_key[str(sp["id"])] = sp
+
+        doc_keys = {k for k in (str(doc.get("ROWID") or ""), str(doc.get("id") or "")) if k}
+
+        # Build affiliations
+        rules_by_assign: Dict[str, List[Dict[str, Any]]] = {}
+        for r in batch["schedule_rules"]:
+            if r.get("is_active") is False:
+                continue
+            aid = str(r.get("doctor_assignment_id") or "")
+            if aid:
+                rules_by_assign.setdefault(aid, []).append(r)
+
+        exc_by_assign: Dict[str, List[Dict[str, Any]]] = {}
+        for e in batch["schedule_exceptions"]:
+            aid = str(e.get("doctor_assignment_id") or "")
+            if aid:
+                exc_by_assign.setdefault(aid, []).append(e)
+
+        allowed_h_strs = {str(x) for x in allowed_hospital_ids}
+        allowed_b_strs = {str(x) for x in allowed_branch_ids}
+        affiliations: List[Dict[str, Any]] = []
+        hosp_map: Dict[str, Dict[str, Any]] = {}
+        day_map_rev = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun"}
+
+        for da in batch["doctor_assignments"]:
+            if da.get("is_active") is False:
+                continue
+            if str(da.get("doctor_id") or "") not in doc_keys:
+                continue
+            bd = bd_by_key.get(str(da.get("branch_department_id") or ""))
+            branch = branch_by_key.get(str((bd.get("branch_id") if bd else None) or da.get("branch_id") or ""))
+            if not branch:
+                continue
+            hosp = hosp_by_key.get(str(branch.get("hospital_id") or ""))
+            if not hosp:
+                continue
+            h_keys = {str(hosp.get("ROWID") or ""), str(hosp.get("id") or "")}
+            b_keys = {str(branch.get("ROWID") or ""), str(branch.get("id") or "")}
+            if is_admin:
+                if not (h_keys & allowed_h_strs):
+                    continue
+                if is_branch_only and not (b_keys & allowed_b_strs):
+                    continue
+
+            canon_hid = str(hosp.get("ROWID") or hosp.get("id"))
+            if canon_hid not in hosp_map:
+                hosp_entry = {
+                    "hospital_id": hosp.get("ROWID") or hosp.get("id"),
+                    "hospital_str_id": hosp.get("id"),
+                    "hospital_name": hosp.get("name", "Hospital"),
+                    "hospital_code": hosp.get("code", ""),
+                    "hospital_slug": hosp.get("slug") or normalize_slug(hosp.get("name", "")),
+                    "branches": [],
+                }
+                hosp_map[canon_hid] = hosp_entry
+                affiliations.append(hosp_entry)
+
+            rules = (
+                rules_by_assign.get(str(da.get("id") or ""), [])
+                or rules_by_assign.get(str(da.get("ROWID") or ""), [])
+            )
+            exceptions = (
+                exc_by_assign.get(str(da.get("id") or ""), [])
+                or exc_by_assign.get(str(da.get("ROWID") or ""), [])
+            )
+            p_days = list(dict.fromkeys([
+                day_map_rev.get(r.get("day_of_week", r.get("weekday")), "Mon")
+                for r in rules
+                if r.get("day_of_week") is not None or r.get("weekday") is not None
+            ]))
+            sessions = []
+            seen_sessions = set()
+            for r in rules:
+                s_name = r.get("session_label") or r.get("session") or "Session 1"
+                if s_name not in seen_sessions:
+                    seen_sessions.add(s_name)
+                    sessions.append({
+                        "session": s_name,
+                        "session_name": s_name,
+                        "start_time": r.get("start_time", "09:00"),
+                        "end_time": r.get("end_time", "13:00"),
+                    })
+            if not sessions:
+                sessions = [{"session": "Session 1", "session_name": "Session 1", "start_time": "09:00", "end_time": "17:00"}]
+            slot_dur = rules[0].get("slot_duration") or rules[0].get("slot_duration_minutes") or 20 if rules else 20
+            hosp_map[canon_hid]["branches"].append({
+                "assignment_id": da.get("ROWID") or da.get("id"),
+                "assignment_str_id": da.get("id"),
+                "branch_id": branch.get("ROWID") or branch.get("id"),
+                "branch_str_id": branch.get("id"),
+                "branch_name": branch.get("branch_name") or branch.get("name") or "Branch",
+                "branch_code": branch.get("code", ""),
+                "address": branch.get("address") or branch.get("address_line1") or "",
+                "city": branch.get("city", ""),
+                "phone": branch.get("phone", ""),
+                "consultation_fee": float(da.get("consultation_fee") or doc.get("consultation_fee") or 800),
+                "designation": da.get("designation") or doc.get("designation") or "Consultant Specialist",
+                "is_active": da.get("is_active", True) is not False,
+                "working_days": p_days if p_days else ["Mon", "Wed", "Fri"],
+                "slot_duration": int(slot_dur),
+                "sessions": sessions,
+                "break_start_time": rules[0].get("break_start_time") if rules else "",
+                "break_end_time": rules[0].get("break_end_time") if rules else "",
+                "exceptions": exceptions,
+            })
+
+        if is_admin and not affiliations:
+            # Check hospital_doctor_slugs for admin access even before branch assignment
+            pass
+
+        full_name = (
+            user_row.get("name")
+            or f"{user_row.get('first_name', '')} {user_row.get('last_name', '')}".strip()
+            or doc.get("name")
+            or "Dr. Specialist"
+        )
+        personal = {
+            "doctor_rowid": doc.get("ROWID"),
+            "doctor_id": doc.get("id"),
+            "user_rowid": user_row.get("ROWID"),
+            "name": full_name,
+            "first_name": user_row.get("first_name") or full_name.split(" ")[0],
+            "last_name": user_row.get("last_name") or (" ".join(full_name.split(" ")[1:]) if len(full_name.split(" ")) > 1 else ""),
+            "title": doc.get("title") or "Dr.",
+            "designation": doc.get("designation") or "Consultant Specialist",
+            "avatar_url": user_row.get("avatar_url") or doc.get("avatar_url") or "",
+            "email": user_row.get("email") or "",
+            "phone": user_row.get("phone") or "",
+            "status": doc.get("status", "active"),
+            "is_active": doc.get("is_active", True) is not False,
+            "time_off_until": str(doc.get("time_off_until") or ""),
+        }
+        qualifications_detail = safe_json(doc.get("qualifications_detail"), [])
+        qual_items = qualifications_detail.get("qualifications", []) if isinstance(qualifications_detail, dict) else (qualifications_detail if isinstance(qualifications_detail, list) else [])
+        qualifications = {
+            "headline": doc.get("qualification") or "MBBS, MD",
+            "experience": int(doc.get("experience") or doc.get("experience_years") or 0),
+            "registration_number": doc.get("registration_number") or doc.get("medical_license_number") or "",
+            "medical_license_number": doc.get("medical_license_number") or doc.get("registration_number") or "",
+            "registration_council": doc.get("registration_council") or "Medical Council",
+            "registration_year": int(doc.get("registration_year") or 2018),
+            "registration_verified": bool(doc.get("registration_verified", False)),
+            "items": qual_items,
+            "awards": safe_json(doc.get("awards"), []),
+            "memberships": safe_json(doc.get("memberships"), []),
+        }
+
+        primary_spec_id = doc.get("speciality_id")
+        sp_row = specs_by_key.get(str(primary_spec_id or ""))
+        primary_spec_name = sp_row.get("name", "General Medicine") if sp_row else "General Medicine"
+        add_specs = []
+        for ds in batch["doctor_specialities"]:
+            if ds.get("is_active") is False or str(ds.get("doctor_id") or "") not in doc_keys:
+                continue
+            sr = specs_by_key.get(str(ds.get("speciality_id") or ""))
+            if sr:
+                add_specs.append({"speciality_id": sr.get("ROWID") or sr.get("id"), "name": sr.get("name", ""), "code": sr.get("slug", "")})
+        specialities = {
+            "primary_speciality_id": primary_spec_id,
+            "primary_speciality_name": primary_spec_name,
+            "additional_specialities": add_specs,
+        }
+        clinical = {
+            "bio": doc.get("bio") or "",
+            "clinical_background": doc.get("clinical_background") or "",
+            "areas_of_expertise": safe_json(doc.get("areas_of_expertise"), []),
+            "conditions_treated": safe_json(doc.get("conditions_treated"), []),
+            "procedures_offered": safe_json(doc.get("procedures_offered"), []),
+            "languages": safe_json(doc.get("languages"), ["English"]),
+        }
+        follow_up = safe_json(doc.get("follow_up_policy"), {
+            "eligible": True, "duration_days": 14, "fee_type": "free", "fee_amount": 0,
+            "policy_notes": "Complimentary follow-up consultation within 14 days of initial visit.",
+        })
+        social_links = safe_json(doc.get("social_links"), {})
+        public_contact = safe_json(doc.get("public_contact"), {"email": user_row.get("email") or "", "phone": user_row.get("phone") or ""})
+        public_profile = {
+            "website": social_links.get("website", ""),
+            "social_links": social_links,
+            "show_social_public": bool(doc.get("show_social_public", False)),
+            "contact": public_contact,
+        }
+
+        aff_hosp_keys = {str(h.get("hospital_id")) for h in affiliations} | {str(h.get("hospital_str_id")) for h in affiliations if h.get("hospital_str_id")}
+        all_hospitals = [
+            {"hospital_id": h.get("ROWID") or h.get("id"), "name": h.get("name"), "code": h.get("code")}
+            for h in batch["hospitals"]
+            if h.get("is_active") is not False and (is_super or str(h.get("ROWID")) in aff_hosp_keys or str(h.get("id")) in aff_hosp_keys)
+        ]
+        all_branches = [
+            {"branch_id": b.get("ROWID") or b.get("id"), "hospital_id": b.get("hospital_id"), "name": b.get("branch_name") or b.get("name"), "code": b.get("code")}
+            for b in batch["branches"]
+            if b.get("is_active") is not False and (is_super or str(b.get("hospital_id")) in aff_hosp_keys)
+        ]
+        all_specialities = [
+            {"speciality_id": hs.get("speciality_id"), "hospital_id": hs.get("hospital_id"), "name": hs.get("name"), "code": hs.get("slug")}
+            for hs in batch["hospital_specialities"]
+            if hs.get("is_active") is not False and (not aff_hosp_keys or str(hs.get("hospital_id")) in aff_hosp_keys)
+        ]
+        return {
+            "personal": personal,
+            "qualifications": qualifications,
+            "specialities": specialities,
+            "clinical": clinical,
+            "affiliations": affiliations,
+            "follow_up": follow_up,
+            "public_profile": public_profile,
+            "available_options": {
+                "hospitals": all_hospitals,
+                "branches": all_branches,
+                "specialities": all_specialities,
+            },
+        }
+
     def get_complete_doctor_profile(self, doctor_identifier: Any, viewer_ctx: Any) -> Dict[str, Any]:
         """
         Retrieves the structured doctor profile and practice schedule for the Doctor Profile Editor.
         Enforces strict multi-tenant isolation: other hospitals are never disclosed in affiliations or options.
         """
         doc = self._resolve_doctor_row(doctor_identifier)
+        if getattr(self.client, "is_live", False):
+            return self._get_live_complete_doctor_profile(doc, viewer_ctx)
         doctor_id = doc["ROWID"]
         user_row = self.client.table("users").get_row(doc.get("user_id", 0)) or {}
 

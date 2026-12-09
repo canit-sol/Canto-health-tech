@@ -56,7 +56,7 @@ class AssignmentSummary(BaseModel):
     branch_id: str
     branch_name: str
     department_name: str
-    consultation_fee: float
+    consultation_fee: Optional[float] = None
     consultation_mode: str
     is_active: bool
 
@@ -69,7 +69,7 @@ class DoctorDetail(BaseModel):
     qualification: str
     experience_years: int
     bio: Optional[str] = None
-    consultation_fee: float
+    consultation_fee: Optional[float] = None
     follow_up_days: Optional[int] = None
     follow_up_fee: Optional[float] = None
     is_verified: bool
@@ -450,7 +450,7 @@ def list_doctors(
             fee_val = (
                 float(da["consultation_fee"])
                 if da.get("consultation_fee") is not None
-                else float(doc.get("consultation_fee") or 0.0)
+                else (float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None)
             )
             assign_hosp_ids.add(h["id"])
             assign_branch_ids.add(b["id"])
@@ -548,7 +548,7 @@ def list_doctors(
                     qualification=qualification,
                     experience_years=exp_years,
                     bio=bio,
-                    consultation_fee=float(doc.get("consultation_fee") or 0.0),
+                    consultation_fee=float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None,
                     follow_up_days=doc.get("follow_up_days"),
                     follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
                     is_verified=bool(doc.get("is_verified", True)),
@@ -633,7 +633,7 @@ def get_doctor_by_id(
         fee_val = (
             float(da["consultation_fee"])
             if da.get("consultation_fee") is not None
-            else float(doc.get("consultation_fee") or 0.0)
+            else (float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None)
         )
         active_assign_ids.add(da["id"])
         assign_summaries.append(
@@ -697,7 +697,7 @@ def get_doctor_by_id(
         qualification=doc.get("qualification") or "",
         experience_years=exp_years,
         bio=doc.get("bio"),
-        consultation_fee=float(doc.get("consultation_fee") or 0.0),
+        consultation_fee=float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None,
         follow_up_days=doc.get("follow_up_days"),
         follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
         is_verified=bool(doc.get("is_verified", True)),
@@ -891,7 +891,7 @@ class CreateDoctorRequest(BaseModel):
     qualification: str
     experience_years: int = 5
     bio: Optional[str] = None
-    consultation_fee: float = 1000.0
+    consultation_fee: Optional[float] = Field(None, ge=0)
     follow_up_days: Optional[int] = Field(None, ge=0, le=365)
     follow_up_fee: Optional[float] = Field(None, ge=0)
     hospital_id: Optional[str] = None
@@ -1281,7 +1281,7 @@ def update_doctor_profile(
         doc_updates["experience"] = req.experience_years
     if req.bio is not None:
         doc_updates["bio"] = req.bio.strip()
-    if req.consultation_fee is not None:
+    if "consultation_fee" in req.model_fields_set:
         doc_updates["consultation_fee"] = req.consultation_fee
     if req.follow_up_days is not None:
         doc_updates["follow_up_days"] = req.follow_up_days
@@ -1305,7 +1305,7 @@ def update_doctor_profile(
 
     # Sync fee / follow-up rule changes onto active assignments in doctor's hospital
     fee_follow_updates: Dict[str, Any] = {}
-    if req.consultation_fee is not None:
+    if "consultation_fee" in req.model_fields_set:
         fee_follow_updates["consultation_fee"] = req.consultation_fee
     if req.follow_up_days is not None:
         fee_follow_updates["follow_up_days"] = req.follow_up_days
@@ -1480,7 +1480,7 @@ def update_doctor_profile(
                     {"is_active": False, "status": "inactive"},
                 )
 
-        base_fee = req.consultation_fee if req.consultation_fee is not None else float(doc.get("consultation_fee") or 900.0)
+        base_fee = req.consultation_fee if "consultation_fee" in req.model_fields_set else doc.get("consultation_fee")
         eff_follow_days = req.follow_up_days if req.follow_up_days is not None else doc.get("follow_up_days")
         eff_follow_fee = req.follow_up_fee if req.follow_up_fee is not None else doc.get("follow_up_fee")
         hosp_row = catalyst_store.find_one("hospitals", id=scoped_hosp_id)

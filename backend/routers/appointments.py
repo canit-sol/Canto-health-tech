@@ -254,7 +254,8 @@ def book_appointment_slot(
     appt_id = f"appt-{secrets.token_hex(8)}"
     booking_ref = f"CANTO-{slot_date_str[:4]}-{secrets.token_hex(3).upper()}"
     digital_token = f"TK-{slot_date_str.replace('-', '')[-4:]}-{secrets.token_hex(1).upper()}"
-    fee = float(da["consultation_fee"] if da.get("consultation_fee") is not None else (d.get("consultation_fee") or 0.0))
+    raw_fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
+    fee = float(raw_fee) if raw_fee is not None else None
     branch_name = _branch_display_name(b)
 
     # Atomic Catalyst slot lock BEFORE inserting the appointment
@@ -504,16 +505,25 @@ def list_appointments(
     doctor_id: Optional[str] = Query(None),
     patient_id: Optional[str] = Query(None),
     appt_status: Optional[str] = Query(None, alias="status"),
+    start_date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("date_time", pattern="^(date_time|patient|doctor|branch|status)$"),
+    sort_dir: str = Query("desc", pattern="^(asc|desc)$"),
+    page: Optional[int] = Query(None, ge=1),
+    page_size: int = Query(25, ge=1, le=200),
+    paginated: bool = Query(False),
     user: UserContext = Depends(require_any_role),
 ):
     """
-    List appointments with strict tenant and role scoping.
-    - Patient sees their own bookings.
-    - Doctor sees their assigned queue only.
-    - Hospital Admin sees all appointments for their hospital.
-    Joins hospital_specialities WITHOUT filtering is_active so renames propagate
-    and deactivated specialities stay visible on past appointments.
+    List appointments with strict tenant and role scoping, inclusive date-range filter
+    (Asia/Kolkata YYYY-MM-DD), stable server-side sorting, and optional pagination.
     """
+    if start_date and end_date and end_date < start_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="end_date must be on or after start_date.",
+        )
     if not user.is_super_admin:
         if user.is_hospital_admin:
             if not user.hospital_ids:
@@ -546,8 +556,32 @@ def list_appointments(
                 detail="Forbidden: Insufficient role permissions.",
             )
 
-    appts = catalyst_store.list_all("appointments")
+    if not catalyst_store.is_test_mode and hospital_id:
+        from catalyst_store import escape_zcql
+        clauses = [f"hospital_id = '{escape_zcql(hospital_id)}'"]
+        if start_date:
+            clauses.append(f"appointment_date >= '{escape_zcql(start_date)}'")
+        if end_date:
+            clauses.append(f"appointment_date <= '{escape_zcql(end_date)}'")
+        if appt_status and appt_status != "all":
+            clauses.append(f"status = '{escape_zcql(appt_status)}'")
+        where_sql = " AND ".join(clauses)
+        try:
+            raw_zcql = catalyst_store.transport.zcql_query(
+                f"SELECT * FROM appointments WHERE {where_sql} LIMIT 300"
+            )
+            appts = [
+                (r.get("appointments") if isinstance(r, dict) and "appointments" in r else r)
+                for r in raw_zcql
+            ]
+        except Exception:
+            appts = catalyst_store.list_all("appointments")
+    else:
+        appts = catalyst_store.list_all("appointments")
+
     if not appts:
+        if paginated or page is not None:
+            return {"items": [], "total": 0, "page": page or 1, "page_size": page_size, "total_pages": 1, "total_fee": 0.0}
         return []
 
     batch = catalyst_store.fetch_parallel(
@@ -598,6 +632,11 @@ def list_appointments(
         if patient_id and a.get("patient_id") != patient_id:
             continue
         if appt_status and a.get("status") != appt_status:
+            continue
+        appt_date_str = str(a.get("appointment_date") or "")[:10]
+        if start_date and (not appt_date_str or appt_date_str < start_date):
+            continue
+        if end_date and (not appt_date_str or appt_date_str > end_date):
             continue
 
         # Required joins: doctors, doc profile, hospitals, branches
@@ -713,6 +752,47 @@ def list_appointments(
                 "created_at": a.get("created_at"),
             }
         )
+    search_q = (search or "").strip().lower()
+    if search_q:
+        result = [
+            item for item in result
+            if search_q in (item.get("patient_name") or "").lower()
+            or search_q in (item.get("patient_phone") or "").lower()
+            or search_q in (item.get("booking_reference") or "").lower()
+            or search_q in f"{item['doctor'].get('first_name') or ''} {item['doctor'].get('last_name') or ''}".lower()
+            or search_q in (item.get("branch_name") or "").lower()
+        ]
+
+    def _sort_key(item: Dict[str, Any]):
+        dt_tie = (str(item.get("appointment_date") or "")[:10], str(item.get("start_time") or ""), str(item.get("id") or ""))
+        if sort_by == "patient":
+            return ((item.get("patient_name") or "").strip().lower(), *dt_tie)
+        if sort_by == "doctor":
+            doc_name = f"{item['doctor'].get('first_name') or ''} {item['doctor'].get('last_name') or ''}".strip().lower()
+            return (doc_name, *dt_tie)
+        if sort_by == "branch":
+            return ((item.get("branch_name") or "").strip().lower(), *dt_tie)
+        if sort_by == "status":
+            return ((item.get("status") or "").strip().lower(), *dt_tie)
+        return dt_tie
+
+    result.sort(key=_sort_key, reverse=(sort_dir == "desc"))
+
+    if paginated or page is not None:
+        total_count = len(result)
+        cur_page = page or 1
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        offset = (cur_page - 1) * page_size
+        page_items = result[offset : offset + page_size]
+        total_fee = sum(float(x["consultation_fee"]) for x in result if x.get("consultation_fee") is not None)
+        return {
+            "items": page_items,
+            "total": total_count,
+            "page": cur_page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "total_fee": total_fee,
+        }
     return result
 
 

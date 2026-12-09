@@ -169,6 +169,27 @@ class CatalystStratusClient:
 
             return app.stratus().bucket(bname), bname
 
+    def _stratus_object_url(self, bname: str, key: str) -> str:
+        env = (
+            os.environ.get("CANTO_ENV", "").strip()
+            or os.environ.get("CATALYST_ENVIRONMENT", "").strip()
+            or ENVIRONMENT
+            or "Development"
+        ).strip().lower()
+        env_slug = "production" if env in ("production", "prod") else "development"
+        console = (
+            os.environ.get("CANTO_ZOHO_CONSOLE_URL", "").strip()
+            or os.environ.get("X_ZOHO_CATALYST_CONSOLE_URL", "").strip()
+            or CATALYST_CONSOLE_URL
+        ).lower()
+        tld = "in" if console.endswith(".in") else "com"
+        clean_key = key.lstrip("/")
+        return f"https://{bname}-{env_slug}.zohostratus.{tld}/{clean_key}"
+
+    def _direct_auth_headers(self) -> Dict[str, str]:
+        tok = catalyst_store._live.get_access_token()
+        return {"Authorization": f"Zoho-oauthtoken {tok}"}
+
     def put_object(
         self,
         key: str,
@@ -186,16 +207,22 @@ class CatalystStratusClient:
         if self.is_test_mode:
             self._mem.put_object(bname, key, data, content_type)
         else:
-            stratus_bucket, bname = self._get_live_bucket(bname)
+            if (
+                os.environ.get("CANTO_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+                or os.environ.get("CATALYST_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+            ):
+                raise CatalystUnavailableError("Zoho Catalyst Stratus is currently unreachable (simulated outage).")
+            import requests
+            url = self._stratus_object_url(bname, key)
+            hdrs = {**self._direct_auth_headers(), "Content-Type": content_type}
             try:
-                stream = io.BufferedReader(io.BytesIO(data))
-                stratus_bucket.put_object(key, stream, {"content_type": content_type})
-            except TypeError:
-                try:
-                    stream = io.BufferedReader(io.BytesIO(data))
-                    stratus_bucket.put_object(key, stream)
-                except Exception as exc:
-                    raise CatalystUnavailableError(f"Failed to upload '{key}' to Catalyst Stratus bucket '{bname}': {exc}") from exc
+                resp = requests.put(url, data=data, headers=hdrs, timeout=30)
+                if resp.status_code not in (200, 201, 204):
+                    raise CatalystUnavailableError(
+                        f"Failed to upload '{key}' to Catalyst Stratus bucket '{bname}' (HTTP {resp.status_code}): {resp.text[:300]}"
+                    )
+            except CatalystUnavailableError:
+                raise
             except Exception as exc:
                 raise CatalystUnavailableError(f"Failed to upload '{key}' to Catalyst Stratus bucket '{bname}': {exc}") from exc
 
@@ -225,30 +252,22 @@ class CatalystStratusClient:
         if self.is_test_mode:
             return self._mem.get_object(bname, key)
 
-        stratus_bucket, bname = self._get_live_bucket(bname)
+        import requests
+        url = self._stratus_object_url(bname, key)
         try:
-            res = stratus_bucket.get_object(key)
-        except Exception as exc:
-            msg = str(exc).lower()
-            if "404" in msg or "not found" in msg or "no such key" in msg or "does not exist" in msg:
+            resp = requests.get(url, headers=self._direct_auth_headers(), timeout=30)
+            if resp.status_code == 404:
                 return None
+            if resp.status_code != 200:
+                raise CatalystUnavailableError(
+                    f"Failed to fetch '{key}' from Catalyst Stratus bucket '{bname}' (HTTP {resp.status_code}): {resp.text[:300]}"
+                )
+            raw_bytes = resp.content
+            ctype = resp.headers.get("Content-Type", "application/octet-stream")
+        except CatalystUnavailableError:
+            raise
+        except Exception as exc:
             raise CatalystUnavailableError(f"Failed to fetch '{key}' from Catalyst Stratus bucket '{bname}': {exc}") from exc
-
-        # zcatalyst_sdk get_object may return bytes, a stream/Response, or dict
-        raw_bytes: bytes
-        ctype = "application/octet-stream"
-        if isinstance(res, bytes):
-            raw_bytes = res
-        elif hasattr(res, "content"):
-            raw_bytes = res.content
-            ctype = getattr(res, "headers", {}).get("Content-Type", ctype)
-        elif hasattr(res, "read"):
-            raw_bytes = res.read()
-        elif isinstance(res, dict) and "body" in res:
-            body = res["body"]
-            raw_bytes = body.read() if hasattr(body, "read") else bytes(body)
-        else:
-            raise CatalystUnavailableError(f"Unexpected Stratus get_object response type: {type(res)}")
 
         # Infer content type from metadata or extension
         meta = catalyst_store.find_one("media_files", storage_key=key)
@@ -269,16 +288,20 @@ class CatalystStratusClient:
         if self.is_test_mode:
             removed = self._mem.delete_object(bname, key)
         else:
-            stratus_bucket, bname = self._get_live_bucket(bname)
+            import requests
+            url = self._stratus_object_url(bname, key)
             try:
-                stratus_bucket.delete_object(key)
-                removed = True
-            except Exception as exc:
-                msg = str(exc).lower()
-                if "404" in msg or "not found" in msg:
+                resp = requests.delete(url, headers=self._direct_auth_headers(), timeout=20)
+                if resp.status_code == 404:
                     removed = False
+                elif resp.status_code in (200, 202, 204):
+                    removed = True
                 else:
-                    raise CatalystUnavailableError(f"Failed to delete '{key}' from Catalyst Stratus: {exc}") from exc
+                    raise CatalystUnavailableError(f"Failed to delete '{key}' from Catalyst Stratus (HTTP {resp.status_code}): {resp.text[:300]}")
+            except CatalystUnavailableError:
+                raise
+            except Exception as exc:
+                raise CatalystUnavailableError(f"Failed to delete '{key}' from Catalyst Stratus: {exc}") from exc
         catalyst_store.delete_where("media_files", {"storage_key": key})
         return removed
 

@@ -19,6 +19,12 @@ import { DoctorProfileEditor, EditorTab } from '../doctor/DoctorProfileEditor';
 import { HospitalProfileForm } from './HospitalProfileForm';
 import { AdminShell, PageHeader } from './ui';
 import { DSButton, DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
+import { DayWiseScheduleEditor } from '../schedule/DayWiseScheduleEditor';
+import {
+  buildDayWiseScheduleFromRules,
+  DayScheduleConfig,
+  validateDayWiseSchedule,
+} from '../../lib/scheduleUtils';
 
 interface DashboardData {
   hospital: any;
@@ -359,13 +365,144 @@ export const HospitalAdminDashboard: React.FC = () => {
   // --------------------------------------------------------------------------
   // APPOINTMENTS MODULE STATE & LOGIC
   // --------------------------------------------------------------------------
-  const [apptSearch, setApptSearch] = useState('');
-  const [apptBranchFilter, setApptBranchFilter] = useState('all');
-  const [apptDoctorFilter, setApptDoctorFilter] = useState('all');
-  const [apptStatusFilter, setApptStatusFilter] = useState('all');
+  const [apptSearch, setApptSearch] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') || '' : ''
+  );
+  const [apptBranchFilter, setApptBranchFilter] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('branch') || 'all' : 'all'
+  );
+  const [apptDoctorFilter, setApptDoctorFilter] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('doctor') || 'all' : 'all'
+  );
+  const [apptStatusFilter, setApptStatusFilter] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('status') || 'all' : 'all'
+  );
   const [apptSheetsFilter, setApptSheetsFilter] = useState('all');
   const [apptWhatsAppFilter, setApptWhatsAppFilter] = useState('all');
   const [apptDateFilter, setApptDateFilter] = useState('');
+  const [apptStartDate, setApptStartDate] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('start_date') || '' : ''
+  );
+  const [apptEndDate, setApptEndDate] = useState(() =>
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('end_date') || '' : ''
+  );
+  const [apptSortBy, setApptSortBy] = useState<'date_time' | 'patient' | 'doctor' | 'branch' | 'status'>(() => {
+    if (typeof window === 'undefined') return 'date_time';
+    const s = new URLSearchParams(window.location.search).get('sort_by');
+    return s && ['date_time', 'patient', 'doctor', 'branch', 'status'].includes(s)
+      ? (s as any)
+      : 'date_time';
+  });
+  const [apptSortDir, setApptSortDir] = useState<'asc' | 'desc'>(() => {
+    if (typeof window === 'undefined') return 'desc';
+    return new URLSearchParams(window.location.search).get('sort_dir') === 'asc' ? 'asc' : 'desc';
+  });
+  const [apptPage, setApptPage] = useState<number>(() => {
+    if (typeof window === 'undefined') return 1;
+    const p = Number(new URLSearchParams(window.location.search).get('page'));
+    return Number.isFinite(p) && p >= 1 ? Math.floor(p) : 1;
+  });
+  const apptPageSize = 25;
+  const [serverApptsData, setServerApptsData] = useState<{
+    items: any[];
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  } | null>(null);
+  const [isLoadingServerAppts, setIsLoadingServerAppts] = useState(false);
+
+  const apptDateRangeError =
+    apptStartDate && apptEndDate && apptEndDate < apptStartDate
+      ? 'End date must be on or after Start date.'
+      : '';
+
+  // Sync Appointments filter/sort/pagination state to URL
+  useEffect(() => {
+    if (typeof window === 'undefined' || activeTab !== 'appointments') return;
+    const url = new URL(window.location.href);
+    const setOrDel = (k: string, v: string, defVal = '') => {
+      if (v && v !== defVal) url.searchParams.set(k, v);
+      else url.searchParams.delete(k);
+    };
+    setOrDel('q', apptSearch.trim());
+    setOrDel('branch', apptBranchFilter, 'all');
+    setOrDel('doctor', apptDoctorFilter, 'all');
+    setOrDel('status', apptStatusFilter, 'all');
+    setOrDel('start_date', apptStartDate);
+    setOrDel('end_date', apptEndDate);
+    setOrDel('sort_by', apptSortBy, 'date_time');
+    setOrDel('sort_dir', apptSortDir, 'desc');
+    setOrDel('page', String(apptPage), '1');
+    window.history.replaceState({}, '', url.toString());
+  }, [
+    activeTab,
+    apptSearch,
+    apptBranchFilter,
+    apptDoctorFilter,
+    apptStatusFilter,
+    apptStartDate,
+    apptEndDate,
+    apptSortBy,
+    apptSortDir,
+    apptPage,
+  ]);
+
+  // Fetch paginated + sorted + date-filtered appointments from backend
+  useEffect(() => {
+    if (activeTab !== 'appointments' || !session?.token || apptDateRangeError) return;
+    const hospStrId = session?.hospital?.id;
+    const hospId = hospStrId || session?.hospital?.ROWID;
+    if (!hospId) return;
+
+    let cancelled = false;
+    setIsLoadingServerAppts(true);
+    const qs = new URLSearchParams();
+    qs.set('hospital_id', String(hospStrId || hospId));
+    if (apptBranchFilter !== 'all') qs.set('branch_id', apptBranchFilter);
+    if (apptDoctorFilter !== 'all') qs.set('doctor_id', apptDoctorFilter);
+    if (apptStatusFilter !== 'all') qs.set('status', apptStatusFilter);
+    if (apptStartDate) qs.set('start_date', apptStartDate);
+    if (apptEndDate) qs.set('end_date', apptEndDate);
+    if (apptSearch.trim()) qs.set('search', apptSearch.trim());
+    qs.set('sort_by', apptSortBy);
+    qs.set('sort_dir', apptSortDir);
+    qs.set('page', String(apptPage));
+    qs.set('page_size', String(apptPageSize));
+    qs.set('paginated', 'true');
+
+    fetch(apiUrl(`/api/appointments?${qs.toString()}`), {
+      headers: { Authorization: `Bearer ${session.token}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json && Array.isArray(json.items)) {
+          setServerApptsData(json);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsLoadingServerAppts(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeTab,
+    session?.token,
+    session?.hospital?.id,
+    session?.hospital?.ROWID,
+    apptBranchFilter,
+    apptDoctorFilter,
+    apptStatusFilter,
+    apptStartDate,
+    apptEndDate,
+    apptDateRangeError,
+    apptSearch,
+    apptSortBy,
+    apptSortDir,
+    apptPage,
+  ]);
 
   // Details Modal
   const [selectedApptDetails, setSelectedApptDetails] = useState<any | null>(null);
@@ -649,7 +786,7 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [editDocBranchIds, setEditDocBranchIds] = useState<string[]>([]);
   const [editDocIsActive, setEditDocIsActive] = useState(true);
   const [editDocBio, setEditDocBio] = useState('');
-  const [editDocFee, setEditDocFee] = useState(1000);
+  const [editDocFee, setEditDocFee] = useState<string>('');
   const [editDocAvatar, setEditDocAvatar] = useState('');
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
 
@@ -663,7 +800,7 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [newDocQual, setNewDocQual] = useState('');
   const [newDocDesignation, setNewDocDesignation] = useState('Consultant');
   const [newDocExp, setNewDocExp] = useState(8);
-  const [newDocFee, setNewDocFee] = useState(1000);
+  const [newDocFee, setNewDocFee] = useState<string>('');
   const [newDocDept, setNewDocDept] = useState(1);
   const [newDocSpecId, setNewDocSpecId] = useState('');
   const [newDocBranchId, setNewDocBranchId] = useState<number | string>('');
@@ -672,20 +809,18 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [newDocEndTime, setNewDocEndTime] = useState('17:00');
   const [isSubmittingDoctor, setIsSubmittingDoctor] = useState(false);
 
-  // Edit Doctor Practice Schedule Modal (3-session support: Morning, Afternoon, Evening)
+  // Edit Doctor Practice Schedule Modal (Day-wise up to 3 sessions/day)
   const [editingScheduleDoctor, setEditingScheduleDoctor] = useState<any | null>(null);
   const [editScheduleBranchId, setEditScheduleBranchId] = useState<number | string>('');
-  const [editFee, setEditFee] = useState(1000);
-  const [editDays, setEditDays] = useState<string[]>(['Mon', 'Wed', 'Fri']);
-  const [editMorningStart, setEditMorningStart] = useState('09:00');
-  const [editMorningEnd, setEditMorningEnd] = useState('13:00');
-  const [editHasAfternoon, setEditHasAfternoon] = useState(false);
-  const [editAfternoonStart, setEditAfternoonStart] = useState('14:00');
-  const [editAfternoonEnd, setEditAfternoonEnd] = useState('17:00');
-  const [editHasEvening, setEditHasEvening] = useState(false);
-  const [editEveningStart, setEditEveningStart] = useState('17:30');
-  const [editEveningEnd, setEditEveningEnd] = useState('20:30');
-  const [editSlotDuration, setEditSlotDuration] = useState(30);
+  const [editFee, setEditFee] = useState<string>('');
+  const [editDayWiseDays, setEditDayWiseDays] = useState<DayScheduleConfig[]>(() =>
+    buildDayWiseScheduleFromRules([], 20)
+  );
+  const [editSlotDuration, setEditSlotDuration] = useState(20);
+  const [scheduleConflictWarning, setScheduleConflictWarning] = useState<{
+    message: string;
+    conflicts: any[];
+  } | null>(null);
   const [isSubmittingSchedule, setIsSubmittingSchedule] = useState(false);
 
   // Add Doctor Handler
@@ -727,7 +862,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             medical_license_number: licenseNo,
             qualification: newDocQual.trim(),
             experience_years: Number(newDocExp) || 5,
-            consultation_fee: Number(newDocFee) || 1000,
+            consultation_fee: String(newDocFee).trim() === '' ? null : Number(newDocFee),
             hospital_id: String(hospId),
             branch_id: targetBranchId || undefined,
             speciality_ids: targetSpecId ? [targetSpecId] : undefined,
@@ -807,7 +942,7 @@ export const HospitalAdminDashboard: React.FC = () => {
           qualification: newDocQual,
           designation: newDocDesignation,
           experience: Number(newDocExp),
-          consultation_fee: Number(newDocFee),
+          consultation_fee: String(newDocFee).trim() === '' ? null : Number(newDocFee),
           branch_id: newDocBranchId ? Number(newDocBranchId) : undefined,
           practice_days: newDocDays,
           start_time: newDocStartTime,
@@ -850,7 +985,8 @@ export const HospitalAdminDashboard: React.FC = () => {
     setEditDocQual(doc.qualification || '');
     setEditDocExp(Number(doc.experience_years ?? doc.experience ?? 0));
     setEditDocBio(doc.bio || '');
-    setEditDocFee(Number(doc.consultation_fee ?? 1000));
+    const rawEditFee = doc.consultation_fee ?? doc.assignment?.consultation_fee;
+    setEditDocFee(rawEditFee != null ? String(rawEditFee) : '');
     setEditDocAvatar(doc.avatar_url || doc.profile?.avatar_url || '');
     setEditDocIsActive(doc.is_active !== false);
 
@@ -908,7 +1044,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             qualification: editDocQual,
             experience_years: Number(editDocExp),
             bio: editDocBio,
-            consultation_fee: Number(editDocFee),
+            consultation_fee: String(editDocFee).trim() === '' ? null : Number(editDocFee),
             ...(mergedSpecs.length > 0
               ? {
                   primary_speciality_id: editDocPrimarySpecId || mergedSpecs[0],
@@ -978,241 +1114,120 @@ export const HospitalAdminDashboard: React.FC = () => {
     }
   };
 
-  // Open Manage Schedule Modal prefilled from doctor's SQLite or Catalyst schedule (3 sessions)
+  // Open Manage Schedule Modal prefilled from doctor's per-day schedule_rules
   const openEditScheduleModal = (doc: any) => {
-    const DAY_LABELS: Record<number, string> = {
-      0: 'Sun', 1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat',
-    };
-    const DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const firstAssign = (doc.assignments || [])[0];
+    const firstAssign = (doc.assignments || [])[0] || doc.assignment;
     const firstBranch = (doc.branches || [])[0];
     setEditingScheduleDoctor(doc);
+    setScheduleConflictWarning(null);
     setEditScheduleBranchId(firstAssign?.branch_id || firstBranch?.branch_id || firstBranch?.id || '');
-    setEditFee(Number(firstAssign?.consultation_fee ?? doc.consultation_fee ?? 1000));
+    const rawFee = firstAssign?.consultation_fee ?? doc.consultation_fee;
+    setEditFee(rawFee != null ? String(rawFee) : '');
 
     const rules: any[] = Array.isArray(doc.schedule_rules) ? doc.schedule_rules : [];
-    const activeRules = rules.filter((r: any) => r.is_active !== 0);
-    const activeDays = Array.from(
-      new Set(activeRules.map((r: any) => DAY_LABELS[Number(r.day_of_week)]).filter(Boolean))
-    ).sort((a, b) => DAY_ORDER.indexOf(a) - DAY_ORDER.indexOf(b));
-    setEditDays(activeDays.length > 0 ? activeDays : (doc.practice_days?.length ? doc.practice_days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']));
-
-    const mRule = activeRules.find((r: any) => r.session_type === 'morning') || activeRules[0];
-    const aRule = activeRules.find((r: any) => r.session_type === 'afternoon');
-    const eRule = activeRules.find((r: any) => r.session_type === 'evening');
-
-    setEditMorningStart(mRule?.start_time || '09:00');
-    setEditMorningEnd(mRule?.end_time || '13:00');
-    if (aRule) {
-      setEditHasAfternoon(true);
-      setEditAfternoonStart(aRule.start_time || '14:00');
-      setEditAfternoonEnd(aRule.end_time || '17:00');
-    } else {
-      setEditHasAfternoon(false);
-      setEditAfternoonStart('14:00');
-      setEditAfternoonEnd('17:00');
-    }
-    if (eRule) {
-      setEditHasEvening(true);
-      setEditEveningStart(eRule.start_time || '17:30');
-      setEditEveningEnd(eRule.end_time || '20:30');
-    } else {
-      setEditHasEvening(false);
-      setEditEveningStart('17:30');
-      setEditEveningEnd('20:30');
-    }
-    setEditSlotDuration(Number(mRule?.slot_duration_minutes || doc.slot_duration || 20));
+    const dur = Number(rules[0]?.slot_duration_minutes || rules[0]?.slot_duration || doc.slot_duration || 20);
+    setEditSlotDuration(dur);
+    setEditDayWiseDays(buildDayWiseScheduleFromRules(rules, dur));
   };
 
-  // Edit Doctor Schedule Handler (Preserves booked appointments, 3-session support)
-  const handleSaveSchedule = async (e: React.FormEvent) => {
+  // Edit Doctor Schedule Handler (Day-wise up to 3 sessions/day, preserves booked appointments, warns on conflicts)
+  const handleSaveSchedule = async (e: React.FormEvent, confirmOverride = false) => {
     e.preventDefault();
     if (!session?.token || !editingScheduleDoctor) return;
 
-    // Validate session ordering & prevent overlaps
-    const activeSessions: Array<{ key: 'morning' | 'afternoon' | 'evening'; label: string; start: string; end: string }> = [
-      { key: 'morning', label: 'Session 1 (Morning)', start: editMorningStart, end: editMorningEnd },
-    ];
-    if (editHasAfternoon) {
-      activeSessions.push({ key: 'afternoon', label: 'Session 2 (Afternoon)', start: editAfternoonStart, end: editAfternoonEnd });
-    }
-    if (editHasEvening) {
-      activeSessions.push({ key: 'evening', label: 'Session 3 (Evening)', start: editEveningStart, end: editEveningEnd });
-    }
-    for (const s of activeSessions) {
-      if (!s.start || !s.end || s.start >= s.end) {
-        showToast({
-          type: 'error',
-          title: 'Invalid Session Times',
-          message: `${s.label} start time must be earlier than end time.`,
-        });
-        return;
-      }
-    }
-    const sortedSessions = [...activeSessions].sort((a, b) => a.start.localeCompare(b.start));
-    for (let i = 1; i < sortedSessions.length; i++) {
-      if (sortedSessions[i].start < sortedSessions[i - 1].end) {
-        showToast({
-          type: 'error',
-          title: 'Overlapping Sessions',
-          message: `${sortedSessions[i - 1].label} and ${sortedSessions[i].label} cannot overlap.`,
-        });
-        return;
-      }
+    const validationErr = validateDayWiseSchedule(editDayWiseDays);
+    if (validationErr) {
+      showToast({
+        type: 'error',
+        title: 'Invalid Schedule',
+        message: validationErr,
+      });
+      return;
     }
 
     setIsSubmittingSchedule(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
-    if (!hospId) {
-      setIsSubmittingSchedule(false);
-      return;
-    }
-    const isCatalystNumeric = /^\d+$/.test(String(hospId));
-    const docId = editingScheduleDoctor.ROWID || editingScheduleDoctor.id;
+    if (!confirmOverride) setScheduleConflictWarning(null);
 
     try {
-      if (!isCatalystNumeric) {
-        const assigns: any[] = Array.isArray(editingScheduleDoctor.assignments)
-          ? editingScheduleDoctor.assignments
-          : [];
-        const targetAssign =
-          assigns.find((a: any) => String(a.branch_id) === String(editScheduleBranchId)) || assigns[0];
-        if (!targetAssign?.id) {
-          throw new Error('No active branch assignment found for this doctor.');
-        }
-
-        const headers = {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.token}`,
-        };
-
-        const existingRes = await fetch(
-          apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetAssign.id))}`),
-          { headers }
-        );
-        const existingJson = existingRes.ok ? await existingRes.json() : { rules: [] };
-        const existingRules: any[] = Array.isArray(existingJson.rules) ? existingJson.rules : [];
-
-        const DAY_TO_DOW: Record<string, number> = {
-          Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
-        };
-        const selectedDows = new Set(
-          editDays.map((d) => DAY_TO_DOW[d]).filter((n) => n !== undefined)
-        );
-        const enabledSessionTypes = new Set(activeSessions.map((s) => s.key));
-
-        // Deactivate rules no longer in selected days or disabled sessions
-        for (const r of existingRules) {
-          const dowMatch = selectedDows.has(Number(r.day_of_week));
-          const sessKeep = enabledSessionTypes.has(r.session_type);
-          if (!dowMatch || !sessKeep) {
-            const deactRes = await fetch(apiUrl('/api/schedules/rules'), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                id: r.id,
-                doctor_assignment_id: targetAssign.id,
-                day_of_week: Number(r.day_of_week),
-                session_type: r.session_type,
-                start_time: r.start_time,
-                end_time: r.end_time,
-                slot_duration_minutes: Number(r.slot_duration_minutes || editSlotDuration),
-                is_active: false,
-              }),
-            });
-            if (!deactRes.ok) {
-              const err = await deactRes.json().catch(() => ({}));
-              throw new Error(err.detail || 'Failed to update existing schedule rule.');
-            }
-          }
-        }
-
-        // Upsert active rules for each selected weekday & enabled session (Sessions 1, 2, 3)
-        for (const dow of selectedDows) {
-          for (const sess of activeSessions) {
-            const sRes = await fetch(apiUrl('/api/schedules/rules'), {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                doctor_assignment_id: targetAssign.id,
-                day_of_week: dow,
-                session_type: sess.key,
-                start_time: sess.start,
-                end_time: sess.end,
-                slot_duration_minutes: Number(editSlotDuration),
-                is_active: true,
-              }),
-            });
-            if (!sRes.ok) {
-              const err = await sRes.json().catch(() => ({}));
-              throw new Error(err.detail || `Failed to save ${sess.label} schedule.`);
-            }
-          }
-        }
-
-        if (Number(editFee) !== Number(targetAssign.consultation_fee ?? 0)) {
-          const feeRes = await fetch(apiUrl(`/api/assignments/${encodeURIComponent(String(targetAssign.id))}`), {
-            method: 'PATCH',
-            headers,
-            body: JSON.stringify({ consultation_fee: Number(editFee) }),
-          });
-          if (!feeRes.ok) {
-            const err = await feeRes.json().catch(() => ({}));
-            throw new Error(err.detail || 'Failed to update consultation fee.');
-          }
-        }
-
-        showToast({
-          type: 'success',
-          title: 'Schedule Updated',
-          message: `Practice schedule (${activeSessions.length} session${activeSessions.length > 1 ? 's' : ''}) and fee updated. Booked appointments remain safe.`,
-        });
-        setEditingScheduleDoctor(null);
-        fetchDashboardData();
-        return;
+      const assigns: any[] = Array.isArray(editingScheduleDoctor.assignments)
+        ? editingScheduleDoctor.assignments
+        : editingScheduleDoctor.assignment
+        ? [editingScheduleDoctor.assignment]
+        : [];
+      const targetAssign =
+        assigns.find((a: any) => String(a.branch_id) === String(editScheduleBranchId)) || assigns[0];
+      const targetAssignId = targetAssign?.id;
+      if (!targetAssignId) {
+        throw new Error('No active branch assignment found for this doctor.');
       }
 
-      const sessions = activeSessions.map((s) => ({
-        name: s.key === 'morning' ? 'Morning' : s.key === 'afternoon' ? 'Afternoon' : 'Evening',
-        start_time: s.start,
-        end_time: s.end,
-      }));
-      const lastSession = sortedSessions[sortedSessions.length - 1];
+      const headers = {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${session.token}`,
+      };
 
-      const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/doctors/${docId}/schedule?hospital_id=${hospId}`), {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.token}`,
-        },
-        body: JSON.stringify({
-          branch_id: editScheduleBranchId ? Number(editScheduleBranchId) : undefined,
-          consultation_fee: Number(editFee),
-          practice_days: editDays,
-          start_time: sortedSessions[0].start,
-          end_time: lastSession.end,
-          slot_duration: Number(editSlotDuration),
-          sessions: sessions,
-        }),
-      });
+      const res = await fetch(
+        apiUrl(`/api/schedules/assignments/${encodeURIComponent(String(targetAssignId))}/day-wise`),
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            days: editDayWiseDays.map((d) => ({
+              day_of_week: d.day_of_week,
+              is_active: d.is_active,
+              slot_duration_minutes: Number(editSlotDuration),
+              sessions: d.sessions,
+            })),
+            confirm_override: confirmOverride,
+          }),
+        }
+      );
+
+      if (res.status === 409) {
+        const errBody = await res.json().catch(() => ({}));
+        const detail = errBody.detail;
+        if (detail && typeof detail === 'object' && detail.code === 'FUTURE_BOOKINGS_OUTSIDE_HOURS') {
+          setScheduleConflictWarning({
+            message: detail.message || 'Future booked appointments fall outside the new hours.',
+            conflicts: Array.isArray(detail.conflicts) ? detail.conflicts : [],
+          });
+          setIsSubmittingSchedule(false);
+          return;
+        }
+        throw new Error(typeof detail === 'string' ? detail : detail?.message || 'Schedule conflict.');
+      }
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || 'Failed to update schedule.');
+        throw new Error(typeof err.detail === 'string' ? err.detail : 'Failed to save schedule.');
+      }
+
+      const parsedFee = editFee.trim() === '' ? null : Number(editFee);
+      const prevFee = targetAssign.consultation_fee ?? null;
+      if (parsedFee !== prevFee) {
+        const feeRes = await fetch(apiUrl(`/api/assignments/${encodeURIComponent(String(targetAssignId))}`), {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ consultation_fee: parsedFee }),
+        });
+        if (!feeRes.ok) {
+          const err = await feeRes.json().catch(() => ({}));
+          throw new Error(err.detail || 'Failed to update consultation fee.');
+        }
       }
 
       showToast({
         type: 'success',
         title: 'Schedule Updated',
-        message: `Practice schedule and fee updated. Booked appointments remain safe.`,
+        message: 'Per-day practice schedule saved. Existing booked appointments were not cancelled.',
       });
-
+      setScheduleConflictWarning(null);
       setEditingScheduleDoctor(null);
       fetchDashboardData();
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Error',
+        title: 'Save Failed',
         message: err.message || 'Failed to update schedule.',
       });
     } finally {
@@ -1667,77 +1682,60 @@ export const HospitalAdminDashboard: React.FC = () => {
   const appointments = dashboardData?.appointments || [];
   const departments = dashboardData?.departments || [];
 
-  // Filtered Appointments
+  // Filtered Appointments (uses server-paginated/sorted items when available)
   const filteredAppointments = useMemo(() => {
-    return appointments.filter((a) => {
-      // Search (Name or phone or ref)
-      if (apptSearch.trim()) {
-        const q = apptSearch.toLowerCase();
-        const pName = (a.patient?.name || a.patient_name || '').toLowerCase();
-        const pPhone = (a.patient?.phone || a.patient_phone || '').toLowerCase();
-        const ref = (a.booking_reference || '').toLowerCase();
-        if (!pName.includes(q) && !pPhone.includes(q) && !ref.includes(q)) {
-          return false;
-        }
-      }
-
-      // Branch filter
-      if (apptBranchFilter !== 'all') {
-        const bId = String(a.branch_id || '');
-        const bName = (a.branch?.name || a.branch_name || '').toLowerCase();
-        if (bId !== apptBranchFilter && !bName.includes(apptBranchFilter.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // Doctor filter
-      if (apptDoctorFilter !== 'all') {
-        const dId = String(a.doctor_id || '');
-        const dName = (a.doctor?.name || '').toLowerCase();
-        if (dId !== apptDoctorFilter && !dName.includes(apptDoctorFilter.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // Status filter
-      if (apptStatusFilter !== 'all') {
-        if ((a.status || 'booked').toLowerCase() !== apptStatusFilter.toLowerCase()) {
-          return false;
-        }
-      }
-
-      // Sheets Sync filter
+    const source = serverApptsData?.items ?? appointments;
+    return source.filter((a) => {
       if (apptSheetsFilter !== 'all') {
         if ((a.sheets_sync_status || 'pending').toLowerCase() !== apptSheetsFilter.toLowerCase()) {
           return false;
         }
       }
-
-      // WhatsApp Delivery filter
       if (apptWhatsAppFilter !== 'all') {
         if ((a.whatsapp_status || 'queued').toLowerCase() !== apptWhatsAppFilter.toLowerCase()) {
           return false;
         }
       }
-
-      // Date filter
-      if (apptDateFilter) {
-        if (a.appointment_date !== apptDateFilter) {
-          return false;
+      if (!serverApptsData) {
+        if (apptSearch.trim()) {
+          const q = apptSearch.toLowerCase();
+          const pName = (a.patient?.name || a.patient_name || '').toLowerCase();
+          const pPhone = (a.patient?.phone || a.patient_phone || '').toLowerCase();
+          const ref = (a.booking_reference || '').toLowerCase();
+          if (!pName.includes(q) && !pPhone.includes(q) && !ref.includes(q)) return false;
         }
+        if (apptBranchFilter !== 'all') {
+          const bId = String(a.branch_id || '');
+          const bName = (a.branch?.name || a.branch_name || '').toLowerCase();
+          if (bId !== apptBranchFilter && !bName.includes(apptBranchFilter.toLowerCase())) return false;
+        }
+        if (apptDoctorFilter !== 'all') {
+          const dId = String(a.doctor_id || '');
+          const dName = (a.doctor?.name || '').toLowerCase();
+          if (dId !== apptDoctorFilter && !dName.includes(apptDoctorFilter.toLowerCase())) return false;
+        }
+        if (apptStatusFilter !== 'all') {
+          if ((a.status || 'booked').toLowerCase() !== apptStatusFilter.toLowerCase()) return false;
+        }
+        const aDate = String(a.appointment_date || a.slot_date || '').slice(0, 10);
+        if (apptStartDate && (!aDate || aDate < apptStartDate)) return false;
+        if (apptEndDate && (!aDate || aDate > apptEndDate)) return false;
+        if (apptDateFilter && aDate !== apptDateFilter) return false;
       }
-
       return true;
     });
   }, [
-    appointments, 
-    apptSearch, 
-    apptBranchFilter, 
-    apptDoctorFilter, 
-    apptStatusFilter, 
-    apptSheetsFilter, 
-    apptWhatsAppFilter, 
-    apptDateFilter
+    serverApptsData,
+    appointments,
+    apptSearch,
+    apptBranchFilter,
+    apptDoctorFilter,
+    apptStatusFilter,
+    apptSheetsFilter,
+    apptWhatsAppFilter,
+    apptDateFilter,
+    apptStartDate,
+    apptEndDate,
   ]);
 
   const unsyncedSheetsCount = appointments.filter(a => a.sheets_sync_status !== 'synced').length;
@@ -2094,6 +2092,34 @@ export const HospitalAdminDashboard: React.FC = () => {
                   </table>
                 </div>
               )}
+
+              {serverApptsData && serverApptsData.total > 0 && (
+                <div className="px-4 py-3 border-t border-ink-divider bg-canvas flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span>
+                    Showing page <strong className="text-ink">{serverApptsData.page}</strong> of{' '}
+                    <strong className="text-ink">{serverApptsData.total_pages}</strong> ({serverApptsData.total} total)
+                    {isLoadingServerAppts ? ' · Updating...' : ''}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={apptPage <= 1 || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={apptPage >= serverApptsData.total_pages || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.min(serverApptsData.total_pages, p + 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -2140,7 +2166,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             />
 
             {/* Multi-Filter Bar Container */}
-            <div className="bg-white border border-ink-divider rounded-2xl p-3 shadow-xs">
+            <div className="bg-white border border-ink-divider rounded-2xl p-3 shadow-xs space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 text-xs">
                 {/* Search Input */}
                 <div className="relative sm:col-span-2 lg:col-span-2">
@@ -2148,7 +2174,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <input
                     type="text"
                     value={apptSearch}
-                    onChange={(e) => setApptSearch(e.target.value)}
+                    onChange={(e) => { setApptSearch(e.target.value); setApptPage(1); }}
                     placeholder="Search name, phone, ref..."
                     className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent placeholder:text-ink-muted"
                   />
@@ -2158,12 +2184,12 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <div>
                   <select
                     value={apptBranchFilter}
-                    onChange={(e) => setApptBranchFilter(e.target.value)}
+                    onChange={(e) => { setApptBranchFilter(e.target.value); setApptPage(1); }}
                     className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Branches</option>
                     {branches.map((b: any) => (
-                      <option key={b.ROWID || b.id} value={String(b.ROWID || b.id)}>
+                      <option key={b.ROWID || b.id} value={String(b.id || b.ROWID)}>
                         {b.branch_name || b.name}
                       </option>
                     ))}
@@ -2174,12 +2200,12 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <div>
                   <select
                     value={apptDoctorFilter}
-                    onChange={(e) => setApptDoctorFilter(e.target.value)}
+                    onChange={(e) => { setApptDoctorFilter(e.target.value); setApptPage(1); }}
                     className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Doctors</option>
                     {doctors.map((d: any) => (
-                      <option key={d.ROWID || d.id} value={String(d.ROWID || d.id)}>
+                      <option key={d.ROWID || d.id} value={String(d.id || d.ROWID)}>
                         {d.profile?.name || d.name || 'Dr. Specialist'}
                       </option>
                     ))}
@@ -2190,7 +2216,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <div>
                   <select
                     value={apptStatusFilter}
-                    onChange={(e) => setApptStatusFilter(e.target.value)}
+                    onChange={(e) => { setApptStatusFilter(e.target.value); setApptPage(1); }}
                     className="w-full px-2.5 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:outline-none focus:ring-1 focus:ring-accent"
                   >
                     <option value="all">All Statuses</option>
@@ -2227,6 +2253,75 @@ export const HospitalAdminDashboard: React.FC = () => {
                     <option value="queued">Queued</option>
                     <option value="failed">Failed</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Date Range (Asia/Kolkata inclusive) & Server-Side Sort Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-ink-divider text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="text-[11px] font-semibold text-ink-muted">From</label>
+                  <input
+                    type="date"
+                    aria-label="Start date"
+                    value={apptStartDate}
+                    onChange={(e) => { setApptStartDate(e.target.value); setApptPage(1); }}
+                    className="px-2.5 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs text-ink"
+                  />
+                  <label className="text-[11px] font-semibold text-ink-muted">To</label>
+                  <input
+                    type="date"
+                    aria-label="End date"
+                    value={apptEndDate}
+                    onChange={(e) => { setApptEndDate(e.target.value); setApptPage(1); }}
+                    className="px-2.5 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs text-ink"
+                  />
+                  {(apptStartDate || apptEndDate || apptSearch || apptBranchFilter !== 'all' || apptDoctorFilter !== 'all' || apptStatusFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApptStartDate('');
+                        setApptEndDate('');
+                        setApptSearch('');
+                        setApptBranchFilter('all');
+                        setApptDoctorFilter('all');
+                        setApptStatusFilter('all');
+                        setApptSheetsFilter('all');
+                        setApptWhatsAppFilter('all');
+                        setApptSortBy('date_time');
+                        setApptSortDir('desc');
+                        setApptPage(1);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-ink-border text-ink-muted hover:text-ink hover:bg-canvas font-semibold"
+                    >
+                      Clear
+                    </button>
+                  )}
+                  {apptDateRangeError && (
+                    <span className="text-danger font-semibold">{apptDateRangeError}</span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] font-semibold text-ink-muted">Sort by</label>
+                  <select
+                    aria-label="Sort appointments by"
+                    value={apptSortBy}
+                    onChange={(e) => { setApptSortBy(e.target.value as any); setApptPage(1); }}
+                    className="px-2.5 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs text-ink"
+                  >
+                    <option value="date_time">Date &amp; Time</option>
+                    <option value="patient">Patient</option>
+                    <option value="doctor">Doctor</option>
+                    <option value="branch">Branch</option>
+                    <option value="status">Status</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => { setApptSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc')); setApptPage(1); }}
+                    className="px-2.5 py-1.5 bg-canvas border border-ink-border rounded-lg text-xs font-semibold text-ink hover:bg-accent-soft"
+                  >
+                    {apptSortDir === 'asc' ? 'Asc ↑' : 'Desc ↓'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -2267,7 +2362,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const docName = a.doctor?.name || 'Dr. Consultant';
                         const dept = a.speciality_name || a.doctor?.speciality || '—';
                         const branch = a.branch?.name || a.branch_name || '—';
-                        const fee = a.consultation_fee || 1000;
+                        const fee = a.consultation_fee ?? null;
                         const status = (a.status || 'booked').toLowerCase();
 
                         return (
@@ -2311,7 +2406,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
                             {/* 6. Fee */}
                             <td className="py-3.5 px-4 font-semibold text-ink">
-                              ₹{fee}
+                              {fee != null ? `₹${fee}` : '—'}
                             </td>
 
                             {/* 7. Status Dropdown */}
@@ -2398,6 +2493,34 @@ export const HospitalAdminDashboard: React.FC = () => {
                       })}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {serverApptsData && serverApptsData.total > 0 && (
+                <div className="px-4 py-3 border-t border-ink-divider bg-canvas flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span>
+                    Showing page <strong className="text-ink">{serverApptsData.page}</strong> of{' '}
+                    <strong className="text-ink">{serverApptsData.total_pages}</strong> ({serverApptsData.total} total)
+                    {isLoadingServerAppts ? ' · Updating...' : ''}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={apptPage <= 1 || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={apptPage >= serverApptsData.total_pages || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.min(serverApptsData.total_pages, p + 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -2498,7 +2621,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   const qual = doc.qualification || 'MBBS, MD';
                   const spec = doc.speciality_name || doc.speciality?.name || 'General Medicine';
                   const additionalSpecs: string[] = doc.additional_specialities || [];
-                  const fee = doc.consultation_fee || doc.assignment?.consultation_fee || 1000;
+                  const fee = doc.consultation_fee ?? doc.assignment?.consultation_fee ?? null;
                   const exp = doc.experience || doc.experience_years || 10;
                   const avatar = doc.profile?.avatar_url || doc.avatar_url;
                   const docInitials = name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'DR';
@@ -2565,7 +2688,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
                         {/* Fee & Duration */}
                         <div className="mt-3 text-sm text-ink-muted font-medium flex items-center justify-between">
-                          <span className="text-ink font-semibold">₹{fee} <span className="font-normal text-xs text-ink-muted">/ consultation</span></span>
+                          {fee != null ? (
+                            <span className="text-ink font-semibold">₹{fee} <span className="font-normal text-xs text-ink-muted">/ consultation</span></span>
+                          ) : (
+                            <span className="text-ink-muted text-xs">Fee not set</span>
+                          )}
                           <span className="text-xs text-ink-muted">{slotDuration} min slots</span>
                         </div>
 
@@ -3341,6 +3468,34 @@ export const HospitalAdminDashboard: React.FC = () => {
                   )}
                 </select>
               )}
+
+              {serverApptsData && serverApptsData.total > 0 && (
+                <div className="px-4 py-3 border-t border-ink-divider bg-canvas flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+                  <span>
+                    Showing page <strong className="text-ink">{serverApptsData.page}</strong> of{' '}
+                    <strong className="text-ink">{serverApptsData.total_pages}</strong> ({serverApptsData.total} total)
+                    {isLoadingServerAppts ? ' · Updating...' : ''}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={apptPage <= 1 || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      disabled={apptPage >= serverApptsData.total_pages || isLoadingServerAppts}
+                      onClick={() => setApptPage((p) => Math.min(serverApptsData.total_pages, p + 1))}
+                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -3549,154 +3704,63 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) *</label>
+              <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) <span className="font-normal">(Optional)</span></label>
               <input
                 type="number"
                 step="50"
                 min="0"
-                required
                 value={editFee}
-                onChange={(e) => setEditFee(Number(e.target.value))}
+                onChange={(e) => setEditFee(e.target.value)}
+                placeholder="Optional"
                 className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>
           </div>
 
-          <div>
-            <label className="font-bold text-ink-muted block mb-1">Practice Days</label>
-            <div className="flex flex-wrap gap-2 pt-1">
-              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-                <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={editDays.includes(day)}
-                    onChange={(e) => {
-                      if (e.target.checked) setEditDays([...editDays, day]);
-                      else setEditDays(editDays.filter(d => d !== day));
-                    }}
-                    className="rounded text-accent focus:ring-accent"
-                  />
-                  <span>{day}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+          <DayWiseScheduleEditor
+            days={editDayWiseDays}
+            onChange={setEditDayWiseDays}
+            globalSlotDuration={editSlotDuration}
+            onGlobalSlotDurationChange={setEditSlotDuration}
+          />
 
-          {/* Multi-Session Timings */}
-          <div className="p-3 bg-canvas border border-ink-divider rounded-xl space-y-3">
-            <span className="font-bold text-ink text-xs block">Consultation Sessions</span>
-            
-            {/* Morning Session */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 1 (Morning) Start</label>
-                <input
-                  type="time"
-                  value={editMorningStart}
-                  onChange={(e) => setEditMorningStart(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 1 (Morning) End</label>
-                <input
-                  type="time"
-                  value={editMorningEnd}
-                  onChange={(e) => setEditMorningEnd(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Session 2 (Afternoon) Toggle */}
-            <div className="pt-1 border-t border-ink-divider">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editHasAfternoon}
-                  onChange={(e) => setEditHasAfternoon(e.target.checked)}
-                  className="rounded text-accent focus:ring-accent"
-                />
-                <span className="font-semibold text-xs text-ink">Enable Session 2 (Afternoon)</span>
-              </label>
-            </div>
-
-            {editHasAfternoon && (
-              <div className="grid grid-cols-2 gap-3 pt-1">
+          {scheduleConflictWarning && (
+            <div className="p-3 bg-warning-bg border border-warning-border rounded-xl space-y-2 text-xs text-warning">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
-                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 2 (Afternoon) Start</label>
-                  <input
-                    type="time"
-                    value={editAfternoonStart}
-                    onChange={(e) => setEditAfternoonStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 2 (Afternoon) End</label>
-                  <input
-                    type="time"
-                    value={editAfternoonEnd}
-                    onChange={(e) => setEditAfternoonEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                  />
+                  <p className="font-bold">{scheduleConflictWarning.message}</p>
+                  <ul className="mt-1.5 space-y-1 text-[11px]">
+                    {scheduleConflictWarning.conflicts.slice(0, 5).map((c: any) => (
+                      <li key={c.id || c.booking_reference}>
+                        • {c.appointment_date} {c.start_time}–{c.end_time} — {c.patient_name} ({c.booking_reference || c.id})
+                      </li>
+                    ))}
+                    {scheduleConflictWarning.conflicts.length > 5 && (
+                      <li>…and {scheduleConflictWarning.conflicts.length - 5} more</li>
+                    )}
+                  </ul>
                 </div>
               </div>
-            )}
-
-            {/* Session 3 (Evening) Toggle */}
-            <div className="pt-1 border-t border-ink-divider">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={editHasEvening}
-                  onChange={(e) => setEditHasEvening(e.target.checked)}
-                  className="rounded text-accent focus:ring-accent"
-                />
-                <span className="font-semibold text-xs text-ink">Enable Session 3 (Evening)</span>
-              </label>
-            </div>
-
-            {editHasEvening && (
-              <div className="grid grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 3 (Evening) Start</label>
-                  <input
-                    type="time"
-                    value={editEveningStart}
-                    onChange={(e) => setEditEveningStart(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] font-semibold text-ink-muted block mb-0.5">Session 3 (Evening) End</label>
-                  <input
-                    type="time"
-                    value={editEveningEnd}
-                    onChange={(e) => setEditEveningEnd(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-ink-border rounded-lg text-xs"
-                  />
-                </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setScheduleConflictWarning(null)}
+                  className="px-3 py-1.5 rounded-lg border border-warning-border bg-white text-ink text-xs font-semibold"
+                >
+                  Adjust Hours
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmittingSchedule}
+                  onClick={(e) => handleSaveSchedule(e as any, true)}
+                  className="px-3 py-1.5 rounded-lg bg-warning text-white text-xs font-semibold"
+                >
+                  Confirm &amp; Save Anyway
+                </button>
               </div>
-            )}
-          </div>
-
-          <div>
-            <label className="font-bold text-ink-muted block mb-1">Appointment Slot Duration</label>
-            <select
-              value={editSlotDuration}
-              onChange={(e) => setEditSlotDuration(Number(e.target.value))}
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
-            >
-              <option value={5}>5 Minutes (Quick follow-up)</option>
-              <option value={10}>10 Minutes (Brief consultation)</option>
-              <option value={15}>15 Minutes (High volume follow-ups)</option>
-              <option value={20}>20 Minutes (Standard clinical check)</option>
-              <option value={30}>30 Minutes (Comprehensive consultation - Recommended)</option>
-              <option value={45}>45 Minutes (Extended evaluation)</option>
-              <option value={60}>60 Minutes (Complex surgical / oncology review)</option>
-            </select>
-          </div>
+            </div>
+          )}
 
           <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
             <button
@@ -3881,13 +3945,14 @@ export const HospitalAdminDashboard: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹)</label>
+                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) <span className="font-normal">(Optional)</span></label>
                 <input
                   type="number"
                   min="0"
                   step="50"
                   value={newDocFee}
-                  onChange={(e) => setNewDocFee(Number(e.target.value))}
+                  onChange={(e) => setNewDocFee(e.target.value)}
+                  placeholder="Optional"
                   className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
                 />
               </div>

@@ -13,6 +13,7 @@ import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
 import { Modal } from '../common/Modal';
 import { ImageFileUpload } from '../common/ImageFileUpload';
+import { SocialLinkPills } from '../ui/SocialLinkPills';
 import { HospitalAdminSession } from '../../types/database';
 
 export type EditorTab = 
@@ -2058,6 +2059,17 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   />
                 </div>
               </div>
+
+              {(website || linkedin || instagram || youtube) && (
+                <div className="p-3.5 rounded-xl bg-canvas border border-ink-divider space-y-2">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                    Public Social Pill Preview (Patient View)
+                  </p>
+                  <SocialLinkPills
+                    links={{ website, linkedin, instagram, youtube }}
+                  />
+                </div>
+              )}
 
               {/* Media Embeds: Instagram Reel & YouTube Video */}
               <div className="pt-4 border-t border-ink-divider space-y-4">

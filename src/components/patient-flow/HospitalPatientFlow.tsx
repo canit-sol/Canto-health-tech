@@ -5,6 +5,7 @@ import { useToast } from '../common/Toast';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { BranchSelectionStep } from './BranchSelectionStep';
 import { HospitalComingSoon } from './HospitalComingSoon';
+import { SocialLinkPills, DoctorSocialLinks } from '../ui/SocialLinkPills';
 import {
   DSButton,
   DSInput,
@@ -107,7 +108,7 @@ interface DoctorItem {
   speciality_name?: string;
   branch_name?: string;
   branch_address?: string | null;
-  consultation_fee: number;
+  consultation_fee?: number | null;
   slot_duration_minutes?: number | null;
   working_days: string[];
   speciality_id?: string;
@@ -124,6 +125,8 @@ interface DoctorItem {
   awards?: string[];
   memberships?: string[];
   qualifications_detail?: string[];
+  social_links?: DoctorSocialLinks;
+  show_social_public?: boolean;
 }
 
 interface PatientFormErrors {
@@ -1622,6 +1625,12 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           </p>
                         )}
 
+                        <SocialLinkPills
+                          links={doc.social_links}
+                          showIfHidden={doc.show_social_public !== false}
+                          compact
+                        />
+
                         {/* Branch name & address (only real fields) */}
                         {(displayBranchName || displayBranchAddress) && (
                           <div className="flex items-start gap-2 text-[13px] text-ink-muted">
@@ -1658,16 +1667,20 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         )}
                       </div>
 
-                      {/* Footer: Fee + Single Book CTA */}
+                      {/* Footer: Fee (when set) + Single Book CTA */}
                       <div className="pt-3.5 border-t border-ink-divider flex items-center justify-between gap-3">
-                        <div>
-                          <span className="text-[13px] text-ink-muted block leading-tight">
-                            Consultation Fee
-                          </span>
-                          <span className="font-semibold text-ds-h2 text-ink tabular-nums">
-                            ₹{doc.consultation_fee}
-                          </span>
-                        </div>
+                        {doc.consultation_fee != null ? (
+                          <div>
+                            <span className="text-[13px] text-ink-muted block leading-tight">
+                              Consultation Fee
+                            </span>
+                            <span className="font-semibold text-ds-h2 text-ink tabular-nums">
+                              ₹{doc.consultation_fee}
+                            </span>
+                          </div>
+                        ) : (
+                          <div />
+                        )}
 
                         <DSButton
                           variant="primary"
@@ -1811,6 +1824,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         {activeDoctor.bio}
                       </p>
                     )}
+
+                    <SocialLinkPills
+                      links={activeDoctor?.social_links}
+                      showIfHidden={activeDoctor?.show_social_public !== false}
+                    />
 
                     {/* Accolades & Memberships (only if present in DB) */}
                     {((activeDoctor?.awards && activeDoctor.awards.length > 0) ||
@@ -2599,17 +2617,19 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </div>
                       </div>
 
-                      <div className="rounded-xl bg-white border border-ink-divider px-3.5 py-3 flex items-center justify-between gap-2">
-                        <div>
-                          <span className="text-[13px] text-ink-muted block leading-tight">Consultation Fee</span>
-                          <span className="text-[13px] font-semibold text-accent block mt-0.5">
-                            Pay at the hospital
+                      {activeDoctor?.consultation_fee != null && (
+                        <div className="rounded-xl bg-white border border-ink-divider px-3.5 py-3 flex items-center justify-between gap-2">
+                          <div>
+                            <span className="text-[13px] text-ink-muted block leading-tight">Consultation Fee</span>
+                            <span className="text-[13px] font-semibold text-accent block mt-0.5">
+                              Pay at the hospital
+                            </span>
+                          </div>
+                          <span className="font-semibold text-ds-h2 text-ink tabular-nums">
+                            ₹{activeDoctor.consultation_fee}
                           </span>
                         </div>
-                        <span className="font-semibold text-ds-h2 text-ink tabular-nums">
-                          ₹{activeDoctor?.consultation_fee}
-                        </span>
-                      </div>
+                      )}
                     </div>
 
                     <DSButton
@@ -2634,18 +2654,22 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 <DSPageContainer className="flex items-center justify-between gap-2.5">
                   <div className="min-w-0 leading-tight">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="font-semibold text-base text-ink tabular-nums">
-                        ₹{activeDoctor?.consultation_fee}
-                      </span>
+                      {activeDoctor?.consultation_fee != null && (
+                        <span className="font-semibold text-base text-ink tabular-nums">
+                          ₹{activeDoctor.consultation_fee}
+                        </span>
+                      )}
                       {effectiveSlot && (
                         <span className="text-[13px] font-medium text-ink-muted truncate tabular-nums">
-                          · {formatTime12Hour(effectiveSlot.start_time)}
+                          {activeDoctor?.consultation_fee != null ? '· ' : ''}{formatTime12Hour(effectiveSlot.start_time)}
                         </span>
                       )}
                     </div>
-                    <p className="text-[13px] font-medium text-accent">
-                      Pay at the hospital
-                    </p>
+                    {activeDoctor?.consultation_fee != null && (
+                      <p className="text-[13px] font-medium text-accent">
+                        Pay at the hospital
+                      </p>
+                    )}
                   </div>
 
                   <DSButton
