@@ -3,7 +3,7 @@ import { useRouter } from '../../lib/router';
 import { Branch, Doctor, Hospital } from '../../types/database';
 import { updatePageMeta } from '../../lib/seo';
 import { useToast } from '../common/Toast';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { 
   Building2, Calendar, Clock, MapPin, 
   CheckCircle2, ArrowLeft, ChevronDown, ChevronUp, Copy, Check, 
@@ -64,7 +64,10 @@ export const HospitalDoctorBookingPage: React.FC<HospitalDoctorBookingPageProps>
     fetch(apiUrl(`/api/catalyst/public/doctors/${hospitalSlug}/${doctorSlug}`))
       .then(async (res) => {
         if (!res.ok) {
-          throw new Error(`Clinician profile could not be located in Catalyst Data Store (HTTP ${res.status})`);
+          throw await extractApiError(
+            res,
+            `Clinician profile could not be located in Catalyst Data Store (HTTP ${res.status})`
+          );
         }
         return res.json();
       })
@@ -121,25 +124,25 @@ export const HospitalDoctorBookingPage: React.FC<HospitalDoctorBookingPageProps>
     return activeHospitalItem?.branches.find(b => String((b.branch as any).ROWID || b.branch.id) === String(selectedBranchId)) || activeHospitalItem?.branches[0];
   }, [activeHospitalItem, selectedBranchId]);
 
-  const selectedBranch = activeBranchItem?.branch || {
-    id: 'branch-1',
-    hospital_id: 'hosp-1',
-    name: 'Indiranagar Care Hub',
-    code: 'CANTO-BLR-01',
-    address_line1: '12th Main Road, Indiranagar',
-    city: 'Bengaluru',
-    state: 'Karnataka',
-    postal_code: '560038',
+  const selectedBranch: Branch = activeBranchItem?.branch || {
+    id: '',
+    hospital_id: '',
+    name: '',
+    code: '',
+    address_line1: '',
+    city: '',
+    state: '',
+    postal_code: '',
     timezone: 'Asia/Kolkata',
-    phone: '+91 80 4912 0101',
-    email: 'indiranagar@cantohealth.io',
+    phone: '',
+    email: '',
     is_active: true,
-    is_demo: false
+    is_demo: false,
   };
 
-    const consultationFee = activeBranchItem?.fee || doctor?.consultation_fee || 900;
-  const branchWorkingDays = activeBranchItem?.workingDays || 'Mon – Sat';
-  const branchSessions = activeBranchItem?.sessions || 'Regular OPD Sessions';
+  const consultationFee = activeBranchItem?.fee || doctor?.consultation_fee || 0;
+  const branchWorkingDays = activeBranchItem?.workingDays || '';
+  const branchSessions = activeBranchItem?.sessions || '';
 
   // 3. Clinical bio expansion state
   const [isBioExpanded, setIsBioExpanded] = useState(false);
@@ -167,49 +170,38 @@ export const HospitalDoctorBookingPage: React.FC<HospitalDoctorBookingPageProps>
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<CatalystSlotItem | null>(null);
 
-  // Fetch branch-specific discrete slots from Catalyst API
+  // Fetch branch-specific discrete slots from Catalyst API (zero mock fallback)
   const fetchBranchSlots = useCallback(async (bId: string, dStr: string) => {
-    if (!doctor) return;
+    if (!doctor || !bId) return;
     setIsLoadingSlots(true);
     try {
       const url = apiUrl(`/api/catalyst/doctors/${encodeURIComponent(doctor.id)}/branches/${encodeURIComponent(bId)}/slots?slot_date=${encodeURIComponent(dStr)}`);
       const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const slotList = Array.isArray(data) ? data : (data.slots || []);
-        setSlots(slotList);
-      } else {
-        setSlots(getFallbackSlots(bId, dStr, consultationFee));
+      if (!res.ok) {
+        const apiErr = await extractApiError(res, 'Unable to load available consultation slots.');
+        setSlots([]);
+        showToast({ type: 'error', title: 'Schedule Unavailable', message: apiErr.message });
+        return;
       }
+      const data = await res.json();
+      const slotList = Array.isArray(data) ? data : (data.slots || []);
+      setSlots(slotList);
     } catch {
-      setSlots(getFallbackSlots(bId, dStr, consultationFee));
+      setSlots([]);
+      showToast({
+        type: 'error',
+        title: 'Schedule Unavailable',
+        message: 'Unable to reach the scheduling service. Please try again.',
+      });
     } finally {
       setIsLoadingSlots(false);
     }
-  }, [doctor, consultationFee]);
+  }, [doctor, showToast]);
 
   useEffect(() => {
     fetchBranchSlots(selectedBranchId, selectedDate);
     setSelectedSlot(null);
   }, [selectedBranchId, selectedDate, fetchBranchSlots]);
-
-  function getFallbackSlots(branchId: string, slotDate: string, fee: number): CatalystSlotItem[] {
-    const times = [
-      ['09:00 AM', '09:30 AM'], ['09:30 AM', '10:00 AM'], ['10:00 AM', '10:30 AM'],
-      ['10:30 AM', '11:00 AM'], ['11:30 AM', '12:00 PM'], ['02:30 PM', '03:00 PM'],
-      ['03:30 PM', '04:00 PM'], ['04:30 PM', '05:00 PM'], ['05:30 PM', '06:00 PM']
-    ];
-    return times.map(([st, et], idx) => ({
-      id: `slot-${branchId}-${slotDate}-${idx + 1}`,
-      ROWID: 2136000000001000 + idx,
-      slot_date: slotDate,
-      start_time: st,
-      end_time: et,
-      status: 'available',
-      consultation_fee: fee,
-      branch_id: branchId
-    }));
-  }
 
   // Filter ONLY available slots (no unavailable or fabricated slots)
   const availableSlots = useMemo(() => {

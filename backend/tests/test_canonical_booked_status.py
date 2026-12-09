@@ -1,259 +1,335 @@
 """
 Tests for canonical 'booked' appointment status:
-- SQLite schema default & CHECK constraint + table rebuild migration from 'confirmed' -> 'booked'
-- Preservation of other statuses ('completed', 'cancelled', 'no_show') and child FK rows
-- catalyst_schema.py default status
+- catalyst_schema.py default status ('booked')
+- Catalyst Data Store default 'booked' insertion, lifecycle status preservation, child records, and atomic slot locks
 - Patient flow & authenticated booking endpoints + slot-lock + status transition guards
 """
 
 import os
-import sqlite3
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi.testclient import TestClient
 
-MIGRATED_DB_PATH = Path(__file__).resolve().parent / "test_booked_migrated.db"
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_booked_flow.db"
+os.environ["CANTO_TEST_MODE"] = "1"
 os.environ.setdefault("CANTO_MASTER_KEY", "booked-status-test-master-key-32chars!")
 
-from backend.main import app
-from backend.database import get_db, init_db
-from backend.auth import create_user_session, reset_rate_limit_stores
-from backend.routers.patient_flow import reset_booking_rate_limits
-from backend.catalyst_schema import CATALYST_TABLE_SCHEMAS
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from fastapi.testclient import TestClient
+
+from auth import create_user_session, reset_rate_limit_stores
+from catalyst_schema import CATALYST_TABLE_SCHEMAS
+from catalyst_store import CatalystDuplicateError, catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
 
 
 class TestCanonicalBookedStatus(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._prev_db = os.environ.get("CANTO_DB_PATH")
-        for base in (MIGRATED_DB_PATH, TEST_DB_PATH):
-            for suffix in ("", "-wal", "-shm"):
-                p = Path(str(base) + suffix)
-                if p.exists():
-                    p.unlink()
-
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        init_db()
-        cls.client = TestClient(app)
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('usr-sa-bk', 'sa@bk.test', 'SA', 'User', '+91 90000 00001', ?, ?)",
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO user_roles (id, user_id, role_id, granted_at) VALUES ('ur-sa-bk', 'usr-sa-bk', 'super_admin', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, quote,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-bk', 'Booked Clinic', 'Booked Pvt Ltd', 'LIC-BK-1',
-                    'booked-clinic', 'Care Quote', 'bk@clinic.test', '+91 80 1234 5678',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', 1, 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-bk', 'hosp-bk', 'Jayanagar Branch', 'BK-JAY', '14th Main',
-                    'Bengaluru', 'KA', '560041', 'Asia/Kolkata', '+91 80 1234 5679',
-                    'jay@clinic.test', 1, ?, 'jayanagar'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-bk', 'Cardiology', 'BK-CARD', 1, 'hosp-bk')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-bk', 'br-bk', 'dept-bk', 1)"
-            )
-            conn.execute(
-                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-bk-1', 'hosp-bk', 'spec-1', 'Cardiology', 'cardiology', 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('doc-bk', 'doc@bk.test', 'Ramesh', 'Babu', '+91 98000 44444', ?, ?)",
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO doctors (id, medical_license_number, qualification, experience_years, consultation_fee, is_verified, created_at) VALUES ('doc-bk', 'KMC-BK-1', 'MBBS, DM', 12, 1000.0, 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-bk', 'hosp-bk', 'doc-bk', 'dr-ramesh-babu', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES ('da-bk', 'doc-bk', 'bd-bk', 'spec-1', 1000.0, 'in_person', '2026-01-01', 1, ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active) VALUES ('sr-bk', 'da-bk', 1, 'morning', '09:00', '17:00', 20, 1)"
-            )
-            conn.execute(
-                """
-                INSERT INTO appointment_slots (
-                    id, doctor_assignment_id, slot_date, start_time, end_time,
-                    start_timestamp_utc, end_timestamp_utc, status, created_at
-                ) VALUES (
-                    'slot-bk-1', 'da-bk', '2026-12-07', '11:00', '11:20',
-                    '2026-12-07T05:30:00Z', '2026-12-07T05:50:00Z', 'available', ?
-                )
-                """,
-                (now_iso,),
-            )
-        cls.sa_token = create_user_session("usr-sa-bk")
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls._prev_db is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = cls._prev_db
-        for base in (MIGRATED_DB_PATH, TEST_DB_PATH):
-            for suffix in ("", "-wal", "-shm"):
-                p = Path(str(base) + suffix)
-                if p.exists():
-                    try:
-                        p.unlink()
-                    except Exception:
-                        pass
-
     def setUp(self):
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
         reset_rate_limit_stores()
         reset_booking_rate_limits()
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for rid in ("super_admin", "hospital_admin", "branch_admin", "doctor", "patient"):
+            catalyst_store.insert("roles", {"id": rid, "role_name": rid.replace("_", " ").title(), "description": rid})
+
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "icon_name": "Heart",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-sa-bk",
+                "role_id": "super_admin",
+                "email": "sa@bk.test",
+                "first_name": "SA",
+                "last_name": "User",
+                "phone": "+91 90000 00001",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-sa-bk",
+                "user_id": "usr-sa-bk",
+                "role_id": "super_admin",
+                "granted_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-bk",
+                "name": "Booked Clinic",
+                "legal_name": "Booked Pvt Ltd",
+                "license_number": "LIC-BK-1",
+                "slug": "booked-clinic",
+                "quote": "Care Quote",
+                "contact_email": "bk@clinic.test",
+                "contact_phone": "+91 80 1234 5678",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-bk",
+                "hospital_id": "hosp-bk",
+                "name": "Jayanagar Branch",
+                "code": "BK-JAY",
+                "address_line1": "14th Main",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560041",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 1234 5679",
+                "email": "jay@clinic.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "jayanagar",
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-bk",
+                "name": "Cardiology",
+                "code": "BK-CARD",
+                "is_active": True,
+                "hospital_id": "hosp-bk",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-bk",
+                "branch_id": "br-bk",
+                "department_id": "dept-bk",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_specialities",
+            {
+                "id": "hs-bk-1",
+                "hospital_id": "hosp-bk",
+                "speciality_id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-bk",
+                "role_id": "doctor",
+                "email": "doc@bk.test",
+                "first_name": "Ramesh",
+                "last_name": "Babu",
+                "phone": "+91 98000 44444",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-bk",
+                "user_id": "doc-bk",
+                "hospital_id": "hosp-bk",
+                "medical_license_number": "KMC-BK-1",
+                "qualification": "MBBS, DM",
+                "experience_years": 12,
+                "consultation_fee": 1000.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-bk",
+                "hospital_id": "hosp-bk",
+                "doctor_id": "doc-bk",
+                "slug": "dr-ramesh-babu",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-bk",
+                "doctor_id": "doc-bk",
+                "branch_department_id": "bd-bk",
+                "speciality_id": "spec-1",
+                "consultation_fee": 1000.0,
+                "consultation_mode": "in_person",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-bk",
+                "doctor_assignment_id": "da-bk",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "17:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "appointment_slots",
+            {
+                "id": "slot-bk-1",
+                "doctor_assignment_id": "da-bk",
+                "slot_date": "2026-12-07",
+                "start_time": "11:00",
+                "end_time": "11:20",
+                "start_timestamp_utc": "2026-12-07T05:30:00Z",
+                "end_timestamp_utc": "2026-12-07T05:50:00Z",
+                "status": "available",
+                "created_at": now_iso,
+            },
+        )
+
+        self.sa_token = create_user_session("usr-sa-bk")
+        self.client = TestClient(app)
 
     def test_01_catalyst_schema_uses_booked_default(self):
         status_col = next(c for c in CATALYST_TABLE_SCHEMAS["appointments"]["columns"] if c["name"] == "status")
         self.assertEqual(status_col["default"], "booked")
 
-    def test_02_sqlite_table_rebuild_migrates_confirmed_to_booked_preserving_history(self):
-        """Legacy DB with CHECK(status IN ('confirmed',...)) rebuilds cleanly and preserves other statuses & FKs."""
-        prev_env = os.environ.get("CANTO_DB_PATH")
-        try:
-            os.environ["CANTO_DB_PATH"] = str(MIGRATED_DB_PATH)
-            conn = sqlite3.connect(str(MIGRATED_DB_PATH))
-            conn.executescript("""
-                PRAGMA foreign_keys = ON;
-                CREATE TABLE roles (id TEXT PRIMARY KEY, description TEXT NOT NULL);
-                CREATE TABLE profiles (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, first_name TEXT NOT NULL, last_name TEXT NOT NULL, phone TEXT, avatar_url TEXT, is_super_admin INTEGER DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-                CREATE TABLE hospitals (id TEXT PRIMARY KEY, name TEXT NOT NULL, legal_name TEXT NOT NULL, license_number TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, tagline TEXT, description TEXT, logo_url TEXT, cover_image_url TEXT, website_url TEXT, contact_email TEXT NOT NULL, contact_phone TEXT NOT NULL, city TEXT NOT NULL, state TEXT NOT NULL, postal_code TEXT, timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata', accreditations TEXT NOT NULL DEFAULT '[]', is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
-                CREATE TABLE branches (id TEXT PRIMARY KEY, hospital_id TEXT NOT NULL REFERENCES hospitals(id), name TEXT NOT NULL, code TEXT NOT NULL, address_line1 TEXT NOT NULL, city TEXT NOT NULL, state TEXT NOT NULL, postal_code TEXT NOT NULL, timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata', phone TEXT NOT NULL, email TEXT, is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL);
-                CREATE TABLE doctors (id TEXT PRIMARY KEY REFERENCES profiles(id), medical_license_number TEXT NOT NULL UNIQUE, qualification TEXT NOT NULL, experience_years INTEGER NOT NULL DEFAULT 0, bio TEXT, consultation_fee REAL NOT NULL DEFAULT 500.0, is_verified INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
-                CREATE TABLE departments (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, code TEXT NOT NULL UNIQUE, description TEXT, is_active INTEGER NOT NULL DEFAULT 1);
-                CREATE TABLE branch_departments (id TEXT PRIMARY KEY, branch_id TEXT NOT NULL REFERENCES branches(id), department_id TEXT NOT NULL REFERENCES departments(id), is_active INTEGER NOT NULL DEFAULT 1);
-                CREATE TABLE specialities (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, slug TEXT NOT NULL UNIQUE, description TEXT, icon_name TEXT, is_active INTEGER NOT NULL DEFAULT 1);
-                CREATE TABLE doctor_specialities (id TEXT PRIMARY KEY, doctor_id TEXT NOT NULL REFERENCES doctors(id), speciality_id TEXT NOT NULL REFERENCES specialities(id), is_primary INTEGER DEFAULT 0);
-                CREATE TABLE doctor_assignments (id TEXT PRIMARY KEY, doctor_id TEXT NOT NULL REFERENCES doctors(id), branch_department_id TEXT NOT NULL REFERENCES branch_departments(id), consultation_fee REAL, consultation_mode TEXT DEFAULT 'both', start_date TEXT NOT NULL, end_date TEXT, is_active INTEGER DEFAULT 1, created_at TEXT NOT NULL);
-                CREATE TABLE schedule_rules (id TEXT PRIMARY KEY, doctor_assignment_id TEXT NOT NULL REFERENCES doctor_assignments(id), day_of_week INTEGER NOT NULL, session_type TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL, break_start_time TEXT, break_end_time TEXT, slot_duration_minutes INTEGER DEFAULT 20, is_active INTEGER DEFAULT 1);
-                CREATE TABLE schedule_exceptions (id TEXT PRIMARY KEY, hospital_id TEXT, branch_id TEXT, doctor_assignment_id TEXT, exception_date TEXT NOT NULL, session_type TEXT DEFAULT 'full_day', exception_type TEXT NOT NULL CHECK (exception_type IN ('doctor_leave','hospital_holiday','branch_closure','modified_hours','additional_session','break_override')), start_time TEXT, end_time TEXT, break_start_time TEXT, break_end_time TEXT, slot_duration_minutes INTEGER, reason TEXT, is_facility_closure INTEGER DEFAULT 0, created_at TEXT NOT NULL);
-                CREATE TABLE appointments (
-                    id TEXT PRIMARY KEY,
-                    booking_reference TEXT NOT NULL UNIQUE,
-                    digital_token TEXT,
-                    patient_id TEXT,
-                    doctor_id TEXT NOT NULL REFERENCES doctors(id) ON DELETE RESTRICT,
-                    hospital_id TEXT NOT NULL REFERENCES hospitals(id) ON DELETE RESTRICT,
-                    branch_id TEXT NOT NULL REFERENCES branches(id) ON DELETE RESTRICT,
-                    doctor_assignment_id TEXT NOT NULL REFERENCES doctor_assignments(id) ON DELETE RESTRICT,
-                    slot_id TEXT,
-                    appointment_date TEXT NOT NULL,
-                    start_time TEXT NOT NULL,
-                    end_time TEXT NOT NULL,
-                    consultation_type TEXT NOT NULL DEFAULT 'in_person',
-                    consultation_fee REAL NOT NULL,
-                    currency TEXT NOT NULL DEFAULT 'INR',
-                    status TEXT NOT NULL DEFAULT 'confirmed' CHECK (
-                        status IN ('requested', 'confirmed', 'in_consultation', 'completed', 'cancelled', 'no_show')
-                    ),
-                    chief_complaint TEXT NOT NULL,
-                    symptoms TEXT,
-                    cancellation_reason TEXT,
-                    cancelled_at TEXT,
-                    cancelled_by TEXT REFERENCES profiles(id) ON DELETE SET NULL,
-                    payment_status TEXT NOT NULL DEFAULT 'pending',
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE whatsapp_notifications (
-                    id TEXT PRIMARY KEY,
-                    appointment_id TEXT REFERENCES appointments(id) ON DELETE RESTRICT,
-                    patient_id TEXT NOT NULL,
-                    patient_phone TEXT NOT NULL,
-                    template_id TEXT NOT NULL,
-                    template_params TEXT NOT NULL,
-                    simulated_message_id TEXT NOT NULL,
-                    status TEXT NOT NULL DEFAULT 'queued',
-                    attempt_count INTEGER NOT NULL DEFAULT 0,
-                    submitted_at TEXT,
-                    delivered_at TEXT,
-                    created_at TEXT NOT NULL
-                );
+    def test_02_catalyst_booked_default_status_transitions_and_slot_locks(self):
+        """Catalyst Data Store defaults new appointments to 'booked', preserves statuses/children, and enforces slot locks."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        # Inserting an appointment without explicit status applies canonical default 'booked'
+        default_appt = catalyst_store.insert(
+            "appointments",
+            {
+                "id": "a-default",
+                "booking_reference": "REF-DEF-1",
+                "patient_id": "guest",
+                "doctor_id": "doc-bk",
+                "hospital_id": "hosp-bk",
+                "branch_id": "br-bk",
+                "doctor_assignment_id": "da-bk",
+                "appointment_date": "2026-12-14",
+                "start_time": "09:00",
+                "end_time": "09:20",
+                "consultation_fee": 1000.0,
+                "chief_complaint": "Fever",
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        self.assertEqual(default_appt["status"], "booked")
 
-                INSERT INTO profiles VALUES ('doc-m', 'doc@mig.test', 'Doc', 'M', '+91 90000 1', NULL, 0, '2026-01-01', '2026-01-01');
-                INSERT INTO doctors VALUES ('doc-m', 'LIC-M', 'MBBS', 5, NULL, 500, 1, '2026-01-01');
-                INSERT INTO hospitals VALUES ('hosp-m', 'Mig H', 'Mig L', 'HL-M', 'mig-h', NULL, NULL, NULL, NULL, NULL, 'h@mig.test', '+91 80', 'BLR', 'KA', '560001', 'Asia/Kolkata', '[]', 1, '2026-01-01', '2026-01-01');
-                INSERT INTO branches VALUES ('br-m', 'hosp-m', 'Jayanagar Branch', 'BRM', 'Addr', 'BLR', 'KA', '560041', 'Asia/Kolkata', '+91 80', NULL, 1, '2026-01-01');
-                INSERT INTO departments VALUES ('dept-m', 'Dept M', 'DM', NULL, 1);
-                INSERT INTO branch_departments VALUES ('bd-m', 'br-m', 'dept-m', 1);
-                INSERT INTO doctor_assignments VALUES ('da-m', 'doc-m', 'bd-m', 500, 'in_person', '2026-01-01', NULL, 1, '2026-01-01');
+        # Linked child notification is preserved across status transitions
+        catalyst_store.insert(
+            "whatsapp_notifications",
+            {
+                "id": "wn-bk-1",
+                "appointment_id": "a-default",
+                "patient_id": "pat-1",
+                "patient_phone": "+91 98000 00001",
+                "template_id": "booking_confirmed",
+                "template_params": "{}",
+                "simulated_message_id": "sim-bk-1",
+                "status": "delivered",
+                "attempt_count": 1,
+                "created_at": now_iso,
+            },
+        )
 
-                INSERT INTO appointments (id, booking_reference, patient_id, doctor_id, hospital_id, branch_id, doctor_assignment_id, appointment_date, start_time, end_time, consultation_fee, status, chief_complaint, created_at, updated_at)
-                VALUES
-                    ('a-conf', 'REF-1', '', 'doc-m', 'hosp-m', 'br-m', 'da-m', '2026-12-07', '09:00', '09:20', 500, 'confirmed', 'Fever', '2026-01-01', '2026-01-01'),
-                    ('a-comp', 'REF-2', '', 'doc-m', 'hosp-m', 'br-m', 'da-m', '2026-12-07', '09:20', '09:40', 500, 'completed', 'Followup', '2026-01-01', '2026-01-01'),
-                    ('a-canc', 'REF-3', '', 'doc-m', 'hosp-m', 'br-m', 'da-m', '2026-12-07', '09:40', '10:00', 500, 'cancelled', 'Cold', '2026-01-01', '2026-01-01'),
-                    ('a-nosh', 'REF-4', '', 'doc-m', 'hosp-m', 'br-m', 'da-m', '2026-12-07', '10:00', '10:20', 500, 'no_show', 'Check', '2026-01-01', '2026-01-01');
+        # Distinct lifecycle statuses are stored cleanly
+        for aid, ref, st_time, st_val in (
+            ("a-comp", "REF-COMP-2", "09:20", "completed"),
+            ("a-canc", "REF-CANC-3", "09:40", "cancelled"),
+            ("a-nosh", "REF-NOSH-4", "10:00", "no_show"),
+        ):
+            catalyst_store.insert(
+                "appointments",
+                {
+                    "id": aid,
+                    "booking_reference": ref,
+                    "patient_id": "guest",
+                    "doctor_id": "doc-bk",
+                    "hospital_id": "hosp-bk",
+                    "branch_id": "br-bk",
+                    "doctor_assignment_id": "da-bk",
+                    "appointment_date": "2026-12-14",
+                    "start_time": st_time,
+                    "end_time": "10:20",
+                    "consultation_fee": 1000.0,
+                    "status": st_val,
+                    "chief_complaint": "Checkup",
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
 
-                INSERT INTO whatsapp_notifications VALUES ('wn-m', 'a-conf', 'pat-1', '+91 98', 'tpl', '{}', 'sim1', 'delivered', 1, '2026-01-01', '2026-01-01', '2026-01-01');
-            """)
-            conn.commit()
-            conn.close()
+        statuses = {r["id"]: r["status"] for r in catalyst_store.list_all("appointments")}
+        self.assertEqual(statuses["a-default"], "booked")
+        self.assertEqual(statuses["a-comp"], "completed")
+        self.assertEqual(statuses["a-canc"], "cancelled")
+        self.assertEqual(statuses["a-nosh"], "no_show")
 
-            init_db()
+        # Valid status transition via API preserves child notification; invalid 'confirmed' rejected with 422
+        sa_headers = {"Authorization": f"Bearer {self.sa_token}"}
+        self.assertEqual(
+            self.client.post("/api/appointments/a-default/status", headers=sa_headers, json={"status": "confirmed"}).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post("/api/appointments/a-default/status", headers=sa_headers, json={"status": "in_consultation"}).status_code,
+            200,
+        )
+        self.assertEqual(catalyst_store.find_one("appointments", id="a-default")["status"], "in_consultation")
+        self.assertEqual(len(catalyst_store.select("whatsapp_notifications", where={"appointment_id": "a-default"})), 1)
 
-            with get_db() as mconn:
-                statuses = {
-                    r["id"]: r["status"]
-                    for r in mconn.execute("SELECT id, status FROM appointments").fetchall()
-                }
-                self.assertEqual(statuses["a-conf"], "booked")
-                self.assertEqual(statuses["a-comp"], "completed")
-                self.assertEqual(statuses["a-canc"], "cancelled")
-                self.assertEqual(statuses["a-nosh"], "no_show")
-                self.assertEqual(mconn.execute("SELECT COUNT(*) FROM whatsapp_notifications WHERE appointment_id = 'a-conf'").fetchone()[0], 1)
-
-                tbl_sql = mconn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='appointments'").fetchone()["sql"]
-                self.assertIn("DEFAULT 'booked'", tbl_sql)
-                with self.assertRaises(sqlite3.IntegrityError):
-                    mconn.execute(
-                        "INSERT INTO appointments (id, booking_reference, patient_id, doctor_id, hospital_id, branch_id, doctor_assignment_id, appointment_date, start_time, end_time, consultation_fee, status, chief_complaint, created_at, updated_at) VALUES ('a-bad', 'REF-BAD', '', 'doc-m', 'hosp-m', 'br-m', 'da-m', '2026-12-07', '10:20', '10:40', 500, 'confirmed', 'X', '2026-01-01', '2026-01-01')"
-                    )
-        finally:
-            if prev_env is None:
-                os.environ.pop("CANTO_DB_PATH", None)
-            else:
-                os.environ["CANTO_DB_PATH"] = prev_env
+        # Atomic Catalyst slot lock rejects duplicate reservation and allows re-acquisition after release
+        lock_key = "da-bk_2026-12-14_09:00"
+        catalyst_store.acquire_slot_lock(lock_key, "res-tok-1", "a-default")
+        with self.assertRaises(CatalystDuplicateError):
+            catalyst_store.acquire_slot_lock(lock_key, "res-tok-2", "a-other")
+        self.assertTrue(catalyst_store.release_slot_lock(lock_key))
+        catalyst_store.acquire_slot_lock(lock_key, "res-tok-3", "a-rebook")
+        self.assertIsNotNone(catalyst_store.find_one("slot_reservations", slot_rowid=lock_key))
 
     def test_03_booking_endpoints_create_booked_status_and_enforce_slot_locks(self):
         # 1. Public patient booking returns status 'booked'
@@ -311,3 +387,7 @@ class TestCanonicalBookedStatus(unittest.TestCase):
             self.client.post(f"/api/appointments/{appt_id}/status", headers=sa_headers, json={"status": "completed"}).status_code,
             200,
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

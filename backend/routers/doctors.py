@@ -1,16 +1,36 @@
+"""
+CANTO Health Tech — Doctors & Multi-Branch Assignments Router
+100% backed by Zoho Catalyst Data Store (`users`, `doctors`, `user_roles`,
+`hospital_doctor_slugs`, `doctor_specialities`, `hospital_specialities`,
+`specialities`, `doctor_assignments`, `branch_departments`, `departments`,
+`branches`, `hospitals`, `schedule_rules`, `appointments`, `password_reset_tokens`,
+`audit_logs`). Zero SQLite or local persistence.
+"""
+
+import json
+import re
 import secrets
-from datetime import datetime, timezone
-from typing import List, Optional, Dict, Any
+from datetime import datetime, timedelta, timezone
+from typing import List, Optional, Dict, Any, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from database import get_db
-from auth import get_current_user, require_hospital_admin, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
+
+from catalyst_store import catalyst_store, CatalystDuplicateError
+from auth import (
+    get_current_user,
+    require_hospital_admin,
+    require_any_role,
+    get_doctor_affiliated_hospital_ids,
+    UserContext,
+)
 from speciality_sync import (
     validate_doctor_specialities_for_hospital,
     sync_doctor_specialities_from_doctor,
+    ACTIVE_FUTURE_BOOKING_STATUSES,
 )
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
+
 
 class ProfileData(BaseModel):
     id: str
@@ -20,11 +40,13 @@ class ProfileData(BaseModel):
     phone: Optional[str] = None
     avatar_url: Optional[str] = None
 
+
 class SpecialityData(BaseModel):
     id: str
     name: str
     slug: str
     icon_name: str
+
 
 class AssignmentSummary(BaseModel):
     id: str
@@ -38,6 +60,7 @@ class AssignmentSummary(BaseModel):
     consultation_mode: str
     is_active: bool
 
+
 class DoctorDetail(BaseModel):
     id: str
     hospital_id: Optional[str] = None
@@ -47,32 +70,262 @@ class DoctorDetail(BaseModel):
     experience_years: int
     bio: Optional[str] = None
     consultation_fee: float
+    follow_up_days: Optional[int] = None
+    follow_up_fee: Optional[float] = None
     is_verified: bool
+    primary_speciality_id: Optional[str] = None
+    speciality_ids: List[str] = []
     specialities: List[SpecialityData]
     assignments: List[AssignmentSummary]
+    schedule_rules: List[Dict[str, Any]] = []
+    options: Optional[Dict[str, Any]] = None
 
 
-def _get_doctor_hospital_ids(conn, doctor_id: str) -> set[str]:
+def _write_audit_log(
+    user_id: Optional[str],
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    old_values: Optional[Dict[str, Any]] = None,
+    new_values: Optional[Dict[str, Any]] = None,
+) -> None:
+    try:
+        catalyst_store.insert(
+            "audit_logs",
+            {
+                "id": f"aud-{secrets.token_hex(6)}",
+                "user_id": user_id,
+                "action": action[:20],
+                "entity_type": entity_type[:50],
+                "entity_id": str(entity_id)[:64],
+                "old_values": json.dumps(old_values, default=str) if old_values is not None else None,
+                "new_values": json.dumps(new_values, default=str) if new_values is not None else None,
+            },
+        )
+    except Exception:
+        pass
+
+
+def _get_doctor_hospital_ids(doctor_id: str) -> Set[str]:
     """Resolve all hospital IDs currently associated with a doctor record."""
-    rows = conn.execute(
-        """
-        SELECT hospital_id FROM doctors WHERE id = ? AND hospital_id IS NOT NULL
-        UNION
-        SELECT DISTINCT b.hospital_id
-        FROM doctor_assignments da
-        JOIN branch_departments bd ON da.branch_department_id = bd.id
-        JOIN branches b ON bd.branch_id = b.id
-        WHERE da.doctor_id = ?
-        UNION
-        SELECT DISTINCT hospital_id FROM user_roles
-        WHERE user_id = ? AND role_id = 'doctor' AND hospital_id IS NOT NULL
-        UNION
-        SELECT DISTINCT hospital_id FROM hospital_doctor_slugs
-        WHERE doctor_id = ? AND hospital_id IS NOT NULL
-        """,
-        (doctor_id, doctor_id, doctor_id, doctor_id),
-    ).fetchall()
-    return {r["hospital_id"] for r in rows if r["hospital_id"]}
+    hosp_ids: Set[str] = set()
+    doc = catalyst_store.find_one("doctors", id=doctor_id)
+    if doc and doc.get("hospital_id"):
+        hosp_ids.add(doc["hospital_id"])
+
+    assigns = catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id})
+    if assigns:
+        bd_ids = {a.get("branch_department_id") for a in assigns if a.get("branch_department_id")}
+        branch_ids = {a.get("branch_id") for a in assigns if a.get("branch_id")}
+        if bd_ids:
+            for bd in catalyst_store.select("branch_departments", where={"id": list(bd_ids)}):
+                if bd.get("branch_id"):
+                    branch_ids.add(bd["branch_id"])
+        if branch_ids:
+            for b in catalyst_store.select("branches", where={"id": list(branch_ids)}):
+                if b.get("hospital_id"):
+                    hosp_ids.add(b["hospital_id"])
+
+    for ur in catalyst_store.select("user_roles", where={"user_id": doctor_id, "role_id": "doctor"}):
+        if ur.get("hospital_id"):
+            hosp_ids.add(ur["hospital_id"])
+
+    for hds in catalyst_store.select("hospital_doctor_slugs", where={"doctor_id": doctor_id}):
+        if hds.get("hospital_id"):
+            hosp_ids.add(hds["hospital_id"])
+
+    return hosp_ids
+
+
+def _resolve_doctor_specialities(
+    doc_id: str,
+    doc_hosp_id: Optional[str],
+    all_ds: List[Dict[str, Any]],
+    active_assignments: List[Dict[str, Any]],
+    hs_by_hosp_spec: Dict[tuple, Dict[str, Any]],
+    spec_by_id: Dict[str, Dict[str, Any]],
+) -> tuple[List[SpecialityData], Optional[str], Set[str]]:
+    """
+    Resolves a doctor's active specialities strictly preferring `hospital_specialities`
+    names/slugs/icons so per-hospital renames propagate everywhere.
+    Returns (specialities_list, primary_speciality_id, all_matching_slugs_lower).
+    """
+    doc_ds = [
+        ds
+        for ds in all_ds
+        if ds.get("doctor_id") == doc_id and bool(ds.get("is_active", True))
+    ]
+
+    entries: List[tuple[bool, str, SpecialityData, Set[str]]] = []
+    seen_ids: Set[str] = set()
+    primary_spec_id: Optional[str] = None
+
+    if doc_ds:
+        for ds in doc_ds:
+            sid = ds.get("speciality_id")
+            if not sid or sid in seen_ids:
+                continue
+            eff_hosp_id = ds.get("hospital_id") or doc_hosp_id
+            hs = hs_by_hosp_spec.get((eff_hosp_id, sid)) if eff_hosp_id else None
+            sp = spec_by_id.get(sid) or {}
+            name = ((hs.get("name") or "").strip() if hs else "") or (sp.get("name") or "")
+            slug = ((hs.get("slug") or "").strip() if hs else "") or (sp.get("slug") or "")
+            icon_name = (hs.get("icon_name") if hs else None) or sp.get("icon_name") or "Stethoscope"
+            if not name:
+                continue
+            seen_ids.add(sid)
+            is_prim = bool(ds.get("is_primary"))
+            if is_prim and primary_spec_id is None:
+                primary_spec_id = sid
+            slug_variants: Set[str] = set()
+            if slug:
+                slug_variants.add(slug.lower())
+            if sp.get("slug"):
+                slug_variants.add(str(sp["slug"]).lower())
+            entries.append(
+                (
+                    is_prim,
+                    name.lower(),
+                    SpecialityData(id=sid, name=name, slug=slug, icon_name=icon_name),
+                    slug_variants,
+                )
+            )
+    else:
+        # Legacy fallback via active doctor_assignments.speciality_id
+        for da in active_assignments:
+            sid = da.get("speciality_id")
+            if not sid or sid in seen_ids:
+                continue
+            hs = hs_by_hosp_spec.get((doc_hosp_id, sid)) if doc_hosp_id else None
+            sp = spec_by_id.get(sid) or {}
+            name = ((hs.get("name") or "").strip() if hs else "") or (sp.get("name") or "")
+            slug = ((hs.get("slug") or "").strip() if hs else "") or (sp.get("slug") or "")
+            icon_name = (hs.get("icon_name") if hs else None) or sp.get("icon_name") or "Stethoscope"
+            if not name:
+                continue
+            seen_ids.add(sid)
+            slug_variants = set()
+            if slug:
+                slug_variants.add(slug.lower())
+            if sp.get("slug"):
+                slug_variants.add(str(sp["slug"]).lower())
+            entries.append(
+                (
+                    False,
+                    name.lower(),
+                    SpecialityData(id=sid, name=name, slug=slug, icon_name=icon_name),
+                    slug_variants,
+                )
+            )
+
+    entries.sort(key=lambda item: (0 if item[0] else 1, item[1]))
+    specs = [item[2] for item in entries]
+    if primary_spec_id is None and specs:
+        primary_spec_id = specs[0].id
+    all_slugs: Set[str] = set()
+    for item in entries:
+        all_slugs.update(item[3])
+    return specs, primary_spec_id, all_slugs
+
+
+def _build_hospital_options(
+    hospital_id: Optional[str],
+    all_hs: List[Dict[str, Any]],
+    spec_by_id: Dict[str, Dict[str, Any]],
+    branch_by_id: Dict[str, Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Builds strictly hospital-scoped options.specialities and options.branches."""
+    if not hospital_id:
+        return None
+    opt_specs = []
+    for hs in all_hs:
+        if hs.get("hospital_id") != hospital_id or not bool(hs.get("is_active", True)):
+            continue
+        sid = hs.get("speciality_id")
+        if not sid:
+            continue
+        sp = spec_by_id.get(sid) or {}
+        name = (hs.get("name") or "").strip() or sp.get("name") or ""
+        slug = (hs.get("slug") or "").strip() or sp.get("slug") or ""
+        if not name:
+            continue
+        opt_specs.append(
+            {
+                "id": sid,
+                "hospital_speciality_id": hs.get("id"),
+                "name": name,
+                "slug": slug,
+                "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+                "is_active": True,
+            }
+        )
+    opt_specs.sort(key=lambda x: x["name"].lower())
+
+    opt_branches = []
+    for b in branch_by_id.values():
+        if b.get("hospital_id") != hospital_id or not bool(b.get("is_active", True)):
+            continue
+        opt_branches.append(
+            {
+                "id": b["id"],
+                "name": b.get("name") or b.get("branch_name") or "",
+                "slug": b.get("slug"),
+                "city": b.get("city") or "",
+                "is_active": True,
+            }
+        )
+    opt_branches.sort(key=lambda x: x["name"].lower())
+    return {"specialities": opt_specs, "branches": opt_branches}
+
+
+def _ensure_branch_department_id(hospital_id: str, branch_id: str, hospital_name: str) -> str:
+    """Finds or creates an active branch_departments record for a branch."""
+    existing_bds = catalyst_store.select("branch_departments", where={"branch_id": branch_id})
+    active_bd = next((bd for bd in existing_bds if bool(bd.get("is_active", True))), None)
+    if active_bd:
+        return active_bd["id"]
+
+    if existing_bds:
+        first_bd = existing_bds[0]
+        catalyst_store.update_by_rowid(
+            "branch_departments",
+            str(first_bd["ROWID"]),
+            {"is_active": True, "status": "active"},
+        )
+        return first_bd["id"]
+
+    depts = catalyst_store.select("departments", where={"hospital_id": hospital_id, "is_active": True})
+    if depts:
+        dept_id = depts[0]["id"]
+    else:
+        dept_id = f"dept-{secrets.token_hex(4)}"
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": dept_id,
+                "name": f"{hospital_name.strip() or 'Hospital'} General OPD",
+                "code": f"GEN-{secrets.token_hex(3).upper()}",
+                "description": "General clinical department",
+                "is_active": True,
+                "hospital_id": hospital_id,
+            },
+        )
+
+    bd_id = f"bd-{branch_id}-{secrets.token_hex(3)}"
+    catalyst_store.insert(
+        "branch_departments",
+        {
+            "id": bd_id,
+            "branch_id": branch_id,
+            "department_id": dept_id,
+            "floor_location": "Floor 1",
+            "composite_key": f"{branch_id}_{dept_id}",
+            "status": "active",
+            "is_active": True,
+        },
+    )
+    return bd_id
+
 
 @router.get("", response_model=List[DoctorDetail])
 def list_doctors(
@@ -80,7 +333,7 @@ def list_doctors(
     branch_id: Optional[str] = Query(None),
     speciality_slug: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
     List doctors with optional filtering by hospital, branch, specialty, or search term.
@@ -92,296 +345,355 @@ def list_doctors(
     if not user.is_super_admin and not user.is_hospital_admin and not user.is_doctor:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Clinician or administrator role required."
+            detail="Forbidden: Clinician or administrator role required.",
         )
 
-    with get_db() as conn:
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if not user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
-                if hospital_id and hospital_id not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access doctors of another hospital."
-                    )
-            elif user.is_doctor:
-                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access doctors of another hospital."
-                    )
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not user.hospital_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: No hospital scope assigned.",
+                )
+            if hospital_id and hospital_id not in user.hospital_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot access doctors of another hospital.",
+                )
+        elif user.is_doctor:
+            if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(None, user):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot access doctors of another hospital.",
+                )
 
-        # Base query for distinct doctors
-        query = """
-            SELECT DISTINCT d.id, d.hospital_id, d.medical_license_number, d.qualification, d.experience_years,
-                            d.bio, d.consultation_fee, d.is_verified,
-                            p.first_name, p.last_name, p.email, p.phone, p.avatar_url
-            FROM doctors d
-            JOIN profiles p ON d.id = p.id
-            LEFT JOIN doctor_assignments da ON d.id = da.doctor_id AND da.is_active = 1
-            LEFT JOIN branch_departments bd ON da.branch_department_id = bd.id
-            LEFT JOIN branches b ON bd.branch_id = b.id
-            LEFT JOIN doctor_specialities ds ON d.id = ds.doctor_id AND ds.is_active = 1
-            LEFT JOIN specialities s ON ds.speciality_id = s.id
-            LEFT JOIN hospital_specialities hs ON hs.speciality_id = s.id AND hs.hospital_id = COALESCE(ds.hospital_id, d.hospital_id, b.hospital_id)
-            WHERE d.is_verified = 1
-        """
-        params = []
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users")}
+    all_doctors = catalyst_store.list_all("doctors")
+    all_assignments = catalyst_store.select("doctor_assignments", where={"is_active": True})
+    bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
+    dept_by_id = {d["id"]: d for d in catalyst_store.list_all("departments")}
+    branch_by_id = {b["id"]: b for b in catalyst_store.list_all("branches")}
+    hosp_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals")}
+    all_ds = catalyst_store.select("doctor_specialities", where={"is_active": True})
+    all_hs = catalyst_store.list_all("hospital_specialities")
+    spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
+    all_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
 
+    hs_by_hosp_spec: Dict[tuple, Dict[str, Any]] = {}
+    for hs in all_hs:
+        if hs.get("hospital_id") and hs.get("speciality_id"):
+            hs_by_hosp_spec[(hs["hospital_id"], hs["speciality_id"])] = hs
+
+    assigns_by_doc: Dict[str, List[Dict[str, Any]]] = {}
+    for da in all_assignments:
+        did = da.get("doctor_id")
+        if did:
+            assigns_by_doc.setdefault(did, []).append(da)
+
+    rules_by_assign: Dict[str, List[Dict[str, Any]]] = {}
+    for r in all_rules:
+        aid = r.get("doctor_assignment_id")
+        if aid:
+            rules_by_assign.setdefault(aid, []).append(r)
+
+    options_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+    spec_slug_filter = (speciality_slug or "").strip().lower()
+    search_filter = (search or "").strip().lower()
+
+    results: List[tuple[str, DoctorDetail]] = []
+    for doc in all_doctors:
+        if not bool(doc.get("is_verified", True)):
+            continue
+        doc_id = doc.get("id")
+        if not doc_id:
+            continue
+        u = users_by_id.get(doc_id)
+        if not u:
+            continue
+
+        # Doctor self-scope enforcement
+        if not user.is_super_admin and not user.is_hospital_admin and user.is_doctor:
+            if doc_id != user.user_id:
+                continue
+
+        raw_assigns = assigns_by_doc.get(doc_id, [])
+        assign_summaries: List[AssignmentSummary] = []
+        assign_hosp_ids: Set[str] = set()
+        assign_branch_ids: Set[str] = set()
+        doc_schedule_rules: List[Dict[str, Any]] = []
+
+        for da in raw_assigns:
+            bd = bd_by_id.get(da.get("branch_department_id") or "")
+            bid = (bd.get("branch_id") if bd else None) or da.get("branch_id")
+            b = branch_by_id.get(bid or "")
+            if not b:
+                continue
+            h = hosp_by_id.get(b.get("hospital_id") or "")
+            if not h:
+                continue
+            dept = dept_by_id.get(bd.get("department_id") or "") if bd else None
+            fee_val = (
+                float(da["consultation_fee"])
+                if da.get("consultation_fee") is not None
+                else float(doc.get("consultation_fee") or 0.0)
+            )
+            assign_hosp_ids.add(h["id"])
+            assign_branch_ids.add(b["id"])
+            assign_summaries.append(
+                AssignmentSummary(
+                    id=da["id"],
+                    hospital_id=h["id"],
+                    hospital_name=h.get("name") or "",
+                    hospital_slug=h.get("slug") or "",
+                    branch_id=b["id"],
+                    branch_name=b.get("name") or b.get("branch_name") or "",
+                    department_name=(dept.get("name") if dept else None) or "General OPD",
+                    consultation_fee=fee_val,
+                    consultation_mode=da.get("consultation_mode") or "in_person",
+                    is_active=bool(da.get("is_active", True)),
+                )
+            )
+            doc_schedule_rules.extend(rules_by_assign.get(da["id"], []))
+
+        assign_summaries.sort(key=lambda a: (a.hospital_name.lower(), a.branch_name.lower()))
+        doc_schedule_rules.sort(
+            key=lambda r: (
+                int(r.get("day_of_week") if r.get("day_of_week") is not None else (r.get("weekday") or 0)),
+                str(r.get("start_time") or ""),
+            )
+        )
+
+        doc_hosp_ids = set(assign_hosp_ids)
+        if doc.get("hospital_id"):
+            doc_hosp_ids.add(doc["hospital_id"])
+
+        # Hospital scope filtering
         if hospital_id:
-            query += " AND (b.hospital_id = ? OR d.hospital_id = ?)"
-            params.extend([hospital_id, hospital_id])
-        elif not user.is_super_admin:
-            if user.is_hospital_admin:
-                placeholders = ",".join("?" for _ in user.hospital_ids)
-                query += f" AND (b.hospital_id IN ({placeholders}) OR d.hospital_id IN ({placeholders}))"
-                params.extend(list(user.hospital_ids) * 2)
-            elif user.is_doctor:
-                query += " AND d.id = ?"
-                params.append(user.user_id)
+            if hospital_id not in doc_hosp_ids:
+                continue
+        elif not user.is_super_admin and user.is_hospital_admin:
+            if not (doc_hosp_ids & user.hospital_ids):
+                continue
 
-        if branch_id:
-            query += " AND b.id = ?"
-            params.append(branch_id)
+        if branch_id and branch_id not in assign_branch_ids:
+            continue
 
-        if speciality_slug and speciality_slug != "all":
-            query += " AND (lower(COALESCE(NULLIF(trim(hs.slug), ''), s.slug)) = lower(?) OR lower(s.slug) = lower(?))"
-            params.extend([speciality_slug, speciality_slug])
+        resolved_hosp_id = doc.get("hospital_id") or (
+            assign_summaries[0].hospital_id if assign_summaries else None
+        )
+        specs, primary_spec_id, spec_slugs_lower = _resolve_doctor_specialities(
+            doc_id,
+            resolved_hosp_id,
+            all_ds,
+            raw_assigns,
+            hs_by_hosp_spec,
+            spec_by_id,
+        )
 
-        if search:
-            search_pattern = f"%{search}%"
-            query += " AND (p.first_name LIKE ? OR p.last_name LIKE ? OR d.qualification LIKE ? OR d.bio LIKE ?)"
-            params.extend([search_pattern, search_pattern, search_pattern, search_pattern])
+        if spec_slug_filter and spec_slug_filter != "all":
+            if spec_slug_filter not in spec_slugs_lower:
+                continue
 
-        query += " ORDER BY p.first_name ASC"
-        rows = conn.execute(query, params).fetchall()
+        first_name = u.get("first_name") or ""
+        last_name = u.get("last_name") or ""
+        qualification = doc.get("qualification") or ""
+        bio = doc.get("bio")
 
-        doctors = []
-        for r in rows:
-            doc_id = r["id"]
-            doc_hosp_for_specs = r["hospital_id"]
+        if search_filter:
+            haystack = f"{first_name} {last_name} {qualification} {bio or ''}".lower()
+            if search_filter not in haystack:
+                continue
 
-            # Query specialties resolved via hospital_specialities so renames propagate
-            specs = conn.execute(
-                """
-                SELECT
-                    s.id,
-                    COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-                    COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-                    COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name
-                FROM doctor_specialities ds
-                JOIN specialities s ON s.id = ds.speciality_id
-                LEFT JOIN hospital_specialities hs
-                    ON hs.speciality_id = s.id AND hs.hospital_id = COALESCE(ds.hospital_id, ?)
-                WHERE ds.doctor_id = ? AND ds.is_active = 1
-                ORDER BY ds.is_primary DESC, lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-                """,
-                (doc_hosp_for_specs, doc_id)
-            ).fetchall()
+        if resolved_hosp_id and resolved_hosp_id not in options_cache:
+            options_cache[resolved_hosp_id] = _build_hospital_options(
+                resolved_hosp_id, all_hs, spec_by_id, branch_by_id
+            )
 
-            # Query all active assignments across hospitals and branches
-            assigns = conn.execute(
-                """
-                SELECT 
-                    da.id, da.consultation_mode,
-                    COALESCE(da.consultation_fee, d.consultation_fee) as consultation_fee,
-                    da.is_active,
-                    b.id as branch_id, b.name as branch_name,
-                    h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug,
-                    dept.name as department_name
-                FROM doctor_assignments da
-                JOIN doctors d ON da.doctor_id = d.id
-                JOIN branch_departments bd ON da.branch_department_id = bd.id
-                JOIN departments dept ON bd.department_id = dept.id
-                JOIN branches b ON bd.branch_id = b.id
-                JOIN hospitals h ON b.hospital_id = h.id
-                WHERE da.doctor_id = ? AND da.is_active = 1
-                ORDER BY h.name, b.name
-                """,
-                (doc_id,)
-            ).fetchall()
+        exp_years = (
+            int(doc["experience_years"])
+            if doc.get("experience_years") is not None
+            else int(doc.get("experience") or 0)
+        )
 
-            doctors.append(DoctorDetail(
-                id=doc_id,
-                hospital_id=r["hospital_id"] or (assigns[0]["hospital_id"] if assigns else None),
-                profile=ProfileData(
+        results.append(
+            (
+                first_name.lower(),
+                DoctorDetail(
                     id=doc_id,
-                    first_name=r["first_name"],
-                    last_name=r["last_name"],
-                    email=r["email"],
-                    phone=r["phone"],
-                    avatar_url=r["avatar_url"]
+                    hospital_id=resolved_hosp_id,
+                    profile=ProfileData(
+                        id=doc_id,
+                        first_name=first_name,
+                        last_name=last_name,
+                        email=u.get("email") or "",
+                        phone=u.get("phone"),
+                        avatar_url=u.get("avatar_url") if u.get("avatar_url") is not None else doc.get("avatar_url"),
+                    ),
+                    medical_license_number=doc.get("medical_license_number") or "",
+                    qualification=qualification,
+                    experience_years=exp_years,
+                    bio=bio,
+                    consultation_fee=float(doc.get("consultation_fee") or 0.0),
+                    follow_up_days=doc.get("follow_up_days"),
+                    follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
+                    is_verified=bool(doc.get("is_verified", True)),
+                    primary_speciality_id=primary_spec_id,
+                    speciality_ids=[s.id for s in specs],
+                    specialities=specs,
+                    assignments=assign_summaries,
+                    schedule_rules=doc_schedule_rules,
+                    options=options_cache.get(resolved_hosp_id) if resolved_hosp_id else None,
                 ),
-                medical_license_number=r["medical_license_number"],
-                qualification=r["qualification"],
-                experience_years=r["experience_years"],
-                bio=r["bio"],
-                consultation_fee=r["consultation_fee"],
-                is_verified=bool(r["is_verified"]),
-                specialities=[
-                    SpecialityData(id=s["id"], name=s["name"], slug=s["slug"], icon_name=s["icon_name"])
-                    for s in specs
-                ],
-                assignments=[
-                    AssignmentSummary(
-                        id=a["id"],
-                        hospital_id=a["hospital_id"],
-                        hospital_name=a["hospital_name"],
-                        hospital_slug=a["hospital_slug"],
-                        branch_id=a["branch_id"],
-                        branch_name=a["branch_name"],
-                        department_name=a["department_name"],
-                        consultation_fee=a["consultation_fee"],
-                        consultation_mode=a["consultation_mode"],
-                        is_active=bool(a["is_active"])
-                    )
-                    for a in assigns
-                ]
-            ))
+            )
+        )
 
-        return doctors
+    results.sort(key=lambda item: item[0])
+    return [item[1] for item in results]
+
 
 @router.get("/{id}", response_model=DoctorDetail)
 def get_doctor_by_id(
     id: str,
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
-    Get full profile and cross-facility assignments for a single doctor.
+    Get full profile, specialities (resolved from hospital_specialities),
+    branch assignments, schedule rules, and hospital-scoped options for a single doctor.
     Enforces tenant boundaries for hospital administrators.
     """
-    with get_db() as conn:
-        r = conn.execute(
-            """
-            SELECT d.*, p.first_name, p.last_name, p.email, p.phone, p.avatar_url
-            FROM doctors d
-            JOIN profiles p ON d.id = p.id
-            WHERE d.id = ?
-            """,
-            (id,)
-        ).fetchone()
+    doc = catalyst_store.find_one("doctors", id=id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+    u = catalyst_store.find_one("users", id=id)
+    if not u:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
 
-        if not r:
-            raise HTTPException(status_code=404, detail="Doctor not found.")
+    doc_hosp_ids = _get_doctor_hospital_ids(id)
 
-        doc_hosp_ids = _get_doctor_hospital_ids(conn, id)
-        resolved_hosp_for_specs = r["hospital_id"] if "hospital_id" in r.keys() and r["hospital_id"] else (
-            next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None
-        )
-
-        specs = conn.execute(
-            """
-            SELECT
-                s.id,
-                COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-                COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-                COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name
-            FROM doctor_specialities ds
-            JOIN specialities s ON s.id = ds.speciality_id
-            LEFT JOIN hospital_specialities hs
-                ON hs.speciality_id = s.id AND hs.hospital_id = COALESCE(ds.hospital_id, ?)
-            WHERE ds.doctor_id = ? AND ds.is_active = 1
-            ORDER BY ds.is_primary DESC, lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-            """,
-            (resolved_hosp_for_specs, id)
-        ).fetchall()
-        if not specs:
-            specs = conn.execute(
-                """
-                SELECT DISTINCT
-                    s.id,
-                    COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-                    COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-                    COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name
-                FROM doctor_assignments da
-                JOIN specialities s ON da.speciality_id = s.id
-                LEFT JOIN hospital_specialities hs
-                    ON hs.speciality_id = s.id AND hs.hospital_id = ?
-                WHERE da.doctor_id = ? AND da.is_active = 1
-                ORDER BY lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-                """,
-                (resolved_hosp_for_specs, id),
-            ).fetchall()
-
-        assigns = conn.execute(
-            """
-            SELECT 
-                da.id, da.consultation_mode,
-                COALESCE(da.consultation_fee, d.consultation_fee) as consultation_fee,
-                da.is_active,
-                b.id as branch_id, b.name as branch_name,
-                h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug,
-                dept.name as department_name
-            FROM doctor_assignments da
-            JOIN doctors d ON da.doctor_id = d.id
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN departments dept ON bd.department_id = dept.id
-            JOIN branches b ON bd.branch_id = b.id
-            JOIN hospitals h ON b.hospital_id = h.id
-            WHERE da.doctor_id = ? AND da.is_active = 1
-            ORDER BY h.name, b.name
-            """,
-            (id,)
-        ).fetchall()
-
-        doc_hosp_ids = _get_doctor_hospital_ids(conn, id)
-        if not user.is_super_admin:
-            if user.is_doctor and user.user_id == id:
-                pass
-            elif user.is_hospital_admin:
-                if not (doc_hosp_ids & user.hospital_ids):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access doctor assigned to another hospital."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_doctor and user.user_id == id:
+            pass
+        elif user.is_hospital_admin:
+            if not (doc_hosp_ids & user.hospital_ids):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Insufficient permissions to access doctor details."
+                    detail="Forbidden: Cannot access doctor assigned to another hospital.",
                 )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient permissions to access doctor details.",
+            )
 
-        resolved_hospital_id = r["hospital_id"] if "hospital_id" in r.keys() and r["hospital_id"] else (
-            next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None
+    resolved_hospital_id = doc.get("hospital_id") or (
+        next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None
+    )
+
+    raw_assigns = catalyst_store.select("doctor_assignments", where={"doctor_id": id, "is_active": True})
+    bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
+    dept_by_id = {d["id"]: d for d in catalyst_store.list_all("departments")}
+    branch_by_id = {b["id"]: b for b in catalyst_store.list_all("branches")}
+    hosp_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals")}
+    all_ds = catalyst_store.select("doctor_specialities", where={"doctor_id": id, "is_active": True})
+    all_hs = catalyst_store.list_all("hospital_specialities")
+    spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
+
+    hs_by_hosp_spec: Dict[tuple, Dict[str, Any]] = {}
+    for hs in all_hs:
+        if hs.get("hospital_id") and hs.get("speciality_id"):
+            hs_by_hosp_spec[(hs["hospital_id"], hs["speciality_id"])] = hs
+
+    assign_summaries: List[AssignmentSummary] = []
+    active_assign_ids: Set[str] = set()
+    for da in raw_assigns:
+        bd = bd_by_id.get(da.get("branch_department_id") or "")
+        bid = (bd.get("branch_id") if bd else None) or da.get("branch_id")
+        b = branch_by_id.get(bid or "")
+        if not b:
+            continue
+        h = hosp_by_id.get(b.get("hospital_id") or "")
+        if not h:
+            continue
+        dept = dept_by_id.get(bd.get("department_id") or "") if bd else None
+        fee_val = (
+            float(da["consultation_fee"])
+            if da.get("consultation_fee") is not None
+            else float(doc.get("consultation_fee") or 0.0)
+        )
+        active_assign_ids.add(da["id"])
+        assign_summaries.append(
+            AssignmentSummary(
+                id=da["id"],
+                hospital_id=h["id"],
+                hospital_name=h.get("name") or "",
+                hospital_slug=h.get("slug") or "",
+                branch_id=b["id"],
+                branch_name=b.get("name") or b.get("branch_name") or "",
+                department_name=(dept.get("name") if dept else None) or "General OPD",
+                consultation_fee=fee_val,
+                consultation_mode=da.get("consultation_mode") or "in_person",
+                is_active=bool(da.get("is_active", True)),
+            )
+        )
+    assign_summaries.sort(key=lambda a: (a.hospital_name.lower(), a.branch_name.lower()))
+
+    specs, primary_spec_id, _ = _resolve_doctor_specialities(
+        id,
+        resolved_hospital_id,
+        all_ds,
+        raw_assigns,
+        hs_by_hosp_spec,
+        spec_by_id,
+    )
+
+    doc_rules: List[Dict[str, Any]] = []
+    if active_assign_ids:
+        doc_rules = [
+            r
+            for r in catalyst_store.select("schedule_rules", where={"is_active": True})
+            if r.get("doctor_assignment_id") in active_assign_ids
+        ]
+        doc_rules.sort(
+            key=lambda r: (
+                int(r.get("day_of_week") if r.get("day_of_week") is not None else (r.get("weekday") or 0)),
+                str(r.get("start_time") or ""),
+            )
         )
 
-        return DoctorDetail(
-            id=r["id"],
-            hospital_id=resolved_hospital_id,
-            profile=ProfileData(
-                id=r["id"],
-                first_name=r["first_name"],
-                last_name=r["last_name"],
-                email=r["email"],
-                phone=r["phone"],
-                avatar_url=r["avatar_url"]
-            ),
-            medical_license_number=r["medical_license_number"],
-            qualification=r["qualification"],
-            experience_years=r["experience_years"],
-            bio=r["bio"],
-            consultation_fee=r["consultation_fee"],
-            is_verified=bool(r["is_verified"]),
-            specialities=[
-                SpecialityData(id=s["id"], name=s["name"], slug=s["slug"], icon_name=s["icon_name"])
-                for s in specs
-            ],
-            assignments=[
-                AssignmentSummary(
-                    id=a["id"],
-                    hospital_id=a["hospital_id"],
-                    hospital_name=a["hospital_name"],
-                    hospital_slug=a["hospital_slug"],
-                    branch_id=a["branch_id"],
-                    branch_name=a["branch_name"],
-                    department_name=a["department_name"],
-                    consultation_fee=a["consultation_fee"],
-                    consultation_mode=a["consultation_mode"],
-                    is_active=bool(a["is_active"])
-                )
-                for a in assigns
-            ]
-        )
+    options = _build_hospital_options(resolved_hospital_id, all_hs, spec_by_id, branch_by_id)
+    exp_years = (
+        int(doc["experience_years"])
+        if doc.get("experience_years") is not None
+        else int(doc.get("experience") or 0)
+    )
+
+    return DoctorDetail(
+        id=doc["id"],
+        hospital_id=resolved_hospital_id,
+        profile=ProfileData(
+            id=doc["id"],
+            first_name=u.get("first_name") or "",
+            last_name=u.get("last_name") or "",
+            email=u.get("email") or "",
+            phone=u.get("phone"),
+            avatar_url=u.get("avatar_url") if u.get("avatar_url") is not None else doc.get("avatar_url"),
+        ),
+        medical_license_number=doc.get("medical_license_number") or "",
+        qualification=doc.get("qualification") or "",
+        experience_years=exp_years,
+        bio=doc.get("bio"),
+        consultation_fee=float(doc.get("consultation_fee") or 0.0),
+        follow_up_days=doc.get("follow_up_days"),
+        follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
+        is_verified=bool(doc.get("is_verified", True)),
+        primary_speciality_id=primary_spec_id,
+        speciality_ids=[s.id for s in specs],
+        specialities=specs,
+        assignments=assign_summaries,
+        schedule_rules=doc_rules,
+        options=options,
+    )
+
 
 class DoctorSocialUpdate(BaseModel):
     show_social_public: bool
@@ -395,6 +707,7 @@ class DoctorSocialUpdate(BaseModel):
     youtube_video: Optional[str] = None
     linkedin_embed: Optional[str] = None
 
+
 def validate_url_protocol(url: Optional[str], field_name: str) -> Optional[str]:
     if not url:
         return None
@@ -404,15 +717,16 @@ def validate_url_protocol(url: Optional[str], field_name: str) -> Optional[str]:
     if not trimmed.startswith("https://"):
         raise HTTPException(
             status_code=422,
-            detail=f"{field_name} must begin with secure 'https://' protocol."
+            detail=f"{field_name} must begin with secure 'https://' protocol.",
         )
     return trimmed
+
 
 @router.put("/{id}/social")
 def update_doctor_social(
     id: str,
     data: DoctorSocialUpdate,
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
     Update doctor social links and preview embeds with server-side URL validation.
@@ -422,17 +736,16 @@ def update_doctor_social(
         if user.is_doctor and user.user_id == id:
             pass
         elif user.is_hospital_admin:
-            with get_db() as conn:
-                doc_hosps = _get_doctor_hospital_ids(conn, id)
-                if not (doc_hosps & user.hospital_ids):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot update social links for another hospital's doctor."
-                    )
+            doc_hosps = _get_doctor_hospital_ids(id)
+            if not (doc_hosps & user.hospital_ids):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot update social links for another hospital's doctor.",
+                )
         else:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Forbidden: Only the doctor or an authorized hospital administrator may edit social links."
+                detail="Forbidden: Only the doctor or an authorized hospital administrator may edit social links.",
             )
 
     errors: Dict[str, str] = {}
@@ -450,17 +763,23 @@ def update_doctor_social(
     if cleaned_yt_video:
         if not ("youtube.com" in cleaned_yt_video or "youtu.be" in cleaned_yt_video):
             errors["youtube_video"] = "YouTube video URL must belong to youtube.com or youtu.be"
-        elif not ("v=" in cleaned_yt_video or "youtu.be/" in cleaned_yt_video or "/shorts/" in cleaned_yt_video or "/embed/" in cleaned_yt_video):
+        elif not (
+            "v=" in cleaned_yt_video
+            or "youtu.be/" in cleaned_yt_video
+            or "/shorts/" in cleaned_yt_video
+            or "/embed/" in cleaned_yt_video
+        ):
             errors["youtube_video"] = "Featured YouTube link must be a specific video URL (e.g. watch?v=... or youtu.be/...)."
 
     # 3. LinkedIn Embed Validation
     cleaned_li_embed = None
     if data.linkedin_embed:
         raw_embed = data.linkedin_embed.strip()
-        # Extract src if pasted as <iframe ... src="...">
         if "<iframe" in raw_embed.lower():
-            import re
-            m = re.search(r'src=["\'](https://www\.linkedin\.com/embed/feed/update/[^"\']+)["\']', raw_embed)
+            m = re.search(
+                r'src=["\'](https://www\.linkedin\.com/embed/feed/update/[^"\']+)["\']',
+                raw_embed,
+            )
             if m:
                 cleaned_li_embed = m.group(1)
             else:
@@ -496,53 +815,56 @@ def update_doctor_social(
     if errors:
         raise HTTPException(status_code=422, detail={"errors": errors})
 
-    social_dict = {}
-    if cleaned_ig: social_dict["instagram"] = cleaned_ig
-    if cleaned_li: social_dict["linkedin"] = cleaned_li
-    if cleaned_fb: social_dict["facebook"] = cleaned_fb
-    if cleaned_x: social_dict["x"] = cleaned_x
-    if cleaned_yt: social_dict["youtube"] = cleaned_yt
-    if cleaned_web: social_dict["website"] = cleaned_web
-    if cleaned_ig_post: social_dict["instagram_post"] = cleaned_ig_post
-    if cleaned_yt_video: social_dict["youtube_video"] = cleaned_yt_video
-    if cleaned_li_embed: social_dict["linkedin_embed"] = cleaned_li_embed
+    social_dict: Dict[str, str] = {}
+    if cleaned_ig:
+        social_dict["instagram"] = cleaned_ig
+    if cleaned_li:
+        social_dict["linkedin"] = cleaned_li
+    if cleaned_fb:
+        social_dict["facebook"] = cleaned_fb
+    if cleaned_x:
+        social_dict["x"] = cleaned_x
+    if cleaned_yt:
+        social_dict["youtube"] = cleaned_yt
+    if cleaned_web:
+        social_dict["website"] = cleaned_web
+    if cleaned_ig_post:
+        social_dict["instagram_post"] = cleaned_ig_post
+    if cleaned_yt_video:
+        social_dict["youtube_video"] = cleaned_yt_video
+    if cleaned_li_embed:
+        social_dict["linkedin_embed"] = cleaned_li_embed
 
-    import json
     social_json = json.dumps(social_dict)
 
-    from config import USE_LIVE_CATALYST_DATASTORE
-    if USE_LIVE_CATALYST_DATASTORE:
-        from catalyst_client import catalyst_client
-        docs = catalyst_client.execute_query(f"SELECT ROWID, id FROM doctors WHERE id = '{id}' LIMIT 1")
-        if not docs:
-            raise HTTPException(status_code=404, detail="Doctor not found.")
-        rowid = docs[0]["doctors"]["ROWID"]
-        catalyst_client.table("doctors").update_row({
-            "ROWID": rowid,
-            "social_links": social_json,
-            "show_social_public": data.show_social_public
-        })
-    else:
-        with get_db() as conn:
-            doc = conn.execute("SELECT id FROM doctors WHERE id = ?", (id,)).fetchone()
-            if not doc:
-                raise HTTPException(status_code=404, detail="Doctor not found.")
+    doc = catalyst_store.find_one("doctors", id=id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
 
-            conn.execute(
-                """
-                UPDATE doctors
-                SET social_links = ?, show_social_public = ?
-                WHERE id = ?
-                """,
-                (social_json, 1 if data.show_social_public else 0, id)
-            )
-            conn.commit()
+    catalyst_store.update_by_rowid(
+        "doctors",
+        str(doc["ROWID"]),
+        {
+            "social_links": social_json,
+            "show_social_public": bool(data.show_social_public),
+        },
+    )
+
+    _write_audit_log(
+        user.user_id,
+        "update_social",
+        "doctor",
+        id,
+        old_values={"show_social_public": doc.get("show_social_public"), "social_links": doc.get("social_links")},
+        new_values={"show_social_public": bool(data.show_social_public), "social_links": social_dict},
+    )
 
     return {
         "success": True,
         "show_social_public": data.show_social_public,
-        "social_links": social_dict
+        "social_links": social_dict,
     }
+
 
 class CreateDoctorRequest(BaseModel):
     first_name: str
@@ -555,26 +877,31 @@ class CreateDoctorRequest(BaseModel):
     experience_years: int = 5
     bio: Optional[str] = None
     consultation_fee: float = 1000.0
+    follow_up_days: Optional[int] = Field(None, ge=0, le=365)
+    follow_up_fee: Optional[float] = Field(None, ge=0)
     hospital_id: Optional[str] = None
     branch_id: Optional[str] = None
+    branch_ids: Optional[List[str]] = None
     primary_speciality_id: Optional[str] = None
     speciality_ids: Optional[List[str]] = None
     custom_slug: Optional[str] = None
 
+
 @router.post("", status_code=201)
 def create_doctor(
     req: CreateDoctorRequest,
-    user: UserContext = Depends(require_hospital_admin)
+    user: UserContext = Depends(require_hospital_admin),
 ):
     """
-    Creates a new doctor profile, credentials, specialities, hospital slug, and optional assignment.
-    Enforces tenant boundaries for hospital administrators.
+    Creates a new doctor user, credentials, role, specialities, hospital slug,
+    optional branch assignment(s), and one-time password setup token in Catalyst Data Store.
+    Enforces single-hospital invariant and tenant boundaries.
     """
     if not user.is_super_admin:
         if req.hospital_id and req.hospital_id not in user.hospital_ids:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Forbidden: Cannot add doctors to another hospital."
+                detail="Forbidden: Cannot add doctors to another hospital.",
             )
         if not req.hospital_id:
             if len(user.hospital_ids) == 1:
@@ -582,199 +909,248 @@ def create_doctor(
             else:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="hospital_id is required when creating a doctor."
+                    detail="hospital_id is required when creating a doctor.",
                 )
     elif not req.hospital_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="hospital_id is required when creating a doctor (one doctor belongs to one hospital)."
+            detail="hospital_id is required when creating a doctor (one doctor belongs to one hospital).",
         )
-    import re
-    import secrets
-    from datetime import datetime, timedelta, timezone
+
     now_iso = datetime.now(timezone.utc).isoformat()
     doc_id = f"doc-{secrets.token_hex(4)}"
+    normalized_email = (req.email or "").strip().lower()
+    if not normalized_email:
+        raise HTTPException(status_code=422, detail="Email address is required.")
 
-    # Generate slug for hospital
-    full_name = f"{req.first_name} {req.last_name}".strip()
-    raw_slug = req.custom_slug or re.sub(r"[^a-z0-9]+", "-", full_name.lower()).strip("-")
+    full_name = f"{req.first_name.strip()} {req.last_name.strip()}".strip()
+    raw_slug = (req.custom_slug or "").strip().lower() or re.sub(r"[^a-z0-9]+", "-", full_name.lower()).strip("-")
     if not raw_slug.startswith("dr-"):
         raw_slug = f"dr-{raw_slug}"
 
-    with get_db(immediate=True) as conn:
-        # Validate single hospital & optional branch upfront
-        hosp = conn.execute("SELECT id, name FROM hospitals WHERE id = ?", (req.hospital_id,)).fetchone()
-        if not hosp:
-            raise HTTPException(status_code=404, detail="Hospital not found.")
+    # Validate single hospital & optional branch(es) upfront
+    hosp = catalyst_store.find_one("hospitals", id=req.hospital_id)
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found.")
 
-        if req.branch_id:
-            br = conn.execute("SELECT id, hospital_id FROM branches WHERE id = ? AND is_active = 1", (req.branch_id,)).fetchone()
-            if not br:
-                raise HTTPException(status_code=404, detail="Branch not found.")
-            if br["hospital_id"] != req.hospital_id:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Selected branch does not belong to the specified hospital.",
-                )
+    target_branch_ids: List[str] = []
+    if req.branch_ids is not None:
+        target_branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
+    if req.branch_id and req.branch_id.strip() not in target_branch_ids:
+        target_branch_ids.insert(0, req.branch_id.strip())
 
-        # Validate specialities strictly belong to this hospital BEFORE creating any rows (Rule 2)
-        validated_spec_ids: List[str] = []
-        primary_spec_id: Optional[str] = None
-        if req.speciality_ids is not None or req.primary_speciality_id is not None:
-            validated_spec_ids, primary_spec_id = validate_doctor_specialities_for_hospital(
-                conn,
-                req.hospital_id,
-                req.speciality_ids,
-                req.primary_speciality_id,
-                allow_empty=False,
+    for bid in target_branch_ids:
+        br = catalyst_store.find_one("branches", id=bid, is_active=True)
+        if not br:
+            raise HTTPException(status_code=404, detail="Branch not found.")
+        if br.get("hospital_id") != req.hospital_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Selected branch does not belong to the specified hospital.",
             )
 
-        # Check email uniqueness in profiles
-        existing = conn.execute("SELECT id FROM profiles WHERE email = ?", (req.email,)).fetchone()
-        if existing:
-            raise HTTPException(status_code=400, detail=f"User with email '{req.email}' already exists.")
-
-        # Check license uniqueness
-        existing_lic = conn.execute("SELECT id FROM doctors WHERE medical_license_number = ?", (req.medical_license_number,)).fetchone()
-        if existing_lic:
-            raise HTTPException(status_code=400, detail=f"Medical license '{req.medical_license_number}' is already registered.")
-
-        # 1. Profile
-        conn.execute(
-            """
-            INSERT INTO profiles (id, email, first_name, last_name, phone, avatar_url, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (doc_id, req.email, req.first_name, req.last_name, req.phone, req.avatar_url, now_iso, now_iso)
+    # Validate specialities strictly belong to this hospital BEFORE creating any rows (Rule 2)
+    validated_spec_ids: List[str] = []
+    primary_spec_id: Optional[str] = None
+    if req.speciality_ids is not None or req.primary_speciality_id is not None:
+        validated_spec_ids, primary_spec_id = validate_doctor_specialities_for_hospital(
+            None,
+            req.hospital_id,
+            req.speciality_ids,
+            req.primary_speciality_id,
+            allow_empty=False,
         )
 
-        # 2. Doctor credentials (strictly owned by a single hospital)
-        conn.execute(
-            """
-            INSERT INTO doctors (
-                id, medical_license_number, qualification, experience_years, bio,
-                consultation_fee, is_verified, created_at, hospital_id
-            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-            """,
-            (doc_id, req.medical_license_number, req.qualification, req.experience_years, req.bio, req.consultation_fee, now_iso, req.hospital_id)
+    # Reject duplicate email across entire platform with generic error (prevents enumeration)
+    all_users = catalyst_store.list_all("users")
+    if any((u.get("email") or "").strip().lower() == normalized_email for u in all_users):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This email cannot be used.",
         )
 
-        # 3. Role
-        conn.execute(
-            """
-            INSERT INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at)
-            VALUES (?, ?, 'doctor', ?, ?, ?)
-            """,
-            (f"ur-{secrets.token_hex(4)}", doc_id, req.hospital_id, req.branch_id, now_iso)
+    # Check license uniqueness
+    clean_license = req.medical_license_number.strip()
+    all_doctors = catalyst_store.list_all("doctors")
+    if any((d.get("medical_license_number") or "").strip().lower() == clean_license.lower() for d in all_doctors):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Medical license '{clean_license}' is already registered.",
         )
 
-        # 4. Specialities (strictly validated hospital_specialities IDs)
-        if validated_spec_ids:
-            for spec_id in validated_spec_ids:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO doctor_specialities (id, doctor_id, speciality_id, hospital_id, is_primary, is_active)
-                    VALUES (?, ?, ?, ?, ?, 1)
-                    """,
-                    (
-                        f"ds-{secrets.token_hex(4)}",
-                        doc_id,
-                        spec_id,
-                        req.hospital_id,
-                        1 if spec_id == primary_spec_id else 0,
-                    ),
-                )
-
-        # 5. Hospital Doctor Slug
-        counter = 1
-        cand_slug = raw_slug
-        while True:
-            coll = conn.execute(
-                "SELECT 1 FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-                (req.hospital_id, cand_slug)
-            ).fetchone()
-            if not coll:
-                break
-            cand_slug = f"{raw_slug}-{counter}"
-            counter += 1
-        final_doc_slug = cand_slug
-
-        conn.execute(
-            """
-            INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (f"hds-{secrets.token_hex(4)}", req.hospital_id, doc_id, final_doc_slug, now_iso)
-        )
-
-        # 6. Branch Assignment if branch_id provided
-        if req.branch_id:
-            bd_row = conn.execute(
-                "SELECT id FROM branch_departments WHERE branch_id = ? AND is_active = 1 LIMIT 1",
-                (req.branch_id,),
-            ).fetchone()
-            if bd_row:
-                bd_id = bd_row["id"]
-            else:
-                dept_row = conn.execute(
-                    "SELECT id FROM departments WHERE hospital_id = ? AND is_active = 1 LIMIT 1",
-                    (req.hospital_id,),
-                ).fetchone()
-                if not dept_row:
-                    dept_id = f"dept-{secrets.token_hex(4)}"
-                    conn.execute(
-                        "INSERT INTO departments (id, name, code, description, is_active, hospital_id) VALUES (?, ?, ?, ?, 1, ?)",
-                        (dept_id, f"{hosp['name']} General OPD", f"GEN-{secrets.token_hex(3).upper()}", "General clinical department", req.hospital_id),
-                    )
-                else:
-                    dept_id = dept_row["id"]
-
-                bd_id = f"bd-{req.branch_id}-{secrets.token_hex(3)}"
-                conn.execute(
-                    "INSERT INTO branch_departments (id, branch_id, department_id, floor_location, is_active) VALUES (?, ?, ?, 'Floor 1', 1)",
-                    (bd_id, req.branch_id, dept_id),
-                )
-
-            assign_id = f"assign-{secrets.token_hex(4)}"
-            today_str = datetime.now().strftime("%Y-%m-%d")
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id,
-                    consultation_fee, consultation_mode, start_date, is_active, created_at
-                ) VALUES (?, ?, ?, ?, ?, 'both', ?, 1, ?)
-                """,
-                (assign_id, doc_id, bd_id, primary_spec_id, req.consultation_fee, today_str, now_iso)
-            )
-
-        # Generate 24h one-time set-password token
-        set_pwd_token = f"set_{secrets.token_urlsafe(32)}"
-        token_id = f"tok-{secrets.token_hex(6)}"
-        expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
-        conn.execute(
-            """
-            INSERT INTO password_reset_tokens (id, user_id, token, token_type, expires_at, created_at)
-            VALUES (?, ?, ?, 'set_password', ?, ?)
-            """,
-            (token_id, doc_id, set_pwd_token, expires_at, now_iso)
-        )
-
-        return {
-            "success": True,
-            "doctor": {
+    # 1. User profile (`users` table in Catalyst Data Store)
+    clean_avatar = req.avatar_url.strip() if req.avatar_url and req.avatar_url.strip() else None
+    try:
+        catalyst_store.insert(
+            "users",
+            {
                 "id": doc_id,
-                "name": full_name,
-                "email": req.email,
-                "slug": final_doc_slug,
-                "medical_license_number": req.medical_license_number,
-                "qualification": req.qualification,
-                "experience_years": req.experience_years,
-                "consultation_fee": req.consultation_fee
+                "role_id": "doctor",
+                "name": full_name or normalized_email,
+                "first_name": req.first_name.strip(),
+                "last_name": req.last_name.strip(),
+                "email": normalized_email,
+                "phone": req.phone.strip() if req.phone else None,
+                "avatar_url": clean_avatar,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
             },
-            "set_password_token": set_pwd_token,
-            "set_password_link": f"/set-password?token={set_pwd_token}",
-            "expires_at": expires_at
-        }
+        )
+    except CatalystDuplicateError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This email cannot be used.",
+        )
+
+    # 2. Doctor credentials (strictly owned by a single hospital)
+    try:
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": doc_id,
+                "user_id": doc_id,
+                "hospital_id": req.hospital_id,
+                "speciality_id": primary_spec_id or "unassigned",
+                "medical_license_number": clean_license,
+                "qualification": req.qualification.strip(),
+                "experience": req.experience_years,
+                "experience_years": req.experience_years,
+                "bio": req.bio.strip() if req.bio else None,
+                "consultation_fee": req.consultation_fee,
+                "follow_up_days": req.follow_up_days,
+                "follow_up_fee": req.follow_up_fee,
+                "avatar_url": clean_avatar,
+                "status": "active",
+                "is_verified": True,
+                "registration_verified": False,
+                "show_social_public": False,
+                "created_at": now_iso,
+            },
+        )
+    except CatalystDuplicateError:
+        catalyst_store.delete_by_id("users", doc_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Medical license '{clean_license}' is already registered.",
+        )
+
+    # 3. Role (`role_id='doctor'`, scoped to `hospital_id`)
+    first_branch_id = target_branch_ids[0] if target_branch_ids else None
+    catalyst_store.insert(
+        "user_roles",
+        {
+            "id": f"ur-{secrets.token_hex(4)}",
+            "user_id": doc_id,
+            "role_id": "doctor",
+            "hospital_id": req.hospital_id,
+            "branch_id": first_branch_id,
+            "composite_key": f"{doc_id}_doctor_{req.hospital_id}_{first_branch_id or 'all'}",
+            "granted_at": now_iso,
+        },
+    )
+
+    # 4. Hospital Doctor Slug
+    existing_slugs = {
+        (s.get("slug") or "").strip().lower()
+        for s in catalyst_store.select("hospital_doctor_slugs", where={"hospital_id": req.hospital_id})
+    }
+    counter = 1
+    cand_slug = raw_slug
+    while cand_slug.lower() in existing_slugs:
+        cand_slug = f"{raw_slug}-{counter}"
+        counter += 1
+    final_doc_slug = cand_slug
+
+    catalyst_store.insert(
+        "hospital_doctor_slugs",
+        {
+            "id": f"hds-{secrets.token_hex(4)}",
+            "hospital_id": req.hospital_id,
+            "doctor_id": doc_id,
+            "slug": final_doc_slug,
+            "composite_key": f"{req.hospital_id}_{final_doc_slug.lower()}",
+            "created_at": now_iso,
+        },
+    )
+
+    # 5. Branch Assignment(s) if provided
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    for bid in target_branch_ids:
+        bd_id = _ensure_branch_department_id(req.hospital_id, bid, hosp.get("name") or "Hospital")
+        assign_id = f"assign-{secrets.token_hex(4)}"
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": assign_id,
+                "doctor_id": doc_id,
+                "branch_department_id": bd_id,
+                "branch_id": bid,
+                "speciality_id": primary_spec_id,
+                "consultation_fee": req.consultation_fee,
+                "follow_up_days": req.follow_up_days,
+                "follow_up_fee": req.follow_up_fee,
+                "consultation_mode": "both",
+                "start_date": today_str,
+                "status": "active",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+
+    # 6. Specialities (via two-way sync helper so doctor_specialities & assignments stay aligned)
+    if validated_spec_ids and primary_spec_id:
+        sync_doctor_specialities_from_doctor(
+            None, doc_id, req.hospital_id, validated_spec_ids, primary_spec_id
+        )
+
+    # 7. Generate 24h one-time set-password token
+    set_pwd_token = f"set_{secrets.token_urlsafe(32)}"
+    token_id = f"tok-{secrets.token_hex(6)}"
+    expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+    catalyst_store.insert(
+        "password_reset_tokens",
+        {
+            "id": token_id,
+            "user_id": doc_id,
+            "token": set_pwd_token,
+            "token_type": "set_password",
+            "expires_at": expires_at,
+            "created_at": now_iso,
+        },
+    )
+
+    _write_audit_log(
+        user.user_id,
+        "create",
+        "doctor",
+        doc_id,
+        old_values=None,
+        new_values={
+            "hospital_id": req.hospital_id,
+            "email": normalized_email,
+            "slug": final_doc_slug,
+            "branch_ids": target_branch_ids,
+            "speciality_ids": validated_spec_ids,
+        },
+    )
+
+    return {
+        "success": True,
+        "doctor": {
+            "id": doc_id,
+            "name": full_name,
+            "email": normalized_email,
+            "slug": final_doc_slug,
+            "medical_license_number": clean_license,
+            "qualification": req.qualification.strip(),
+            "experience_years": req.experience_years,
+            "consultation_fee": req.consultation_fee,
+        },
+        "set_password_token": set_pwd_token,
+        "set_password_link": f"/set-password?token={set_pwd_token}",
+        "expires_at": expires_at,
+    }
 
 
 class UpdateDoctorRequest(BaseModel):
@@ -786,6 +1162,9 @@ class UpdateDoctorRequest(BaseModel):
     experience_years: Optional[int] = Field(None, ge=0, le=80)
     bio: Optional[str] = None
     consultation_fee: Optional[float] = Field(None, ge=0)
+    follow_up_days: Optional[int] = Field(None, ge=0, le=365)
+    follow_up_fee: Optional[float] = Field(None, ge=0)
+    follow_up_policy: Optional[Dict[str, Any]] = None
     medical_license_number: Optional[str] = None
     primary_speciality_id: Optional[str] = None
     speciality_ids: Optional[List[str]] = None
@@ -800,251 +1179,356 @@ def update_doctor_profile(
     user: UserContext = Depends(require_any_role),
 ):
     """
-    Updates a doctor's SQLite profile/clinical attributes, specialities, and branch assignments.
+    Updates a doctor's profile/clinical attributes, avatar, fees, follow-up rules,
+    specialities (Rule 2 + Rule 7 two-way sync), and multi-branch assignments
+    (blocking removal of a branch with future booked appointments with 409).
     Default-deny RBAC: super_admin, affiliated hospital_admin, or the doctor themselves.
     """
-    with get_db(immediate=True) as conn:
-        doc = conn.execute("SELECT * FROM doctors WHERE id = ?", (id,)).fetchone()
-        if not doc:
-            raise HTTPException(status_code=404, detail="Doctor not found.")
+    doc = catalyst_store.find_one("doctors", id=id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+    user_row = catalyst_store.find_one("users", id=id)
 
-        doc_hosp_ids = _get_doctor_hospital_ids(conn, id)
+    doc_hosp_ids = _get_doctor_hospital_ids(id)
 
-        target_hospital_id: Optional[str] = req.hospital_id
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if not user.hospital_ids:
-                    raise HTTPException(status_code=403, detail="Forbidden: No hospital scope assigned.")
-                allowed = doc_hosp_ids & user.hospital_ids
-                if not allowed:
-                    raise HTTPException(status_code=403, detail="Forbidden: Doctor does not belong to your hospital.")
-                if target_hospital_id and target_hospital_id not in user.hospital_ids:
-                    raise HTTPException(status_code=403, detail="Forbidden: Cannot manage doctor for another hospital.")
-                target_hospital_id = target_hospital_id or next(iter(allowed))
-            elif user.is_doctor:
-                if user.user_id != id:
-                    raise HTTPException(status_code=403, detail="Forbidden: Cannot edit another doctor's profile.")
-                if req.branch_ids is not None:
-                    raise HTTPException(status_code=403, detail="Forbidden: Only administrators can modify branch assignments.")
-                if not target_hospital_id and len(doc_hosp_ids) == 1:
-                    target_hospital_id = next(iter(doc_hosp_ids))
-            else:
-                raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
+    target_hospital_id: Optional[str] = req.hospital_id
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not user.hospital_ids:
+                raise HTTPException(status_code=403, detail="Forbidden: No hospital scope assigned.")
+            allowed = doc_hosp_ids & user.hospital_ids
+            if not allowed:
+                raise HTTPException(status_code=403, detail="Forbidden: Doctor does not belong to your hospital.")
+            if target_hospital_id and target_hospital_id not in user.hospital_ids:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot manage doctor for another hospital.")
+            target_hospital_id = target_hospital_id or next(iter(sorted(allowed)))
+        elif user.is_doctor:
+            if user.user_id != id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot edit another doctor's profile.")
+            if req.branch_ids is not None:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Forbidden: Only administrators can modify branch assignments.",
+                )
+            if not target_hospital_id and len(doc_hosp_ids) == 1:
+                target_hospital_id = next(iter(doc_hosp_ids))
         else:
-            if not target_hospital_id and doc_hosp_ids:
-                target_hospital_id = next(iter(sorted(doc_hosp_ids)))
+            raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
+    else:
+        if not target_hospital_id and doc_hosp_ids:
+            target_hospital_id = next(iter(sorted(doc_hosp_ids)))
 
-        if target_hospital_id and doc_hosp_ids and target_hospital_id not in doc_hosp_ids:
+    if target_hospital_id and doc_hosp_ids and target_hospital_id not in doc_hosp_ids:
+        raise HTTPException(
+            status_code=409,
+            detail="A doctor can belong to only one hospital and cannot be reassigned or added to another hospital.",
+        )
+
+    old_snapshot = {
+        "first_name": user_row.get("first_name") if user_row else None,
+        "last_name": user_row.get("last_name") if user_row else None,
+        "phone": user_row.get("phone") if user_row else None,
+        "avatar_url": user_row.get("avatar_url") if user_row else doc.get("avatar_url"),
+        "qualification": doc.get("qualification"),
+        "experience_years": doc.get("experience_years"),
+        "consultation_fee": doc.get("consultation_fee"),
+        "follow_up_days": doc.get("follow_up_days"),
+        "follow_up_fee": doc.get("follow_up_fee"),
+    }
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    profile_updates: Dict[str, Any] = {}
+    if req.first_name is not None:
+        profile_updates["first_name"] = req.first_name.strip()
+    if req.last_name is not None:
+        profile_updates["last_name"] = req.last_name.strip()
+    if req.phone is not None:
+        profile_updates["phone"] = req.phone.strip()
+    clean_avatar_provided = req.avatar_url is not None
+    clean_avatar_val = (req.avatar_url.strip() or None) if clean_avatar_provided else None
+    if clean_avatar_provided:
+        profile_updates["avatar_url"] = clean_avatar_val
+
+    if profile_updates and user_row:
+        new_first = profile_updates.get("first_name", user_row.get("first_name") or "")
+        new_last = profile_updates.get("last_name", user_row.get("last_name") or "")
+        combined_name = f"{new_first} {new_last}".strip()
+        if combined_name:
+            profile_updates["name"] = combined_name
+        profile_updates["updated_at"] = now_iso
+        catalyst_store.update_by_rowid("users", str(user_row["ROWID"]), profile_updates)
+
+    doc_updates: Dict[str, Any] = {}
+    if req.qualification is not None:
+        doc_updates["qualification"] = req.qualification.strip()
+    if req.experience_years is not None:
+        doc_updates["experience_years"] = req.experience_years
+        doc_updates["experience"] = req.experience_years
+    if req.bio is not None:
+        doc_updates["bio"] = req.bio.strip()
+    if req.consultation_fee is not None:
+        doc_updates["consultation_fee"] = req.consultation_fee
+    if req.follow_up_days is not None:
+        doc_updates["follow_up_days"] = req.follow_up_days
+    if req.follow_up_fee is not None:
+        doc_updates["follow_up_fee"] = req.follow_up_fee
+    if req.follow_up_policy is not None:
+        doc_updates["follow_up_policy"] = json.dumps(req.follow_up_policy)
+    if req.medical_license_number is not None:
+        doc_updates["medical_license_number"] = req.medical_license_number.strip()
+    if clean_avatar_provided:
+        doc_updates["avatar_url"] = clean_avatar_val
+
+    if doc_updates:
+        try:
+            catalyst_store.update_by_rowid("doctors", str(doc["ROWID"]), doc_updates)
+        except CatalystDuplicateError:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Medical license '{req.medical_license_number}' is already registered.",
+            )
+
+    # Sync fee / follow-up rule changes onto active assignments in doctor's hospital
+    fee_follow_updates: Dict[str, Any] = {}
+    if req.consultation_fee is not None:
+        fee_follow_updates["consultation_fee"] = req.consultation_fee
+    if req.follow_up_days is not None:
+        fee_follow_updates["follow_up_days"] = req.follow_up_days
+    if req.follow_up_fee is not None:
+        fee_follow_updates["follow_up_fee"] = req.follow_up_fee
+    if fee_follow_updates:
+        for da in catalyst_store.select("doctor_assignments", where={"doctor_id": id, "is_active": True}):
+            catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), fee_follow_updates)
+
+    # Multi-speciality update (Rule 2 + Rule 7)
+    resolved_primary_spec_id: Optional[str] = None
+    if req.speciality_ids is not None or req.primary_speciality_id is not None:
+        if not target_hospital_id:
+            raise HTTPException(
+                status_code=422,
+                detail="Cannot assign specialities: doctor is not affiliated with a hospital.",
+            )
+
+        if req.speciality_ids is None and req.primary_speciality_id is not None:
+            existing_active = [
+                ds["speciality_id"]
+                for ds in catalyst_store.select("doctor_specialities", where={"doctor_id": id, "is_active": True})
+                if ds.get("hospital_id") in (target_hospital_id, None, "") and ds.get("speciality_id")
+            ]
+            spec_ids_input = list(dict.fromkeys([req.primary_speciality_id, *existing_active]))
+            resolved_spec_ids, resolved_primary_spec_id = validate_doctor_specialities_for_hospital(
+                None,
+                target_hospital_id,
+                spec_ids_input,
+                req.primary_speciality_id,
+                allow_empty=False,
+            )
+        else:
+            resolved_spec_ids, resolved_primary_spec_id = validate_doctor_specialities_for_hospital(
+                None,
+                target_hospital_id,
+                req.speciality_ids,
+                req.primary_speciality_id,
+                allow_empty=False,
+            )
+
+        if resolved_primary_spec_id:
+            sync_doctor_specialities_from_doctor(
+                None, id, target_hospital_id, resolved_spec_ids, resolved_primary_spec_id
+            )
+
+    # Multi-branch assignment sync within target_hospital_id
+    if req.branch_ids is not None:
+        branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
+        if not branch_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="Doctor must be assigned to at least one hospital branch.",
+            )
+
+        all_branches = catalyst_store.list_all("branches")
+        branch_map = {b["id"]: b for b in all_branches}
+        b_rows = [
+            branch_map[bid]
+            for bid in branch_ids
+            if bid in branch_map and bool(branch_map[bid].get("is_active", True))
+        ]
+        if len(b_rows) != len(branch_ids):
+            raise HTTPException(
+                status_code=422,
+                detail="One or more selected branches do not exist or are inactive.",
+            )
+
+        branch_hosp_ids = {b["hospital_id"] for b in b_rows}
+        if not user.is_super_admin and not branch_hosp_ids.issubset(user.hospital_ids):
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: Cannot assign doctor to another hospital's branch.",
+            )
+
+        if doc_hosp_ids and not branch_hosp_ids.issubset(doc_hosp_ids):
             raise HTTPException(
                 status_code=409,
-                detail="A doctor can belong to only one hospital and cannot be reassigned or added to another hospital.",
+                detail="A doctor can belong to only one hospital and cannot be assigned to branches of another hospital.",
             )
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-        profile_updates: Dict[str, Any] = {}
-        if req.first_name is not None:
-            profile_updates["first_name"] = req.first_name.strip()
-        if req.last_name is not None:
-            profile_updates["last_name"] = req.last_name.strip()
-        if req.phone is not None:
-            profile_updates["phone"] = req.phone.strip()
-        if req.avatar_url is not None:
-            profile_updates["avatar_url"] = req.avatar_url.strip() or None
-        if profile_updates:
-            profile_updates["updated_at"] = now_iso
-            set_p = ", ".join(f"{k} = ?" for k in profile_updates)
-            conn.execute(f"UPDATE profiles SET {set_p} WHERE id = ?", list(profile_updates.values()) + [id])
+        scoped_hosp_id = target_hospital_id or next(iter(branch_hosp_ids))
+        if len(branch_hosp_ids) > 1 or scoped_hosp_id not in branch_hosp_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="All selected branches must belong to the same hospital.",
+            )
 
-        doc_updates: Dict[str, Any] = {}
-        if req.qualification is not None:
-            doc_updates["qualification"] = req.qualification.strip()
-        if req.experience_years is not None:
-            doc_updates["experience_years"] = req.experience_years
-        if req.bio is not None:
-            doc_updates["bio"] = req.bio.strip()
-        if req.consultation_fee is not None:
-            doc_updates["consultation_fee"] = req.consultation_fee
-        if req.medical_license_number is not None:
-            doc_updates["medical_license_number"] = req.medical_license_number.strip()
-        if doc_updates:
-            set_d = ", ".join(f"{k} = ?" for k in doc_updates)
-            conn.execute(f"UPDATE doctors SET {set_d} WHERE id = ?", list(doc_updates.values()) + [id])
+        if not doc.get("hospital_id"):
+            catalyst_store.update_by_rowid("doctors", str(doc["ROWID"]), {"hospital_id": scoped_hosp_id})
 
-        # Multi-speciality update (Rule 2: all specialities must belong to doctor's own hospital; primary must be selected)
-        resolved_primary_spec_id: Optional[str] = None
-        if req.speciality_ids is not None or req.primary_speciality_id is not None:
-            if not target_hospital_id:
+        # Determine fallback speciality if none passed in this call
+        if not resolved_primary_spec_id:
+            active_ds = [
+                ds
+                for ds in catalyst_store.select("doctor_specialities", where={"doctor_id": id, "is_active": True})
+                if ds.get("hospital_id") in (scoped_hosp_id, None, "") and ds.get("speciality_id")
+            ]
+            active_ds.sort(key=lambda r: (0 if r.get("is_primary") else 1, str(r.get("id") or "")))
+            if active_ds:
+                resolved_primary_spec_id = active_ds[0]["speciality_id"]
+
+        # Map existing assignments for this doctor within scoped_hosp_id
+        bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
+        hosp_branch_ids = {b["id"] for b in all_branches if b.get("hospital_id") == scoped_hosp_id}
+        existing_assigns = []
+        for da in catalyst_store.select("doctor_assignments", where={"doctor_id": id}):
+            bd = bd_by_id.get(da.get("branch_department_id") or "")
+            bid = (bd.get("branch_id") if bd else None) or da.get("branch_id")
+            if bid in hosp_branch_ids:
+                existing_assigns.append((da, bid))
+                if not resolved_primary_spec_id and da.get("speciality_id"):
+                    resolved_primary_spec_id = da["speciality_id"]
+
+        # Guard: block removing any branch that has future booked appointments (HTTP 409)
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        removed_assign_ids: Set[str] = set()
+        removed_branch_ids: Set[str] = set()
+        for ea, bid in existing_assigns:
+            if bool(ea.get("is_active", True)) and bid not in branch_ids:
+                removed_assign_ids.add(ea["id"])
+                removed_branch_ids.add(bid)
+
+        if removed_branch_ids:
+            doc_appts = catalyst_store.select("appointments", where={"doctor_id": id, "hospital_id": scoped_hosp_id})
+            blocking_appts = [
+                a
+                for a in doc_appts
+                if str(a.get("appointment_date") or "") >= today_str
+                and (a.get("status") or "").lower() in ACTIVE_FUTURE_BOOKING_STATUSES
+                and (
+                    a.get("branch_id") in removed_branch_ids
+                    or a.get("doctor_assignment_id") in removed_assign_ids
+                )
+            ]
+            if blocking_appts:
+                blocked_names = sorted(
+                    {
+                        (branch_map.get(a.get("branch_id") or "") or {}).get("name")
+                        or (branch_map.get(a.get("branch_id") or "") or {}).get("branch_name")
+                        or a.get("branch_id")
+                        or "branch"
+                        for a in blocking_appts
+                    }
+                )
                 raise HTTPException(
-                    status_code=422,
-                    detail="Cannot assign specialities: doctor is not affiliated with a hospital.",
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "BRANCH_HAS_FUTURE_APPOINTMENTS",
+                        "message": (
+                            f"Cannot remove branch assignment ({', '.join(blocked_names)}): "
+                            f"{len(blocking_appts)} future booked appointment(s) exist for this doctor at that branch."
+                        ),
+                        "future_appointments_count": len(blocking_appts),
+                        "blocked_branches": blocked_names,
+                    },
                 )
 
-            if req.speciality_ids is None and req.primary_speciality_id is not None:
-                # Updating primary only: preserve existing active hospital specialities + validate new primary
-                existing_active = [
-                    r["speciality_id"]
-                    for r in conn.execute(
-                        """
-                        SELECT speciality_id FROM doctor_specialities
-                        WHERE doctor_id = ? AND is_active = 1 AND (hospital_id = ? OR hospital_id IS NULL)
-                        """,
-                        (id, target_hospital_id),
-                    ).fetchall()
-                ]
-                spec_ids_input = list(dict.fromkeys([req.primary_speciality_id, *existing_active]))
-                resolved_spec_ids, resolved_primary_spec_id = validate_doctor_specialities_for_hospital(
-                    conn,
-                    target_hospital_id,
-                    spec_ids_input,
-                    req.primary_speciality_id,
-                    allow_empty=False,
-                )
+        assign_by_branch: Dict[str, Dict[str, Any]] = {}
+        for ea, bid in existing_assigns:
+            if bid not in assign_by_branch:
+                assign_by_branch[bid] = ea
+            if bid in branch_ids:
+                upd: Dict[str, Any] = {"is_active": True, "status": "active", "branch_id": bid}
+                if resolved_primary_spec_id:
+                    upd["speciality_id"] = resolved_primary_spec_id
+                catalyst_store.update_by_rowid("doctor_assignments", str(ea["ROWID"]), upd)
             else:
-                resolved_spec_ids, resolved_primary_spec_id = validate_doctor_specialities_for_hospital(
-                    conn,
-                    target_hospital_id,
-                    req.speciality_ids,
-                    req.primary_speciality_id,
-                    allow_empty=False,
+                catalyst_store.update_by_rowid(
+                    "doctor_assignments",
+                    str(ea["ROWID"]),
+                    {"is_active": False, "status": "inactive"},
                 )
 
-            sync_doctor_specialities_from_doctor(
-                conn, id, target_hospital_id, resolved_spec_ids, resolved_primary_spec_id
+        base_fee = req.consultation_fee if req.consultation_fee is not None else float(doc.get("consultation_fee") or 900.0)
+        eff_follow_days = req.follow_up_days if req.follow_up_days is not None else doc.get("follow_up_days")
+        eff_follow_fee = req.follow_up_fee if req.follow_up_fee is not None else doc.get("follow_up_fee")
+        hosp_row = catalyst_store.find_one("hospitals", id=scoped_hosp_id)
+        hosp_dept_base = ((hosp_row.get("name") if hosp_row else None) or "Hospital").strip()
+
+        for bid in branch_ids:
+            if bid in assign_by_branch:
+                continue
+            bd_id = _ensure_branch_department_id(scoped_hosp_id, bid, hosp_dept_base)
+            new_da_id = f"da-{secrets.token_hex(5)}"
+            catalyst_store.insert(
+                "doctor_assignments",
+                {
+                    "id": new_da_id,
+                    "doctor_id": id,
+                    "branch_department_id": bd_id,
+                    "branch_id": bid,
+                    "speciality_id": resolved_primary_spec_id,
+                    "consultation_fee": base_fee,
+                    "follow_up_days": eff_follow_days,
+                    "follow_up_fee": eff_follow_fee,
+                    "consultation_mode": "in_person",
+                    "start_date": today_str,
+                    "status": "active",
+                    "is_active": True,
+                    "created_at": now_iso,
+                },
             )
 
-        # Multi-branch assignment sync within target_hospital_id
-        if req.branch_ids is not None:
-            branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
-            if not branch_ids:
-                raise HTTPException(status_code=422, detail="Doctor must be assigned to at least one hospital branch.")
-
-            placeholders_b = ",".join("?" for _ in branch_ids)
-            b_rows = conn.execute(
-                f"SELECT id, hospital_id, name FROM branches WHERE id IN ({placeholders_b}) AND is_active = 1",
-                branch_ids,
-            ).fetchall()
-            if len(b_rows) != len(branch_ids):
-                raise HTTPException(status_code=422, detail="One or more selected branches do not exist or are inactive.")
-
-            branch_hosp_ids = {b["hospital_id"] for b in b_rows}
-            if not user.is_super_admin and not branch_hosp_ids.issubset(user.hospital_ids):
-                raise HTTPException(status_code=403, detail="Forbidden: Cannot assign doctor to another hospital's branch.")
-
-            if doc_hosp_ids and not branch_hosp_ids.issubset(doc_hosp_ids):
-                raise HTTPException(
-                    status_code=409,
-                    detail="A doctor can belong to only one hospital and cannot be assigned to branches of another hospital.",
+        # Ensure doctor user_role row exists for this hospital
+        existing_role = catalyst_store.find_one(
+            "user_roles", user_id=id, role_id="doctor", hospital_id=scoped_hosp_id
+        )
+        if not existing_role:
+            try:
+                catalyst_store.insert(
+                    "user_roles",
+                    {
+                        "id": f"ur-doc-{id}-{scoped_hosp_id}",
+                        "user_id": id,
+                        "role_id": "doctor",
+                        "hospital_id": scoped_hosp_id,
+                        "branch_id": branch_ids[0],
+                        "composite_key": f"{id}_doctor_{scoped_hosp_id}_{branch_ids[0]}",
+                        "granted_at": now_iso,
+                    },
                 )
+            except CatalystDuplicateError:
+                pass
 
-            scoped_hosp_id = target_hospital_id or next(iter(branch_hosp_ids))
-            if len(branch_hosp_ids) > 1 or scoped_hosp_id not in branch_hosp_ids:
-                raise HTTPException(status_code=400, detail="All selected branches must belong to the same hospital.")
+    _write_audit_log(
+        user.user_id,
+        "update",
+        "doctor",
+        id,
+        old_values=old_snapshot,
+        new_values={
+            **profile_updates,
+            **doc_updates,
+            "speciality_ids": req.speciality_ids,
+            "primary_speciality_id": resolved_primary_spec_id,
+            "branch_ids": req.branch_ids,
+        },
+    )
 
-            if "hospital_id" in doc.keys() and not doc["hospital_id"]:
-                conn.execute("UPDATE doctors SET hospital_id = ? WHERE id = ?", (scoped_hosp_id, id))
-
-            # Determine fallback speciality if none passed in this call
-            if not resolved_primary_spec_id:
-                existing_spec = conn.execute(
-                    """
-                    SELECT COALESCE(
-                        (SELECT speciality_id FROM doctor_specialities WHERE doctor_id = ? AND is_active = 1 ORDER BY is_primary DESC LIMIT 1),
-                        (SELECT da.speciality_id FROM doctor_assignments da
-                         JOIN branch_departments bd ON da.branch_department_id = bd.id
-                         JOIN branches b ON bd.branch_id = b.id
-                         WHERE da.doctor_id = ? AND b.hospital_id = ? AND da.speciality_id IS NOT NULL LIMIT 1)
-                    ) AS sid
-                    """,
-                    (id, id, scoped_hosp_id),
-                ).fetchone()
-                resolved_primary_spec_id = existing_spec["sid"] if existing_spec else None
-
-            # Existing assignments for this doctor within scoped_hosp_id
-            existing_assigns = conn.execute(
-                """
-                SELECT da.id, bd.branch_id, da.is_active
-                FROM doctor_assignments da
-                JOIN branch_departments bd ON da.branch_department_id = bd.id
-                JOIN branches b ON bd.branch_id = b.id
-                WHERE da.doctor_id = ? AND b.hospital_id = ?
-                """,
-                (id, scoped_hosp_id),
-            ).fetchall()
-
-            assign_by_branch: Dict[str, str] = {}
-            for ea in existing_assigns:
-                bid = ea["branch_id"]
-                if bid not in assign_by_branch:
-                    assign_by_branch[bid] = ea["id"]
-                if bid in branch_ids:
-                    conn.execute("UPDATE doctor_assignments SET is_active = 1 WHERE id = ?", (ea["id"],))
-                else:
-                    conn.execute("UPDATE doctor_assignments SET is_active = 0 WHERE id = ?", (ea["id"],))
-
-            today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            base_fee = req.consultation_fee if req.consultation_fee is not None else float(doc["consultation_fee"] or 900.0)
-            hosp_row = conn.execute("SELECT name, slug FROM hospitals WHERE id = ?", (scoped_hosp_id,)).fetchone()
-            hosp_dept_base = (hosp_row["name"] if hosp_row else "Hospital").strip()
-
-            for bid in branch_ids:
-                if bid in assign_by_branch:
-                    if resolved_primary_spec_id:
-                        conn.execute(
-                            "UPDATE doctor_assignments SET speciality_id = ? WHERE id = ?",
-                            (resolved_primary_spec_id, assign_by_branch[bid]),
-                        )
-                    continue
-
-                # Ensure branch_department exists for bid
-                bd_row = conn.execute(
-                    "SELECT id FROM branch_departments WHERE branch_id = ? AND is_active = 1 LIMIT 1",
-                    (bid,),
-                ).fetchone()
-                if bd_row:
-                    bd_id = bd_row["id"]
-                else:
-                    dept_row = conn.execute(
-                        "SELECT id FROM departments WHERE hospital_id = ? AND is_active = 1 LIMIT 1",
-                        (scoped_hosp_id,),
-                    ).fetchone()
-                    if dept_row:
-                        dept_id = dept_row["id"]
-                    else:
-                        dept_id = f"dept-{secrets.token_hex(4)}"
-                        dept_name = f"{hosp_dept_base} General OPD"
-                        dept_code = f"DEPT-{secrets.token_hex(3).upper()}"
-                        conn.execute(
-                            "INSERT INTO departments (id, name, code, description, is_active, hospital_id) VALUES (?, ?, ?, ?, 1, ?)",
-                            (dept_id, dept_name, dept_code, "Outpatient Clinical Services", scoped_hosp_id),
-                        )
-                    bd_id = f"bd-{bid}-{secrets.token_hex(3)}"
-                    conn.execute(
-                        "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES (?, ?, ?, 1)",
-                        (bd_id, bid, dept_id),
-                    )
-
-                new_da_id = f"da-{secrets.token_hex(5)}"
-                conn.execute(
-                    """
-                    INSERT INTO doctor_assignments (
-                        id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                        consultation_mode, start_date, is_active, created_at
-                    ) VALUES (?, ?, ?, ?, ?, 'in_person', ?, 1, ?)
-                    """,
-                    (new_da_id, id, bd_id, resolved_primary_spec_id, base_fee, today_str, now_iso),
-                )
-
-            # Ensure doctor user_role row exists for this hospital
-            has_role = conn.execute(
-                "SELECT 1 FROM user_roles WHERE user_id = ? AND role_id = 'doctor' AND hospital_id = ?",
-                (id, scoped_hosp_id),
-            ).fetchone()
-            if not has_role:
-                conn.execute(
-                    "INSERT OR IGNORE INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at) VALUES (?, ?, 'doctor', ?, ?, ?)",
-                    (f"ur-doc-{id}-{scoped_hosp_id}", id, scoped_hosp_id, branch_ids[0], now_iso),
-                )
-
-        return {"success": True, "message": "Doctor profile updated successfully.", "doctor_id": id}
-
-
+    return {"success": True, "message": "Doctor profile updated successfully.", "doctor_id": id}

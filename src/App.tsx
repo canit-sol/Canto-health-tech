@@ -1,5 +1,4 @@
-import React, { useState, useEffect } from 'react';
-import { cantoDB, subscribeToDatabase } from './lib/supabaseClient';
+import React from 'react';
 import { ToastProvider } from './components/common/Toast';
 import { RouterProvider, useRouter } from './lib/router';
 import { PrivacyPolicyPage } from './components/public/PrivacyPolicyPage';
@@ -10,6 +9,7 @@ import { HospitalAdminLogin } from './components/hospital-admin/HospitalAdminLog
 import { HospitalAdminSetupPassword } from './components/hospital-admin/HospitalAdminSetupPassword';
 import { HospitalAdminDashboard } from './components/hospital-admin/HospitalAdminDashboard';
 import { CommonLoginPage } from './components/auth/CommonLoginPage';
+import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { HospitalPatientFlow } from './components/patient-flow/HospitalPatientFlow';
 import { HospitalPublicLanding } from './components/patient-flow/HospitalPublicLanding';
 import { PatientNotFound404 } from './components/patient-flow/PatientNotFound404';
@@ -19,23 +19,6 @@ import { DesignSystemShowcase } from './components/design-system';
 
 export const AppContent: React.FC = () => {
   const { pathname, route, params, navigate } = useRouter();
-
-  const [hospitals, setHospitals] = useState(cantoDB.getHospitals());
-  const [branches, setBranches] = useState(cantoDB.getBranches());
-  const [doctors, setDoctors] = useState(cantoDB.getDoctors());
-  const [appointments, setAppointments] = useState(cantoDB.getAppointments());
-  const [notifications, setNotifications] = useState(cantoDB.getWhatsAppNotifications());
-
-  useEffect(() => {
-    const unsubscribe = subscribeToDatabase(() => {
-      setHospitals([...cantoDB.getHospitals()]);
-      setBranches([...cantoDB.getBranches()]);
-      setDoctors([...cantoDB.getDoctors()]);
-      setAppointments([...cantoDB.getAppointments()]);
-      setNotifications([...cantoDB.getWhatsAppNotifications()]);
-    });
-    return unsubscribe;
-  }, []);
 
   if (route === 'design-system') {
     return <DesignSystemShowcase />;
@@ -49,6 +32,14 @@ export const AppContent: React.FC = () => {
     return <CommonLoginPage />;
   }
 
+  if (route === 'forgot-password') {
+    return <CommonLoginPage initialForgotView />;
+  }
+
+  if (route === 'reset-password') {
+    return <ResetPasswordPage />;
+  }
+
   if (route === 'doctor-dashboard') {
     return <DoctorWorkspace />;
   }
@@ -60,11 +51,6 @@ export const AppContent: React.FC = () => {
   if (route === 'developer-admin') {
     return (
       <AdminDashboard
-        hospital={hospitals[0] ?? null}
-        branches={branches}
-        doctors={doctors}
-        appointments={appointments}
-        notifications={notifications}
         activeSubTab="overview"
         onExitToPublic={() => navigate('/login')}
       />

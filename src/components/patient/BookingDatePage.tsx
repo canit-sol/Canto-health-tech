@@ -1,76 +1,63 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter, Link } from '../../lib/router';
-import { cantoDB } from '../../lib/supabaseClient';
-import { getAllDirectoryDoctors } from '../../data/directoryService';
+import { fetchAllDirectoryDoctors } from '../../data/directoryService';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
+import { DirectoryDoctor } from '../../types/directory';
 import { InitialsTile } from '../common/InitialsTile';
-import { Button } from '../common/Button';
 import { useToast } from '../common/Toast';
 import { AppointmentSlot } from '../../types/database';
-import { 
-  Calendar as CalendarIcon, Clock, MapPin, 
-  CheckCircle2, ArrowLeft, ShieldCheck, MessageSquare, AlertCircle
+import {
+  Calendar as CalendarIcon,
+  Clock,
+  MapPin,
+  CheckCircle2,
+  ArrowLeft,
+  MessageSquare,
+  AlertCircle,
 } from 'lucide-react';
 
 export const BookingDatePage: React.FC = () => {
-  const { queryParams, navigate } = useRouter();
+  const { queryParams } = useRouter();
   const { showToast } = useToast();
-  const patient = cantoDB.getPatient();
 
   const doctorParam = queryParams.get('doctor') || '';
   const branchParam = queryParams.get('branch') || '';
 
-  // Find doctor in directory and real DB
-  const allDirDoctors = useMemo(() => getAllDirectoryDoctors(), []);
-  const allDbDoctors = useMemo(() => cantoDB.getDoctors(), []);
-  const allBranches = useMemo(() => cantoDB.getBranches(), []);
+  const [allDirDoctors, setAllDirDoctors] = useState<DirectoryDoctor[]>([]);
+  const [isLoadingDoctor, setIsLoadingDoctor] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingDoctor(true);
+    setLoadError('');
+    fetchAllDirectoryDoctors()
+      .then((list) => {
+        if (!cancelled) {
+          setAllDirDoctors(list);
+          setIsLoadingDoctor(false);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setLoadError(err?.message || 'Unable to load doctors.');
+          setIsLoadingDoctor(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const dirDoctor = useMemo(() => {
-    return (
-      allDirDoctors.find(
-        (d) => d.id === doctorParam || d.realDoctorId === doctorParam || d.slug === doctorParam
-      ) || allDirDoctors[0]
+    return allDirDoctors.find(
+      (d) => d.id === doctorParam || d.realDoctorId === doctorParam || d.slug === doctorParam
     );
   }, [allDirDoctors, doctorParam]);
 
-  const dbDoctor = useMemo(() => {
-    if (!dirDoctor) return null;
-    return allDbDoctors.find(
-      (d) => d.id === dirDoctor.realDoctorId || d.id === dirDoctor.id
-    ) || allDbDoctors[0];
-  }, [allDbDoctors, dirDoctor]);
+  const consultationFee = dirDoctor?.fee ?? 0;
 
-  // Resolve branch
-  const branch = useMemo(() => {
-    if (branchParam) {
-      const b = allBranches.find(
-        (br) =>
-          br.id === branchParam ||
-          br.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') === branchParam.toLowerCase() ||
-          br.name.toLowerCase() === branchParam.toLowerCase()
-      );
-      if (b) return b;
-    }
-    // Fallback to first branch associated with doctor or main branch
-    if (dirDoctor?.branchNames && dirDoctor.branchNames[0]) {
-      const b = allBranches.find(
-        (br) => br.name.toLowerCase() === dirDoctor.branchNames![0].toLowerCase()
-      );
-      if (b) return b;
-    }
-    return allBranches[0];
-  }, [allBranches, branchParam, dirDoctor]);
-
-  // Resolve dynamic fee for chosen branch
-  const consultationFee = useMemo(() => {
-    if (!dirDoctor) return 900;
-    if (branch && dirDoctor.branchFees && dirDoctor.branchFees[branch.name]) {
-      return dirDoctor.branchFees[branch.name];
-    }
-    return dirDoctor.fee || dbDoctor?.consultation_fee || 900;
-  }, [dirDoctor, dbDoctor, branch]);
-
-  // Date selection (next 5 days)
-  const today = new Date();
+  const today = useMemo(() => new Date(), []);
   const dateOptions = useMemo(() => {
     return Array.from({ length: 5 }).map((_, i) => {
       const d = new Date(today);
@@ -78,96 +65,62 @@ export const BookingDatePage: React.FC = () => {
       return {
         dateStr: d.toISOString().split('T')[0],
         dayName: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'short' }),
-        formatted: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+        formatted: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
       };
     });
-  }, []);
+  }, [today]);
 
   const [selectedDate, setSelectedDate] = useState<string>(dateOptions[0].dateStr);
+  const [availableSlots, setAvailableSlots] = useState<AppointmentSlot[]>([]);
+  const [isLoadingSlots, setIsLoadingSlots] = useState(false);
+  const [slotsError, setSlotsError] = useState('');
   const [selectedSlot, setSelectedSlot] = useState<AppointmentSlot | null>(null);
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [symptoms, setSymptoms] = useState('');
-  const [phone, setPhone] = useState(patient?.profile?.phone || '+91 99001 23456');
+  const [phone, setPhone] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<any>(null);
 
-  // Available slots
-  const availableSlots: AppointmentSlot[] = useMemo(() => {
-    if (!dbDoctor) {
-      // Mock slots for demo doctor
-      return [
-        {
-          id: 'mock-1',
-          doctor_assignment_id: 'assign-mock-1',
-          slot_date: selectedDate,
-          start_time: '10:00:00',
-          end_time: '10:30:00',
-          start_timestamp_utc: `${selectedDate}T10:00:00Z`,
-          end_timestamp_utc: `${selectedDate}T10:30:00Z`,
-          status: 'available'
-        },
-        {
-          id: 'mock-2',
-          doctor_assignment_id: 'assign-mock-2',
-          slot_date: selectedDate,
-          start_time: '11:30:00',
-          end_time: '12:00:00',
-          start_timestamp_utc: `${selectedDate}T11:30:00Z`,
-          end_timestamp_utc: `${selectedDate}T12:00:00Z`,
-          status: 'available'
-        },
-        {
-          id: 'mock-3',
-          doctor_assignment_id: 'assign-mock-3',
-          slot_date: selectedDate,
-          start_time: '16:00:00',
-          end_time: '16:30:00',
-          start_timestamp_utc: `${selectedDate}T16:00:00Z`,
-          end_timestamp_utc: `${selectedDate}T16:30:00Z`,
-          status: 'available'
-        }
-      ];
+  useEffect(() => {
+    if (!dirDoctor) {
+      setAvailableSlots([]);
+      return;
     }
-    const slots = cantoDB.getSlotsForDoctor(dbDoctor.id, selectedDate);
-    if (slots.length > 0) return slots;
+    let cancelled = false;
+    setIsLoadingSlots(true);
+    setSlotsError('');
+    const qs = new URLSearchParams({
+      doctor_id: dirDoctor.realDoctorId || dirDoctor.id,
+      date: selectedDate,
+    });
+    if (branchParam) qs.set('branch_id', branchParam);
 
-    // Fallback default slots if none in DB for this date
-    return [
-      {
-        id: `auto-${selectedDate}-1`,
-        doctor_assignment_id: `assign-${dbDoctor.id}`,
-        slot_date: selectedDate,
-        start_time: '10:00:00',
-        end_time: '10:30:00',
-        start_timestamp_utc: `${selectedDate}T10:00:00Z`,
-        end_timestamp_utc: `${selectedDate}T10:30:00Z`,
-        status: 'available'
-      },
-      {
-        id: `auto-${selectedDate}-2`,
-        doctor_assignment_id: `assign-${dbDoctor.id}`,
-        slot_date: selectedDate,
-        start_time: '11:30:00',
-        end_time: '12:00:00',
-        start_timestamp_utc: `${selectedDate}T11:30:00Z`,
-        end_timestamp_utc: `${selectedDate}T12:00:00Z`,
-        status: 'available'
-      },
-      {
-        id: `auto-${selectedDate}-3`,
-        doctor_assignment_id: `assign-${dbDoctor.id}`,
-        slot_date: selectedDate,
-        start_time: '16:00:00',
-        end_time: '16:30:00',
-        start_timestamp_utc: `${selectedDate}T16:00:00Z`,
-        end_timestamp_utc: `${selectedDate}T16:30:00Z`,
-        status: 'available'
-      }
-    ];
-  }, [dbDoctor, selectedDate]);
+    fetch(apiUrl(`/api/slots?${qs.toString()}`))
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          throw await extractApiError(res, 'Unable to load available slots.');
+        }
+        const data = await res.json();
+        const list = Array.isArray(data) ? data : data.slots || [];
+        setAvailableSlots(list.filter((s: AppointmentSlot) => s.status === 'available'));
+        setIsLoadingSlots(false);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setAvailableSlots([]);
+          setSlotsError(err?.message || 'Unable to load available slots.');
+          setIsLoadingSlots(false);
+        }
+      });
 
-  const morningSlots = availableSlots.filter((s) => parseInt(s.start_time.split(':')[0]) < 13);
-  const eveningSlots = availableSlots.filter((s) => parseInt(s.start_time.split(':')[0]) >= 13);
+    return () => {
+      cancelled = true;
+    };
+  }, [dirDoctor, selectedDate, branchParam]);
+
+  const morningSlots = availableSlots.filter((s) => parseInt(s.start_time.split(':')[0], 10) < 13);
+  const eveningSlots = availableSlots.filter((s) => parseInt(s.start_time.split(':')[0], 10) >= 13);
 
   const formattedDoctorName = useMemo(() => {
     if (!dirDoctor) return '';
@@ -186,43 +139,60 @@ export const BookingDatePage: React.FC = () => {
 
     try {
       setIsSubmitting(true);
-      if (dbDoctor) {
-        const res = await cantoDB.bookAppointmentSlot({
-          slotId: selectedSlot.id,
-          chiefComplaint,
-          symptoms,
-          consultationType: 'in_person'
-        });
-        setConfirmedBooking(res);
-      } else {
-        // Mock result for demo doctor
-        setConfirmedBooking({
-          bookingReference: 'CANTO-' + Math.floor(100000 + Math.random() * 900000),
-          doctor: {
-            profile: {
-              first_name: dirDoctor.name.replace(/^Dr\.\s*/, '').split(' ')[0],
-              last_name: dirDoctor.name.replace(/^Dr\.\s*/, '').split(' ').slice(1).join(' ')
-            }
-          },
-          slot: selectedSlot
-        });
+      const res = await fetch(apiUrl('/api/appointments/book'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          slot_id: selectedSlot.id,
+          chief_complaint: chiefComplaint.trim(),
+          symptoms: symptoms.trim() || undefined,
+          consultation_type: 'in_person',
+          patient_phone: phone.trim() || undefined,
+        }),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Failed to complete reservation.');
       }
-
+      const data = await res.json();
+      setConfirmedBooking({
+        bookingReference: data.booking_reference || data.bookingReference,
+        slot: selectedSlot,
+      });
       showToast({
         type: 'success',
         title: 'Appointment Confirmed',
-        message: 'Your in-person clinical consultation pass has been generated.'
+        message: 'Your in-person clinical consultation pass has been generated.',
       });
     } catch (err: any) {
       showToast({
         type: 'error',
         title: 'Booking Error',
-        message: err.message || 'Failed to complete reservation.'
+        message: err.message || 'Failed to complete reservation.',
       });
     } finally {
       setIsSubmitting(false);
     }
   };
+
+  if (isLoadingDoctor) {
+    return (
+      <div className="min-h-screen bg-canvas py-16 px-4 text-center text-sm text-ink-muted">
+        Loading clinician details...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-canvas py-16 px-4">
+        <div className="max-w-lg mx-auto bg-white rounded-2xl border border-status-dangerBorder p-6 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-status-dangerInk mx-auto" />
+          <h1 className="text-xl font-bold text-ink">Unable to Load Booking Page</h1>
+          <p className="text-sm text-status-dangerInk">{loadError}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!dirDoctor) {
     return (
@@ -232,18 +202,11 @@ export const BookingDatePage: React.FC = () => {
           <p className="text-sm text-ink-muted mt-2">
             The doctor profile for this booking link could not be located.
           </p>
-          <Link
-            to="/directory?type=doctors"
-            className="mt-6 inline-block px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium hover:bg-accent-hover"
-          >
-            Browse Doctor Directory
-          </Link>
         </div>
       </div>
     );
   }
 
-  // Confirmation view
   if (confirmedBooking) {
     return (
       <div className="min-h-screen bg-canvas py-12 px-4 sm:px-6">
@@ -265,15 +228,7 @@ export const BookingDatePage: React.FC = () => {
               <span className="font-semibold">{formattedDoctorName}</span>
             </div>
             <div className="flex justify-between items-center py-2 border-b border-ink-divider">
-              <span className="text-ink-muted">Speciality</span>
-              <span className="font-medium">{dirDoctor.speciality}</span>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
-              <span className="text-ink-muted">Clinical Facility</span>
-              <span className="font-medium text-right">{branch ? branch.name : dirDoctor.hospitalName}</span>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-ink-divider">
-              <span className="text-ink-muted">Date & Time</span>
+              <span className="text-ink-muted">Date &amp; Time</span>
               <span className="font-bold text-accent">
                 {selectedDate} at {selectedSlot?.start_time.slice(0, 5)}
               </span>
@@ -289,24 +244,9 @@ export const BookingDatePage: React.FC = () => {
             <div>
               <p className="font-semibold text-accent">WhatsApp Notification Queued</p>
               <p className="text-ink-muted mt-0.5">
-                Pass details and directions to {branch?.name || dirDoctor.hospitalName} have been queued to {phone}.
+                Pass details have been queued{phone ? ` to ${phone}` : ''}.
               </p>
             </div>
-          </div>
-
-          <div className="mt-6 flex flex-col gap-3">
-            <Link
-              to={`/doctors/${dirDoctor.slug}`}
-              className="w-full h-11 rounded-xl bg-accent text-white text-sm font-semibold flex items-center justify-center hover:bg-accent-hover transition-colors"
-            >
-              Back to {formattedDoctorName}'s Profile
-            </Link>
-            <Link
-              to="/directory?type=doctors"
-              className="w-full h-11 rounded-xl border border-ink-border text-ink text-sm font-semibold flex items-center justify-center hover:bg-canvas transition-colors"
-            >
-              Browse Doctor Directory
-            </Link>
           </div>
         </div>
       </div>
@@ -316,26 +256,20 @@ export const BookingDatePage: React.FC = () => {
   return (
     <div className="min-h-screen bg-canvas py-8 px-4 sm:px-6">
       <div className="max-w-[760px] mx-auto">
-        {/* Back Link to Doctor Profile */}
         <div className="mb-6">
           <Link
-            to={`/doctors/${dirDoctor.slug}`}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-ink hover:text-accent-hover transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded"
+            to={`/${dirDoctor.hospitalSlug || ''}`}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-ink hover:text-accent-hover transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            Back to {formattedDoctorName}'s profile
+            Back
           </Link>
         </div>
 
-        {/* Doctor Summary Banner */}
         <div className="bg-white rounded-2xl border border-ink-divider p-5 sm:p-6 mb-6 shadow-subtle flex flex-col sm:flex-row items-center sm:items-start gap-5">
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex-shrink-0 bg-accent-soft border border-ink-border">
             {dirDoctor.avatar_url ? (
-              <img
-                src={dirDoctor.avatar_url}
-                alt={formattedDoctorName}
-                className="w-full h-full object-cover"
-              />
+              <img src={dirDoctor.avatar_url} alt={formattedDoctorName} className="w-full h-full object-cover" />
             ) : (
               <InitialsTile name={formattedDoctorName} size="lg" />
             )}
@@ -343,28 +277,25 @@ export const BookingDatePage: React.FC = () => {
           <div className="flex-1 text-center sm:text-left">
             <h1 className="text-2xl font-bold text-ink">{formattedDoctorName}</h1>
             <p className="text-sm text-ink-muted mt-1">
-              {dirDoctor.designation || 'Consultant'}, {dirDoctor.speciality} • {dirDoctor.experience} years experience
+              {dirDoctor.speciality}
+              {dirDoctor.experience ? ` • ${dirDoctor.experience} years experience` : ''}
             </p>
-            <p className="text-sm text-ink-muted mt-1 flex items-center justify-center sm:justify-start gap-1.5">
-              <MapPin className="w-4 h-4 text-accent" />
-              <span>
-                {branch ? branch.name : dirDoctor.hospitalName} ({dirDoctor.hospitalName})
-              </span>
-            </p>
+            {dirDoctor.hospitalName && (
+              <p className="text-sm text-ink-muted mt-1 flex items-center justify-center sm:justify-start gap-1.5">
+                <MapPin className="w-4 h-4 text-accent" />
+                <span>{dirDoctor.hospitalName}</span>
+              </p>
+            )}
             <div className="mt-3 flex items-center justify-center sm:justify-start gap-3">
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent-soft text-xs font-semibold text-accent">
                 In-person consultation
               </span>
-              <span className="text-sm font-bold text-ink">
-                ₹{consultationFee} per consultation
-              </span>
+              <span className="text-sm font-bold text-ink">₹{consultationFee} per consultation</span>
             </div>
           </div>
         </div>
 
-        {/* Booking Form Card */}
         <div className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-8 shadow-subtle space-y-6">
-          {/* Step 1: Select Date */}
           <div>
             <label className="text-sm font-semibold text-ink block mb-3 flex items-center gap-2">
               <CalendarIcon className="w-4 h-4 text-accent" />
@@ -392,87 +323,91 @@ export const BookingDatePage: React.FC = () => {
             </div>
           </div>
 
-          {/* Step 2: Select Slot */}
           <div>
             <label className="text-sm font-semibold text-ink block mb-3 flex items-center gap-2">
               <Clock className="w-4 h-4 text-accent" />
               Available In-Person Slots
             </label>
 
-            {/* Morning */}
-            {morningSlots.length > 0 && (
-              <div className="mb-4">
-                <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
-                  Morning Slots
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {morningSlots.map((slot) => {
-                    const isSelected = selectedSlot?.id === slot.id;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => setSelectedSlot(slot)}
-                        className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
-                          isSelected
-                            ? 'border-accent bg-accent text-white shadow-subtle'
-                            : 'border-ink-border bg-white text-ink hover:border-accent'
-                        }`}
-                      >
-                        {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
-                      </button>
-                    );
-                  })}
-                </div>
+            {isLoadingSlots ? (
+              <p className="text-sm text-ink-muted py-4 text-center">Loading available slots...</p>
+            ) : slotsError ? (
+              <div className="p-4 rounded-xl bg-status-dangerBg border border-status-dangerBorder text-sm text-status-dangerInk text-center">
+                {slotsError}
               </div>
-            )}
-
-            {/* Evening */}
-            {eveningSlots.length > 0 && (
-              <div>
-                <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
-                  Afternoon & Evening Slots
-                </span>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {eveningSlots.map((slot) => {
-                    const isSelected = selectedSlot?.id === slot.id;
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        onClick={() => setSelectedSlot(slot)}
-                        className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
-                          isSelected
-                            ? 'border-accent bg-accent text-white shadow-subtle'
-                            : 'border-ink-border bg-white text-ink hover:border-accent'
-                        }`}
-                      >
-                        {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {availableSlots.length === 0 && (
+            ) : availableSlots.length === 0 ? (
               <p className="text-sm text-ink-muted py-4 text-center">
                 No slots open for this date. Please pick another day.
               </p>
+            ) : (
+              <>
+                {morningSlots.length > 0 && (
+                  <div className="mb-4">
+                    <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
+                      Morning Slots
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {morningSlots.map((slot) => {
+                        const isSelected = selectedSlot?.id === slot.id;
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            onClick={() => setSelectedSlot(slot)}
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
+                              isSelected
+                                ? 'border-accent bg-accent text-white shadow-subtle'
+                                : 'border-ink-border bg-white text-ink hover:border-accent'
+                            }`}
+                          >
+                            {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {eveningSlots.length > 0 && (
+                  <div>
+                    <span className="text-xs uppercase font-semibold text-ink-muted tracking-wider block mb-2">
+                      Afternoon &amp; Evening Slots
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {eveningSlots.map((slot) => {
+                        const isSelected = selectedSlot?.id === slot.id;
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            onClick={() => setSelectedSlot(slot)}
+                            className={`py-2 px-3 rounded-lg text-xs font-semibold text-center border transition-all ${
+                              isSelected
+                                ? 'border-accent bg-accent text-white shadow-subtle'
+                                : 'border-ink-border bg-white text-ink hover:border-accent'
+                            }`}
+                          >
+                            {slot.start_time.slice(0, 5)} - {slot.end_time.slice(0, 5)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
-          {/* Step 3: Patient Details */}
           <div className="space-y-4 pt-4 border-t border-ink-divider">
             <div>
               <label className="text-sm font-semibold text-ink block mb-1">
-                Reason for Visit / Chief Complaint <span className="text-red-500">*</span>
+                Reason for Visit / Chief Complaint *
               </label>
               <input
                 type="text"
                 value={chiefComplaint}
                 onChange={(e) => setChiefComplaint(e.target.value)}
-                placeholder="e.g. Chronic back pain, skin rash checkup, routine health review"
+                placeholder="e.g. Routine consultation"
                 className="w-full h-11 px-3.5 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
@@ -485,29 +420,25 @@ export const BookingDatePage: React.FC = () => {
                 value={symptoms}
                 onChange={(e) => setSymptoms(e.target.value)}
                 rows={2}
-                placeholder="Describe any onset, current medications, or notes for Dr."
+                placeholder="Describe any onset or notes"
                 className="w-full p-3 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
             </div>
 
             <div>
               <label className="text-sm font-semibold text-ink block mb-1">
-                WhatsApp Notification Phone <span className="text-red-500">*</span>
+                WhatsApp Notification Phone *
               </label>
               <input
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+91 99001 23456"
+                placeholder="+91 98765 43210"
                 className="w-full h-11 px-3.5 rounded-xl border border-ink-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-accent"
               />
-              <p className="text-xs text-ink-muted mt-1">
-                Appointment confirmation and entrance QR code will be dispatched here.
-              </p>
             </div>
           </div>
 
-          {/* Step 4: Submit Button */}
           <div className="pt-2">
             <button
               type="button"
@@ -515,15 +446,12 @@ export const BookingDatePage: React.FC = () => {
               onClick={handleConfirm}
               className={`w-full h-12 rounded-xl text-[15px] font-semibold text-white transition-all flex items-center justify-center ${
                 !selectedSlot || isSubmitting
-                  ? 'bg-accent cursor-not-allowed'
+                  ? 'bg-accent/50 cursor-not-allowed'
                   : 'bg-accent hover:bg-accent-hover shadow-subtle'
               }`}
             >
               {isSubmitting ? 'Confirming Appointment...' : `Confirm In-Person Visit • ₹${consultationFee}`}
             </button>
-            <p className="text-xs text-center text-ink-muted mt-2">
-              Free cancellation up to 2 hours prior to scheduled consultation.
-            </p>
           </div>
         </div>
       </div>

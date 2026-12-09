@@ -14,6 +14,8 @@ export interface RouteMatch {
     | 'hospital-admin-setup'
     | 'hospital-admin-dashboard'
     | 'login'
+    | 'forgot-password'
+    | 'reset-password'
     | 'patient-hospital-landing'
     | 'patient-hospital-flow'
     | 'patient-doctor-direct'
@@ -62,6 +64,16 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     return { pathname, search, queryParams, route: 'login', params: {} };
   }
 
+  // Dedicated Forgot Password Route
+  if (pathname === '/forgot-password' || pathname === '/forgot-password/') {
+    return { pathname, search, queryParams, route: 'forgot-password', params: {} };
+  }
+
+  // Forgot / Reset / Set Password Route
+  if (pathname === '/reset-password' || pathname === '/set-password') {
+    return { pathname, search, queryParams, route: 'reset-password', params: {} };
+  }
+
   // Dedicated Developer Admin Portal Routes
   if (pathname === '/developer/login' || pathname === '/developer/signin') {
     return { pathname, search, queryParams, route: 'developer-login', params: {} };
@@ -97,7 +109,7 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     pathname === '/admin/departments' ||
     pathname === '/admin/profile'
   ) {
-    const subSection = pathname.startsWith('/admin/') ? pathname.replace('/admin/', '') : (queryParams.get('tab') || 'overview');
+    const subSection = pathname.startsWith('/admin/') ? pathname.replace('/admin/', '') : (queryParams.get('tab') || 'profile');
     return { 
       pathname, 
       search, 

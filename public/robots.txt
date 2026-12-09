@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /developer
+Disallow: /developer/
+Disallow: /hospital-admin
+Disallow: /hospital-admin/

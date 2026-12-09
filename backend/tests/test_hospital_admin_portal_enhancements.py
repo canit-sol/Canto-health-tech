@@ -1,6 +1,6 @@
 """
-End-to-end tests for Hospital Admin Portal enhancements:
-1. WebP / PNG / JPG image upload & doctor profile image set/delete
+End-to-end tests for Hospital Admin Portal enhancements (100% Zoho Catalyst RAM test store):
+1. WebP / PNG / JPG image upload (Stratus) & doctor profile image set/delete
 2. Branch profile image upload/delete + branch location map_url (admin & patient POV)
 3. Hospital-scoped specialities CRUD + real doctor assignment reflection (no dummy specialities)
 4. 3-session schedule rules (morning, afternoon, evening) + slot generation
@@ -11,19 +11,29 @@ End-to-end tests for Hospital Admin Portal enhancements:
 
 import base64
 import os
-import shutil
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+os.environ["CANTO_TEST_MODE"] = "1"
+os.environ.setdefault("CANTO_MASTER_KEY", "portal-enhancements-key-min-32-chars!!")
+os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 from fastapi.testclient import TestClient
 
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_portal_enhancements.db"
-TEST_UPLOADS_DIR = Path(__file__).resolve().parent / "tmp_portal_uploads"
-os.environ.setdefault("CANTO_MASTER_KEY", "portal-enhancements-key-min-32-chars!!")
-
-from backend.main import app
-from backend.database import get_db, init_db
-from backend.auth import create_user_session, hash_password
+from auth import create_user_session, hash_password, reset_rate_limit_stores
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
+from slug_utils import RESERVED_SLUGS
 
 VALID_PNG_BYTES = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -37,126 +47,202 @@ VALID_WEBP_BYTES = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x30\x01\x00\x9
 class TestHospitalAdminPortalEnhancements(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._prev_db_path = os.environ.get("CANTO_DB_PATH")
-        cls._prev_uploads_dir = os.environ.get("CANTO_UPLOADS_DIR")
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        os.environ["CANTO_UPLOADS_DIR"] = str(TEST_UPLOADS_DIR)
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
 
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                p.unlink()
-        if TEST_UPLOADS_DIR.exists():
-            shutil.rmtree(TEST_UPLOADS_DIR)
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
 
-        init_db()
         cls.client = TestClient(app)
+
+        for rid, desc in (
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Administrator"),
+            ("branch_admin", "Branch Administrator"),
+            ("doctor", "Medical Doctor"),
+            ("patient", "Patient"),
+        ):
+            catalyst_store.insert(
+                "roles",
+                {"id": rid, "role_name": rid.replace("_", " ").title(), "description": desc},
+            )
+
+        for slug in sorted(RESERVED_SLUGS):
+            catalyst_store.insert("reserved_slugs", {"slug": slug, "reason": "System route"})
 
         now_iso = datetime.now(timezone.utc).isoformat()
         admin_hash = hash_password("AdminPass@2026", email="admin@pe-hosp.test")
 
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, contact_email, contact_phone,
-                    city, state, timezone, quote, is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-pe', 'PE Care Hospital', 'PE Care Ltd', 'LIC-PE-01', 'pe-care',
-                    'care@pe-hosp.test', '+91 80 4000 1000', 'Bengaluru', 'Karnataka',
-                    'Asia/Kolkata', 'Trusted multi-speciality care', 1, 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, slug, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at
-                ) VALUES (
-                    'br-pe-1', 'hosp-pe', 'PE Central Campus', 'pe-central', 'PE-CEN-01',
-                    '42 MG Road', 'Bengaluru', 'Karnataka', '560001',
-                    'Asia/Kolkata', '+91 80 4000 1111', 'central@pe-hosp.test', 1, ?
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-pe-1', 'General OPD', 'PE-GEN', 1, 'hosp-pe')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-pe-1', 'br-pe-1', 'dept-pe-1', 1)"
-            )
-            # Seed a global dummy speciality that is NOT assigned to hosp-pe
-            conn.execute(
-                "INSERT OR IGNORE INTO specialities (id, hospital_id, name, slug, icon_name, is_active) VALUES ('spec-dummy-global', NULL, 'Dummy Global Spec', 'dummy-global-spec', 'Stethoscope', 1)"
-            )
-            # Hospital admin user
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, password_hash, created_at, updated_at)
-                VALUES ('usr-pe-admin', 'admin@pe-hosp.test', 'Priya', 'Admin', '+91 90000 11111', ?, ?, ?)
-                """,
-                (admin_hash, now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at) VALUES ('ur-pe-admin', 'usr-pe-admin', 'hospital_admin', 'hosp-pe', ?)",
-                (now_iso,),
-            )
-            # Doctor in hosp-pe
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-pe-1', 'doc1@pe-hosp.test', 'Arjun', 'Rao', '+91 90000 22222', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctors (id, medical_license_number, qualification, experience_years, bio, consultation_fee, is_verified, created_at, hospital_id)
-                VALUES ('doc-pe-1', 'KMC-PE-101', 'MBBS, MD', 12, 'Senior physician', 800, 1, ?, 'hosp-pe')
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at) VALUES ('ur-pe-doc1', 'doc-pe-1', 'doctor', 'hosp-pe', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-pe-1', 'hosp-pe', 'doc-pe-1', 'dr-arjun-rao', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (id, doctor_id, branch_department_id, consultation_fee, consultation_mode, start_date, is_active, created_at)
-                VALUES ('assign-pe-1', 'doc-pe-1', 'bd-pe-1', 800, 'both', '2026-01-01', 1, ?)
-                """,
-                (now_iso,),
-            )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-pe",
+                "name": "PE Care Hospital",
+                "legal_name": "PE Care Ltd",
+                "license_number": "LIC-PE-01",
+                "slug": "pe-care",
+                "contact_email": "care@pe-hosp.test",
+                "contact_phone": "+91 80 4000 1000",
+                "city": "Bengaluru",
+                "state": "Karnataka",
+                "timezone": "Asia/Kolkata",
+                "quote": "Trusted multi-speciality care",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-pe-1",
+                "hospital_id": "hosp-pe",
+                "name": "PE Central Campus",
+                "slug": "pe-central",
+                "code": "PE-CEN-01",
+                "address_line1": "42 MG Road",
+                "city": "Bengaluru",
+                "state": "Karnataka",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 4000 1111",
+                "email": "central@pe-hosp.test",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-pe-1",
+                "name": "General OPD",
+                "code": "PE-GEN",
+                "is_active": True,
+                "hospital_id": "hosp-pe",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-pe-1",
+                "branch_id": "br-pe-1",
+                "department_id": "dept-pe-1",
+                "is_active": True,
+            },
+        )
+        # Seed a global dummy speciality that is NOT assigned to hosp-pe
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-dummy-global",
+                "hospital_id": None,
+                "name": "Dummy Global Spec",
+                "slug": "dummy-global-spec",
+                "icon_name": "Stethoscope",
+                "is_active": True,
+            },
+        )
+        # Hospital admin user
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-pe-admin",
+                "role_id": "hospital_admin",
+                "email": "admin@pe-hosp.test",
+                "first_name": "Priya",
+                "last_name": "Admin",
+                "phone": "+91 90000 11111",
+                "password_hash": admin_hash,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-pe-admin",
+                "user_id": "usr-pe-admin",
+                "role_id": "hospital_admin",
+                "hospital_id": "hosp-pe",
+                "granted_at": now_iso,
+            },
+        )
+        # Doctor in hosp-pe
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-pe-1",
+                "role_id": "doctor",
+                "email": "doc1@pe-hosp.test",
+                "first_name": "Arjun",
+                "last_name": "Rao",
+                "phone": "+91 90000 22222",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-pe-1",
+                "user_id": "doc-pe-1",
+                "medical_license_number": "KMC-PE-101",
+                "qualification": "MBBS, MD",
+                "experience_years": 12,
+                "bio": "Senior physician",
+                "consultation_fee": 800.0,
+                "is_verified": True,
+                "created_at": now_iso,
+                "hospital_id": "hosp-pe",
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-pe-doc1",
+                "user_id": "doc-pe-1",
+                "role_id": "doctor",
+                "hospital_id": "hosp-pe",
+                "granted_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-pe-1",
+                "hospital_id": "hosp-pe",
+                "doctor_id": "doc-pe-1",
+                "slug": "dr-arjun-rao",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "assign-pe-1",
+                "doctor_id": "doc-pe-1",
+                "branch_department_id": "bd-pe-1",
+                "consultation_fee": 800.0,
+                "consultation_mode": "both",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
 
         cls.admin_token = create_user_session("usr-pe-admin")
         cls.admin_headers = {"Authorization": f"Bearer {cls.admin_token}"}
 
-    @classmethod
-    def tearDownClass(cls):
-        if cls._prev_db_path is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = cls._prev_db_path
-
-        if cls._prev_uploads_dir is None:
-            os.environ.pop("CANTO_UPLOADS_DIR", None)
-        else:
-            os.environ["CANTO_UPLOADS_DIR"] = cls._prev_uploads_dir
-
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                try:
-                    p.unlink()
-                except Exception:
-                    pass
-        if TEST_UPLOADS_DIR.exists():
-            shutil.rmtree(TEST_UPLOADS_DIR, ignore_errors=True)
+    def setUp(self):
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
 
     def _upload_png(self, name="logo.png") -> str:
         b64 = "data:image/png;base64," + base64.b64encode(VALID_PNG_BYTES).decode()
@@ -169,7 +255,7 @@ class TestHospitalAdminPortalEnhancements(unittest.TestCase):
         return res.json()["url"]
 
     def test_01_webp_upload_and_doctor_avatar_set_and_delete(self):
-        # WebP upload works and serves image/webp
+        # WebP upload works via Catalyst Stratus and serves image/webp
         b64_webp = "data:image/webp;base64," + base64.b64encode(VALID_WEBP_BYTES).decode()
         res = self.client.post(
             "/api/uploads/image",
@@ -179,6 +265,7 @@ class TestHospitalAdminPortalEnhancements(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         webp_url = res.json()["url"]
         self.assertTrue(webp_url.endswith(".webp"))
+        self.assertEqual(res.json().get("storage_provider"), "zoho_catalyst_stratus")
         fetched = self.client.get(webp_url)
         self.assertEqual(fetched.status_code, 200)
         self.assertEqual(fetched.headers["content-type"], "image/webp")

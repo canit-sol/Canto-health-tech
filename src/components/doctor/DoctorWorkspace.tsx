@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { ShieldAlert, LogOut } from 'lucide-react';
+import { ShieldAlert, LogOut, RefreshCw } from 'lucide-react';
 import { useRouter } from '../../lib/router';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { PortalHeader } from '../common/PortalHeader';
 import { DoctorDashboard } from './DoctorDashboard';
 import { DSButton, DSCard, DSSkeletonCard } from '../design-system';
@@ -27,8 +27,10 @@ export const DoctorWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('doctor-queue');
   const [isLoading, setIsLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [isForbidden, setIsForbidden] = useState(false);
   const [doctor, setDoctor] = useState<(Doctor & { assignments?: any[] }) | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const handleSignOut = useCallback(() => {
     if (typeof window !== 'undefined') {
@@ -36,6 +38,10 @@ export const DoctorWorkspace: React.FC = () => {
     }
     navigate('/login', { replace: true });
   }, [navigate]);
+
+  const handleRefresh = useCallback(() => {
+    setReloadTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,6 +63,10 @@ export const DoctorWorkspace: React.FC = () => {
       return;
     }
 
+    setIsLoading(true);
+    setAuthError(null);
+    setIsForbidden(false);
+
     const headers = { Authorization: `Bearer ${parsed.token}` };
     Promise.all([
       fetch(apiUrl(`/api/doctors/${encodeURIComponent(parsed.user.id)}`), { headers }),
@@ -69,16 +79,20 @@ export const DoctorWorkspace: React.FC = () => {
           return;
         }
         if (docRes.status === 403 || apptRes.status === 403) {
+          setIsForbidden(true);
           setAuthError('You do not have clinician permissions to view this workspace.');
           setIsLoading(false);
           return;
         }
         if (!docRes.ok) {
-          throw new Error('Failed to load clinician profile.');
+          throw await extractApiError(docRes, 'Failed to load clinician profile.');
+        }
+        if (!apptRes.ok) {
+          throw await extractApiError(apptRes, 'Failed to load clinician appointments.');
         }
 
         const docData = await docRes.json();
-        const apptData = apptRes.ok ? await apptRes.json() : [];
+        const apptData = await apptRes.json();
 
         const mappedDoctor: Doctor & { assignments?: any[] } = {
           id: docData.id,
@@ -150,9 +164,11 @@ export const DoctorWorkspace: React.FC = () => {
         setAppointments(mappedAppointments);
         setIsLoading(false);
       })
-      .catch(() => {
+      .catch((err: any) => {
         if (!cancelled) {
-          setAuthError('Unable to load your clinician workspace right now. Please sign in again.');
+          setAuthError(
+            err?.message || 'Unable to load your clinician workspace right now. Please try again.'
+          );
           setIsLoading(false);
         }
       });
@@ -160,7 +176,7 @@ export const DoctorWorkspace: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [navigate, handleSignOut]);
+  }, [navigate, handleSignOut, reloadTick]);
 
   const doctorDisplayName = doctor?.profile
     ? `${doctor.profile.first_name || ''} ${doctor.profile.last_name || ''}`.trim() || 'Doctor Workspace'
@@ -189,13 +205,30 @@ export const DoctorWorkspace: React.FC = () => {
               <div className="w-12 h-12 rounded-2xl bg-status-dangerBg text-status-dangerInk flex items-center justify-center mx-auto">
                 <ShieldAlert className="w-6 h-6" aria-hidden="true" />
               </div>
-              <h1 className="text-ds-h2 text-ink">Access Restricted</h1>
-              <p className="text-sm text-ink-body">
+              <h1 className="text-ds-h2 text-ink">
+                {isForbidden ? 'Access Restricted' : 'Unable to Load Workspace'}
+              </h1>
+              <p className="text-sm text-ink-body leading-relaxed">
                 {authError || 'Please sign in with a valid doctor account.'}
               </p>
-              <DSButton variant="primary" icon={<LogOut className="w-4 h-4" />} onClick={handleSignOut}>
-                Return to Sign In
-              </DSButton>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+                {!isForbidden && (
+                  <DSButton
+                    variant="primary"
+                    icon={<RefreshCw className="w-4 h-4" />}
+                    onClick={handleRefresh}
+                  >
+                    Retry
+                  </DSButton>
+                )}
+                <DSButton
+                  variant={isForbidden ? 'primary' : 'secondary'}
+                  icon={<LogOut className="w-4 h-4" />}
+                  onClick={handleSignOut}
+                >
+                  Return to Sign In
+                </DSButton>
+              </div>
             </DSCard>
           </div>
         ) : (
@@ -212,6 +245,7 @@ export const DoctorWorkspace: React.FC = () => {
                 : 'queue'
             }
             allDoctors={[doctor]}
+            onAppointmentsUpdated={handleRefresh}
           />
         )}
       </main>

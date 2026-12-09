@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Hospital } from '../../types/database';
-import { cantoDB, generateHospitalSlug, generateDoctorSlug } from '../../lib/supabaseClient';
+import { generateHospitalSlug } from '../../lib/supabaseClient';
 import { apiUrl } from '../../lib/apiConfig';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
@@ -329,50 +329,14 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               </div>
             )}
 
-            {/* Doctor Specific Nested URLs */}
-            <div className="p-4 bg-white border border-ink-divider rounded-xl space-y-3">
+            {/* Next step info for Doctor Booking URLs */}
+            <div className="p-4 bg-white border border-ink-divider rounded-xl space-y-1.5">
               <span className="text-xs font-bold text-ink block">
-                Doctor-Specific Public Booking URLs:
+                Doctor-Specific Public Booking URLs
               </span>
-              <div className="space-y-2">
-                {cantoDB.getHospitalDoctors(createdHospital.id).map(({ doctor, booking_url, fee }) => (
-                  <div 
-                    key={doctor.id}
-                    className="p-3 bg-canvas border border-ink-divider rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <span className="font-semibold text-ink">
-                        {doctor.profile.first_name} {doctor.profile.last_name}
-                      </span>
-                      <span className="text-ink-muted ml-2">({doctor.specialities[0]?.name} &bull; ₹{fee})</span>
-                      <span className="block tabular-nums text-[11px] text-accent mt-0.5 truncate">
-                        {booking_url}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopy(booking_url)}
-                        className="px-2.5 py-1 bg-white border border-gray-300 hover:border-accent text-[11px] font-medium text-ink rounded inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-                      >
-                        <Copy className="w-3 h-3 text-accent shrink-0" />
-                        <span>{copiedUrl === booking_url ? 'Copied' : 'Copy Link'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          handleResetAndClose();
-                          navigate(booking_url);
-                        }}
-                        className="px-2.5 py-1 bg-accent hover:bg-black text-white text-[11px] font-medium rounded inline-flex items-center gap-2 transition-colors whitespace-nowrap"
-                      >
-                        <ArrowRight className="w-3 h-3 shrink-0" />
-                        <span>Book</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <p className="text-xs text-ink-muted leading-relaxed">
+                Doctor booking links (e.g. <span className="tabular-nums text-accent">/{createdHospital.slug}/dr-name</span>) will be generated automatically as clinicians are added to this hospital workspace.
+              </p>
             </div>
           </div>
 

@@ -1,3 +1,9 @@
+"""
+CANTO Health Tech — Authentication, Password Security & RBAC Context
+Backed 100% by Zoho Catalyst Data Store (`users`, `user_roles`, `user_sessions`, `doctors`, `doctor_assignments`).
+Zero SQLite or local persistence.
+"""
+
 import os
 import time
 import secrets
@@ -6,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List, Dict, Any, Set
 from pydantic import BaseModel
 from fastapi import Header, HTTPException, status, Depends, Request
-from database import get_db
+
+from catalyst_store import catalyst_store
 from common_passwords import COMMON_PASSWORDS
 
 MIN_PASSWORD_LENGTH = 8
@@ -51,9 +58,10 @@ def validate_password_strength(password: str, email: Optional[str] = None) -> No
     err = check_password_rules(password, email=email)
     if err:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=err
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=err,
         )
+
 
 def get_client_ip(request: Request) -> str:
     trust_proxy = os.environ.get("TRUST_PROXY_HEADERS", "true").lower() in ("true", "1", "yes")
@@ -68,9 +76,11 @@ def get_client_ip(request: Request) -> str:
             return real_ip.strip()
     return request.client.host if request.client else "127.0.0.1"
 
+
 # Sliding window rate limiter
 _RATE_LIMIT_STORE: Dict[str, List[float]] = {}
 _FAILED_LOGIN_STORE: Dict[str, List[float]] = {}
+
 
 def check_rate_limit(key: str, max_requests: int = 5, window_seconds: int = 300) -> bool:
     now = time.time()
@@ -83,6 +93,7 @@ def check_rate_limit(key: str, max_requests: int = 5, window_seconds: int = 300)
     _RATE_LIMIT_STORE[key] = timestamps
     return True
 
+
 def record_failed_login(identifier: str) -> None:
     now = time.time()
     cutoff = now - 300
@@ -90,8 +101,10 @@ def record_failed_login(identifier: str) -> None:
     attempts.append(now)
     _FAILED_LOGIN_STORE[identifier] = attempts
 
+
 def clear_failed_logins(identifier: str) -> None:
     _FAILED_LOGIN_STORE.pop(identifier, None)
+
 
 def is_login_rate_limited(identifier: str, max_attempts: int = 5, window_seconds: int = 300) -> bool:
     now = time.time()
@@ -99,6 +112,7 @@ def is_login_rate_limited(identifier: str, max_attempts: int = 5, window_seconds
     attempts = [t for t in _FAILED_LOGIN_STORE.get(identifier, []) if t > cutoff]
     _FAILED_LOGIN_STORE[identifier] = attempts
     return len(attempts) >= max_attempts
+
 
 def reset_rate_limit_stores() -> None:
     import sys
@@ -112,10 +126,12 @@ def reset_rate_limit_stores() -> None:
             if hasattr(mod, "_FAILED_LOGIN_STORE"):
                 mod._FAILED_LOGIN_STORE.clear()
 
+
 class UserRole(BaseModel):
     role_id: str
     hospital_id: Optional[str] = None
     branch_id: Optional[str] = None
+
 
 class UserContext(BaseModel):
     user_id: str
@@ -166,29 +182,41 @@ class UserContext(BaseModel):
     def doctor_hospital_ids(self) -> Set[str]:
         return {r.hospital_id for r in self.roles if r.role_id == "doctor" and r.hospital_id}
 
+
 def create_user_session(user_id: str, duration_days: int = 30) -> str:
-    """
-    Creates a new persistent session token for the user in SQLite.
-    """
+    """Creates a new persistent session token in Zoho Catalyst Data Store (`user_sessions`)."""
     token = f"canto_sess_{secrets.token_hex(24)}"
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(days=duration_days)
-
-    with get_db() as conn:
-        conn.execute(
-            """
-            INSERT INTO user_sessions (token, user_id, created_at, expires_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (token, user_id, now.isoformat(), expires_at.isoformat())
-        )
+    catalyst_store.insert(
+        "user_sessions",
+        {
+            "token": token,
+            "user_id": user_id,
+            "created_at": now.isoformat(),
+            "expires_at": expires_at.isoformat(),
+        },
+    )
     return token
+
+
+def _is_not_expired(expires_at: Optional[str]) -> bool:
+    if not expires_at:
+        return False
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt > datetime.now(timezone.utc)
+    except Exception:
+        return str(expires_at) > now_iso
+
 
 def get_current_user_optional(authorization: Optional[str] = Header(None)) -> Optional[UserContext]:
     """
-    Extracts and verifies Bearer token against SQLite database.
-    Resolves user profile and RBAC permissions strictly from database tables.
-    Returns None if no token provided or invalid.
+    Extracts and verifies Bearer token against Catalyst Data Store (`user_sessions`, `users`, `user_roles`).
+    Returns None if no token provided or invalid/expired.
     """
     if not authorization or not authorization.startswith("Bearer "):
         return None
@@ -197,55 +225,36 @@ def get_current_user_optional(authorization: Optional[str] = Header(None)) -> Op
     if not token:
         return None
 
-    now_iso = datetime.now(timezone.utc).isoformat()
+    session_row = catalyst_store.find_one("user_sessions", token=token)
+    if not session_row or not _is_not_expired(session_row.get("expires_at")):
+        return None
 
-    with get_db() as conn:
-        # 1. Verify session exists and is not expired
-        cursor = conn.execute(
-            """
-            SELECT s.token, s.user_id, s.expires_at, p.email, p.first_name, p.last_name
-            FROM user_sessions s
-            JOIN profiles p ON s.user_id = p.id
-            WHERE s.token = ? AND s.expires_at > ?
-            """,
-            (token, now_iso)
+    user_id = session_row["user_id"]
+    profile = catalyst_store.find_one("users", id=user_id)
+    if not profile:
+        return None
+
+    role_rows = catalyst_store.select("user_roles", where={"user_id": user_id})
+    roles = [
+        UserRole(
+            role_id=r["role_id"],
+            hospital_id=r.get("hospital_id"),
+            branch_id=r.get("branch_id"),
         )
-        session_row = cursor.fetchone()
-        if not session_row:
-            return None
+        for r in role_rows
+    ]
 
-        user_id = session_row["user_id"]
+    return UserContext(
+        user_id=user_id,
+        email=profile.get("email") or "",
+        first_name=profile.get("first_name") or "",
+        last_name=profile.get("last_name") or "",
+        roles=roles,
+    )
 
-        # 2. Query all database-backed roles and tenancy scopes
-        role_cursor = conn.execute(
-            """
-            SELECT role_id, hospital_id, branch_id
-            FROM user_roles
-            WHERE user_id = ?
-            """,
-            (user_id,)
-        )
-        roles = [
-            UserRole(
-                role_id=r["role_id"],
-                hospital_id=r["hospital_id"],
-                branch_id=r["branch_id"]
-            )
-            for r in role_cursor.fetchall()
-        ]
-
-        return UserContext(
-            user_id=user_id,
-            email=session_row["email"],
-            first_name=session_row["first_name"],
-            last_name=session_row["last_name"],
-            roles=roles
-        )
 
 def get_current_user(user: Optional[UserContext] = Depends(get_current_user_optional)) -> UserContext:
-    """
-    Strict dependency requiring a valid authenticated session.
-    """
+    """Strict dependency requiring a valid authenticated session."""
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -254,35 +263,39 @@ def get_current_user(user: Optional[UserContext] = Depends(get_current_user_opti
         )
     return user
 
+
 def require_super_admin(user: UserContext = Depends(get_current_user)) -> UserContext:
     if not user.is_super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: Super administrator privileges required."
+            detail="Access forbidden: Super administrator privileges required.",
         )
     return user
+
 
 def require_hospital_admin(user: UserContext = Depends(get_current_user)) -> UserContext:
     if not user.is_hospital_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: Hospital administrator privileges required."
+            detail="Access forbidden: Hospital administrator privileges required.",
         )
     return user
+
 
 def require_doctor(user: UserContext = Depends(get_current_user)) -> UserContext:
     if not user.is_doctor and not user.is_super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: Clinician privileges required."
+            detail="Access forbidden: Clinician privileges required.",
         )
     return user
+
 
 def require_patient(user: UserContext = Depends(get_current_user)) -> UserContext:
     if not user.is_patient and not user.is_super_admin:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: Patient privileges required."
+            detail="Access forbidden: Patient privileges required.",
         )
     return user
 
@@ -292,25 +305,30 @@ def require_any_role(user: UserContext = Depends(get_current_user)) -> UserConte
     if not user.has_any_role:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access forbidden: No active role assigned to this account."
+            detail="Access forbidden: No active role assigned to this account.",
         )
     return user
 
 
-def get_doctor_affiliated_hospital_ids(conn, user: UserContext) -> Set[str]:
-    """Returns hospital IDs where the doctor holds a role row or an active clinical assignment."""
+def get_doctor_affiliated_hospital_ids(store_or_unused: Any, user: UserContext) -> Set[str]:
+    """Returns hospital IDs (at most one per single-hospital invariant) where the doctor belongs."""
     hosp_ids = set(user.doctor_hospital_ids)
-    rows = conn.execute(
-        """
-        SELECT DISTINCT b.hospital_id
-        FROM doctor_assignments da
-        JOIN branch_departments bd ON da.branch_department_id = bd.id
-        JOIN branches b ON bd.branch_id = b.id
-        WHERE da.doctor_id = ? AND da.is_active = 1
-        """,
-        (user.user_id,),
-    ).fetchall()
-    for r in rows:
-        if r["hospital_id"]:
-            hosp_ids.add(r["hospital_id"])
+    doc_row = catalyst_store.find_one("doctors", id=user.user_id)
+    if doc_row and doc_row.get("hospital_id"):
+        hosp_ids.add(doc_row["hospital_id"])
+
+    assignments = catalyst_store.select("doctor_assignments", where={"doctor_id": user.user_id, "is_active": True})
+    if assignments:
+        bd_ids = {a.get("branch_department_id") for a in assignments if a.get("branch_department_id")}
+        direct_branch_ids = {a.get("branch_id") for a in assignments if a.get("branch_id")}
+        if bd_ids:
+            bds = catalyst_store.select("branch_departments", where={"id": list(bd_ids)})
+            for bd in bds:
+                if bd.get("branch_id"):
+                    direct_branch_ids.add(bd["branch_id"])
+        if direct_branch_ids:
+            branches = catalyst_store.select("branches", where={"id": list(direct_branch_ids)})
+            for b in branches:
+                if b.get("hospital_id"):
+                    hosp_ids.add(b["hospital_id"])
     return hosp_ids

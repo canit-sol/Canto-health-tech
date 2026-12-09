@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
-import { getHospitalOrClinicBySlug } from '../../data/directoryService';
-import { DirectoryDoctor } from '../../types/directory';
+import { fetchHospitalBySlug } from '../../data/directoryService';
+import { DirectoryDoctor, DirectoryHospital } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
 
 interface HospitalDoctorsPageProps {
@@ -15,7 +15,32 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
   onSelectRealDoctorForBooking,
 }) => {
   const { queryParams, navigate } = useRouter();
-  const hospital = useMemo(() => getHospitalOrClinicBySlug(slug), [slug]);
+  const [hospital, setHospital] = useState<DirectoryHospital | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    setLoadError('');
+    fetchHospitalBySlug(slug)
+      .then((data) => {
+        if (!cancelled) {
+          setHospital(data);
+          setIsLoading(false);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setHospital(null);
+          setLoadError(err?.message || 'Unable to load hospital details.');
+          setIsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
 
   // Read filter query params from URL
   const selectedBranchSlug = queryParams.get('branch') || '';
@@ -40,30 +65,72 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
     setSearchQuery(queryParams.get('q') || '');
   }, [queryParams]);
 
+  // Aggregate all unique specialities for this hospital
+  const allSpecialities = useMemo(() => {
+    const set = new Set<string>();
+    (hospital?.doctors || []).forEach((d) => {
+      if (d.speciality) set.add(d.speciality);
+    });
+    return Array.from(set).sort();
+  }, [hospital?.doctors]);
+
+  // Filter doctors
+  const filteredDoctors = useMemo(() => {
+    return (hospital?.doctors || []).filter((doc) => {
+      if (selectedBranchSlug) {
+        const matchesBranch = doc.branchSlugs?.includes(selectedBranchSlug);
+        if (!matchesBranch) return false;
+      }
+      if (selectedSpeciality) {
+        if (doc.speciality !== selectedSpeciality) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const qNorm = q.replace(/[\s\-_]+/g, '');
+        const norm = (str: string) => str.toLowerCase().replace(/[\s\-_]+/g, '');
+
+        const matchesName = doc.name.toLowerCase().includes(q) || norm(doc.name).includes(qNorm);
+        const matchesSpec = doc.speciality.toLowerCase().includes(q) || norm(doc.speciality).includes(qNorm);
+        if (!matchesName && !matchesSpec) return false;
+      }
+      return true;
+    });
+  }, [hospital?.doctors, selectedBranchSlug, selectedSpeciality, searchQuery]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center py-16 px-4 text-sm text-ink-muted">
+        Loading doctors...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center space-y-3">
+          <h1 className="text-2xl font-bold text-ink">Unable to load doctors</h1>
+          <p className="text-sm text-status-dangerInk">{loadError}</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!hospital) {
     return (
       <div className="min-h-screen bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
           <h1 className="text-2xl font-bold text-ink">Hospital not found</h1>
           <button
-            onClick={() => navigate('/directory?type=hospitals')}
+            onClick={() => navigate('/login')}
             className="mt-4 px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium hover:bg-accent-hover transition-colors duration-150"
           >
-            Back to directory
+            Back to Sign In
           </button>
         </div>
       </div>
     );
   }
-
-  // Aggregate all unique specialities for this hospital
-  const allSpecialities = useMemo(() => {
-    const set = new Set<string>();
-    hospital.doctors.forEach((d) => {
-      if (d.speciality) set.add(d.speciality);
-    });
-    return Array.from(set).sort();
-  }, [hospital.doctors]);
 
   // Helper to update filters in URL
   const updateFilters = (newBranch: string, newSpeciality: string, newQ: string) => {
@@ -95,35 +162,6 @@ export const HospitalDoctorsPage: React.FC<HospitalDoctorsPageProps> = ({
     setSearchQuery('');
     navigate(`/hospitals/${hospital.slug}/doctors`);
   };
-
-  // Filter doctors
-  const filteredDoctors = useMemo(() => {
-    return hospital.doctors.filter((doc) => {
-      // Branch filter
-      if (selectedBranchSlug) {
-        const matchesBranch = doc.branchSlugs?.includes(selectedBranchSlug);
-        if (!matchesBranch) return false;
-      }
-
-      // Speciality filter
-      if (selectedSpeciality) {
-        if (doc.speciality !== selectedSpeciality) return false;
-      }
-
-      // Search by name
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const qNorm = q.replace(/[\s\-_]+/g, '');
-        const norm = (str: string) => str.toLowerCase().replace(/[\s\-_]+/g, '');
-
-        const matchesName = doc.name.toLowerCase().includes(q) || norm(doc.name).includes(qNorm);
-        const matchesSpec = doc.speciality.toLowerCase().includes(q) || norm(doc.speciality).includes(qNorm);
-        if (!matchesName && !matchesSpec) return false;
-      }
-
-      return true;
-    });
-  }, [hospital.doctors, selectedBranchSlug, selectedSpeciality, searchQuery]);
 
   return (
     <div className="min-h-screen bg-white">

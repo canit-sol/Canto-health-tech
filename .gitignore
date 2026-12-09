@@ -11,12 +11,13 @@ out/
 # TypeScript compiler cache
 *.tsbuildinfo
 
-# Python artifacts
+# Python artifacts & caches
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 .Python
+.pytest_cache/
 env/
 venv/
 .venv/
@@ -32,17 +33,37 @@ venv.bak/
 *.pem
 *.key
 *.cert
+*.p12
+*.pfx
+*.secret
 credentials.json
+*token*.json
+zcatalyst-cli*.json
 
-# Local databases and logs
+# Local databases, uploads, backups, and logs
 *.sqlite
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
+*.db.gz
+*.sql.gz
+backend/uploads/
+uploads/
+backend/backups/
+backups/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-*.log
+*.pdf
+
+# Scratch & screenshot artifacts
+scratch/
+public/screenshots/
+tests/screenshots/
+shot.png
 
 # Editor & OS files
 .vscode/
@@ -50,5 +71,7 @@ pnpm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Supabase local temp
-supabase/.temp/
+# Catalyst CLI / local temp
+.catalystrc
+.catalyst/
+.temp/

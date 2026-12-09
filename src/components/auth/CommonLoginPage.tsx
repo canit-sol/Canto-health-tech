@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Mail,
   Lock,
@@ -13,10 +13,16 @@ import {
 } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DSButton, DSInput, DSCard } from '../design-system';
 
-export const CommonLoginPage: React.FC = () => {
+interface CommonLoginPageProps {
+  initialForgotView?: boolean;
+}
+
+export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
+  initialForgotView = false,
+}) => {
   const { navigate } = useRouter();
   const { showToast } = useToast();
 
@@ -25,11 +31,15 @@ export const CommonLoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [isForgotView, setIsForgotView] = useState(false);
+  const [isForgotView, setIsForgotView] = useState(initialForgotView);
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [isSendingReset, setIsSendingReset] = useState(false);
   const [forgotMessage, setForgotMessage] = useState('');
   const [forgotResetUrl, setForgotResetUrl] = useState('');
+
+  useEffect(() => {
+    setIsForgotView(initialForgotView);
+  }, [initialForgotView]);
 
   const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -50,10 +60,10 @@ export const CommonLoginPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: target }),
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || 'Unable to process password reset request.');
+        throw await extractApiError(res, 'Unable to process password reset request.');
       }
+      const data = await res.json().catch(() => ({}));
       setForgotMessage(
         data.message ||
           'If an account exists with this email or username, a password reset link has been generated.'
@@ -88,9 +98,13 @@ export const CommonLoginPage: React.FC = () => {
         body: JSON.stringify({ email: trimmedEmail, password }),
       });
 
+      if (!authResponse.ok) {
+        throw await extractApiError(authResponse, 'Invalid email or password.');
+      }
+
       const authData = await authResponse.json().catch(() => ({}));
 
-      if (!authResponse.ok || !authData.success || !authData.user) {
+      if (!authData.success || !authData.user) {
         throw new Error(authData.detail || 'Invalid email or password.');
       }
 

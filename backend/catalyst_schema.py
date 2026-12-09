@@ -1,6 +1,7 @@
 """
-CANTO Health Tech — Zoho Catalyst Data Store 33-Table Schema Definition
+CANTO Health Tech — Zoho Catalyst Data Store Canonical Schema Definition
 Strictly ordered in topological dependency levels (0 through 10).
+Every table obeys Catalyst Data Store's max-2-unique-varchar column limit.
 """
 
 TABLES_TOPOLOGICAL_ORDER = [
@@ -8,6 +9,7 @@ TABLES_TOPOLOGICAL_ORDER = [
     "roles",
     "departments",
     "specialities",
+    "reserved_slugs",
     "integrations",
 
     # Level 1: Tenant Roots, Base Users & Keyword Index
@@ -15,19 +17,25 @@ TABLES_TOPOLOGICAL_ORDER = [
     "users",
     "speciality_search_terms",
 
-    # Level 2: Facilities, Clinical Identities & Audit Logs
+    # Level 2: Facilities, Clinical Identities, Sessions, Media & Audit Logs
     "branches",
     "hospital_specialities",
     "doctors",
     "patients",
+    "user_sessions",
+    "password_reset_tokens",
+    "media_files",
     "login_logs",
     "audit_logs",
 
-    # Level 3: Multi-Tenant RBAC & Department Deployments
+    # Level 3: Multi-Tenant RBAC, Slugs, CRM & Department Deployments
     "branch_departments",
     "hospital_admins",
     "user_roles",
     "doctor_specialities",
+    "hospital_doctor_slugs",
+    "slug_redirects",
+    "crm_contacts",
 
     # Level 4: Doctor Contracts
     "doctor_assignments",
@@ -93,6 +101,13 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
         ]
     },
+    "reserved_slugs": {
+        "columns": [
+            {"name": "slug", "type": "Var Char", "max_length": 100, "is_unique": True, "is_mandatory": True},
+            {"name": "reason", "type": "Var Char", "max_length": 255, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
     "integrations": {
         "columns": [
             {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
@@ -124,12 +139,16 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "cover_image_url", "type": "Text", "is_mandatory": False},
             {"name": "website_url", "type": "Var Char", "max_length": 255, "is_mandatory": False},
             {"name": "accreditations", "type": "Text", "is_mandatory": False, "default": "[]"},
-            {"name": "quote", "type": "Var Char", "max_length": 500, "is_mandatory": False},
+            {"name": "quote", "type": "Text", "is_mandatory": False},
             {"name": "about", "type": "Text", "is_mandatory": False},
-            {"name": "hero_image_url", "type": "Var Char", "max_length": 1000, "is_mandatory": False},
-            {"name": "hero_layout", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "image_right"},
-            {"name": "landing_template", "type": "Var Char", "max_length": 50, "is_mandatory": True, "default": "default"},
-            {"name": "is_published", "type": "Boolean", "is_mandatory": True, "default": False},
+            {"name": "hero_image_url", "type": "Text", "is_mandatory": False},
+            {"name": "hero_layout", "type": "Var Char", "max_length": 20, "is_mandatory": False, "default": "image_right"},
+            {"name": "landing_template", "type": "Var Char", "max_length": 50, "is_mandatory": False, "default": "default"},
+            {"name": "is_published", "type": "Boolean", "is_mandatory": False, "default": False},
+            {"name": "contact_phone", "type": "Var Char", "max_length": 30, "is_mandatory": False},
+            {"name": "social_links", "type": "Text", "is_mandatory": False, "default": "{}"},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "active"},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True},
             {"name": "is_demo", "type": "Boolean", "is_mandatory": True, "default": False}
@@ -148,6 +167,9 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "avatar_url", "type": "Text", "is_mandatory": False},
             {"name": "password_hash", "type": "Var Char", "max_length": 255, "is_mandatory": False},
             {"name": "salt", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "username", "type": "Var Char", "max_length": 100, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
         ]
     },
@@ -174,13 +196,23 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "phone", "type": "Var Char", "max_length": 30, "is_mandatory": True},
             {"name": "email", "type": "Var Char", "max_length": 150, "is_mandatory": False},
             {"name": "emergency24x7", "type": "Boolean", "is_mandatory": True, "default": True},
+            {"name": "name", "type": "Var Char", "max_length": 150, "is_mandatory": False},
+            {"name": "slug", "type": "Var Char", "max_length": 100, "is_mandatory": False},
+            {"name": "address_line1", "type": "Text", "is_mandatory": False},
+            {"name": "image_url", "type": "Text", "is_mandatory": False},
+            {"name": "map_url", "type": "Text", "is_mandatory": False},
+            {"name": "category", "type": "Var Char", "max_length": 120, "is_mandatory": False},
+            {"name": "operating_hours", "type": "Var Char", "max_length": 120, "is_mandatory": False},
+            {"name": "emergency_phone", "type": "Var Char", "max_length": 40, "is_mandatory": False},
+            {"name": "description", "type": "Text", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "active"},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
         ]
     },
     "hospital_specialities": {
         "columns": [
-            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": False, "is_mandatory": True},
             {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": True},
             {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": True},
             {"name": "name", "type": "Var Char", "max_length": 100, "is_mandatory": True},
@@ -190,7 +222,9 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True},
             {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True},
             {"name": "name_key", "type": "Var Char", "max_length": 180, "is_unique": True, "is_mandatory": True},
-            {"name": "slug_key", "type": "Var Char", "max_length": 180, "is_unique": True, "is_mandatory": True}
+            {"name": "slug_key", "type": "Var Char", "max_length": 180, "is_unique": False, "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
     "doctors": {
@@ -223,7 +257,13 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "procedures_offered", "type": "Text", "is_mandatory": False, "default": "[]"},
             {"name": "clinical_background", "type": "Text", "is_mandatory": False},
             {"name": "follow_up_policy", "type": "Text", "is_mandatory": False, "default": "{}"},
-            {"name": "public_contact", "type": "Text", "is_mandatory": False, "default": "{}"}
+            {"name": "public_contact", "type": "Text", "is_mandatory": False, "default": "{}"},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": False},
+            {"name": "experience_years", "type": "Int", "is_mandatory": False, "default": 0},
+            {"name": "avatar_url", "type": "Text", "is_mandatory": False},
+            {"name": "follow_up_days", "type": "Int", "is_mandatory": False},
+            {"name": "follow_up_fee", "type": "Double", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
     "patients": {
@@ -241,7 +281,42 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "emergency_contact_phone", "type": "Var Char", "max_length": 30, "is_mandatory": False},
             {"name": "allergies", "type": "Text", "is_mandatory": False},
             {"name": "medical_history_summary", "type": "Text", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "is_demo", "type": "Boolean", "is_mandatory": True, "default": False}
+        ]
+    },
+    "user_sessions": {
+        "columns": [
+            {"name": "token", "type": "Var Char", "max_length": 160, "is_unique": True, "is_mandatory": True},
+            {"name": "user_id", "type": "Foreign Key", "parent_table": "users", "is_mandatory": True},
+            {"name": "expires_at", "type": "Var Char", "max_length": 64, "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
+    "password_reset_tokens": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "user_id", "type": "Foreign Key", "parent_table": "users", "is_mandatory": True},
+            {"name": "token", "type": "Var Char", "max_length": 160, "is_unique": True, "is_mandatory": True},
+            {"name": "token_type", "type": "Var Char", "max_length": 32, "is_mandatory": False, "default": "reset"},
+            {"name": "expires_at", "type": "Var Char", "max_length": 64, "is_mandatory": True},
+            {"name": "used_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
+    "media_files": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "storage_key", "type": "Var Char", "max_length": 255, "is_unique": True, "is_mandatory": True},
+            {"name": "bucket_name", "type": "Var Char", "max_length": 120, "is_mandatory": True},
+            {"name": "entity_type", "type": "Var Char", "max_length": 40, "is_mandatory": False},
+            {"name": "entity_id", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": False},
+            {"name": "original_filename", "type": "Var Char", "max_length": 255, "is_mandatory": False},
+            {"name": "content_type", "type": "Var Char", "max_length": 100, "is_mandatory": True},
+            {"name": "size_bytes", "type": "BigInt", "is_mandatory": True},
+            {"name": "uploaded_by", "type": "Foreign Key", "parent_table": "users", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
     "login_logs": {
@@ -317,6 +392,45 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True}
         ]
     },
+    "hospital_doctor_slugs": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": False, "is_mandatory": True},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": True},
+            {"name": "doctor_id", "type": "Foreign Key", "parent_table": "doctors", "is_unique": True, "is_mandatory": True},
+            {"name": "slug", "type": "Var Char", "max_length": 120, "is_mandatory": True},
+            {"name": "composite_key", "type": "Var Char", "max_length": 180, "is_unique": True, "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
+    "slug_redirects": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "entity_type", "type": "Var Char", "max_length": 30, "is_mandatory": True},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": False},
+            {"name": "old_slug", "type": "Var Char", "max_length": 120, "is_mandatory": True},
+            {"name": "new_slug", "type": "Var Char", "max_length": 120, "is_mandatory": True},
+            {"name": "entity_id", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "composite_key", "type": "Var Char", "max_length": 200, "is_unique": True, "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
+    "crm_contacts": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": True},
+            {"name": "branch_id", "type": "Foreign Key", "parent_table": "branches", "is_mandatory": False},
+            {"name": "doctor_id", "type": "Foreign Key", "parent_table": "doctors", "is_mandatory": False},
+            {"name": "name", "type": "Var Char", "max_length": 150, "is_mandatory": True},
+            {"name": "phone", "type": "Var Char", "max_length": 40, "is_mandatory": True},
+            {"name": "email", "type": "Var Char", "max_length": 150, "is_mandatory": False},
+            {"name": "source", "type": "Var Char", "max_length": 60, "is_mandatory": False, "default": "patient_booking"},
+            {"name": "booking_count", "type": "Int", "is_mandatory": False, "default": 1},
+            {"name": "last_booking_date", "type": "Var Char", "max_length": 32, "is_mandatory": False},
+            {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
 
     # LEVEL 4
     "doctor_assignments": {
@@ -324,13 +438,17 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
             {"name": "doctor_id", "type": "Foreign Key", "parent_table": "doctors", "is_mandatory": True},
             {"name": "branch_department_id", "type": "Foreign Key", "parent_table": "branch_departments", "is_mandatory": True},
+            {"name": "branch_id", "type": "Foreign Key", "parent_table": "branches", "is_mandatory": False},
             {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": False},
             {"name": "consultation_fee", "type": "Double", "is_mandatory": False},
+            {"name": "follow_up_days", "type": "Int", "is_mandatory": False},
+            {"name": "follow_up_fee", "type": "Double", "is_mandatory": False},
             {"name": "consultation_mode", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "both"},
             {"name": "start_date", "type": "Date", "is_mandatory": True},
             {"name": "end_date", "type": "Date", "is_mandatory": False},
             {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True},
             {"name": "designation", "type": "Var Char", "max_length": 150, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "active"},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
         ]
@@ -366,6 +484,11 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "slot_duration", "type": "Int", "is_mandatory": True, "default": 20},
             {"name": "effective_from", "type": "Date", "is_mandatory": False},
             {"name": "effective_to", "type": "Date", "is_mandatory": False},
+            {"name": "day_of_week", "type": "Int", "is_mandatory": False},
+            {"name": "session_type", "type": "Var Char", "max_length": 30, "is_mandatory": False},
+            {"name": "slot_duration_minutes", "type": "Int", "is_mandatory": False, "default": 20},
+            {"name": "effective_start_date", "type": "Var Char", "max_length": 32, "is_mandatory": False},
+            {"name": "effective_end_date", "type": "Var Char", "max_length": 32, "is_mandatory": False},
             {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True},
             {"name": "is_active", "type": "Boolean", "is_mandatory": True, "default": True}
         ]
@@ -381,7 +504,12 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "exception_type", "type": "Var Char", "max_length": 30, "is_mandatory": True},
             {"name": "start_time", "type": "Var Char", "max_length": 10, "is_mandatory": False},
             {"name": "end_time", "type": "Var Char", "max_length": 10, "is_mandatory": False},
+            {"name": "session_type", "type": "Var Char", "max_length": 30, "is_mandatory": False},
+            {"name": "slot_duration_minutes", "type": "Int", "is_mandatory": False},
+            {"name": "break_start_time", "type": "Var Char", "max_length": 10, "is_mandatory": False},
+            {"name": "break_end_time", "type": "Var Char", "max_length": 10, "is_mandatory": False},
             {"name": "reason", "type": "Var Char", "max_length": 255, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "is_facility_closure", "type": "Boolean", "is_mandatory": True, "default": False}
         ]
     },
@@ -399,6 +527,7 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "reservation_token", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "reserved_by", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "reserved_until", "type": "DateTime", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "composite_key", "type": "Var Char", "max_length": 150, "is_unique": True, "is_mandatory": True}
         ]
     },
@@ -440,14 +569,22 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "is_demo", "type": "Boolean", "is_mandatory": True, "default": False},
             {"name": "patient_first_name", "type": "Var Char", "max_length": 100, "is_mandatory": False},
             {"name": "patient_last_name", "type": "Var Char", "max_length": 100, "is_mandatory": False},
+            {"name": "patient_name", "type": "Var Char", "max_length": 150, "is_mandatory": False},
+            {"name": "patient_phone", "type": "Var Char", "max_length": 40, "is_mandatory": False},
+            {"name": "patient_email", "type": "Var Char", "max_length": 150, "is_mandatory": False},
+            {"name": "patient_notes", "type": "Text", "is_mandatory": False},
+            {"name": "chief_complaint", "type": "Text", "is_mandatory": False},
+            {"name": "doctor_assignment_id", "type": "Foreign Key", "parent_table": "doctor_assignments", "is_mandatory": False},
             {"name": "patient_age", "type": "Int", "is_mandatory": False},
             {"name": "patient_gender", "type": "Var Char", "max_length": 20, "is_mandatory": False},
             {"name": "patient_city", "type": "Var Char", "max_length": 100, "is_mandatory": False},
             {"name": "patient_pin_code", "type": "Var Char", "max_length": 10, "is_mandatory": False},
-            {"name": "whatsapp_consent", "type": "Boolean", "is_mandatory": True, "default": False},
-            {"name": "whatsapp_consent_at", "type": "DateTime", "is_mandatory": False},
-            {"name": "booking_for_self", "type": "Boolean", "is_mandatory": True, "default": True},
-            {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": False}
+            {"name": "whatsapp_consent", "type": "Boolean", "is_mandatory": False, "default": False},
+            {"name": "whatsapp_consent_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "booking_for_self", "type": "Boolean", "is_mandatory": False, "default": True},
+            {"name": "speciality_id", "type": "Foreign Key", "parent_table": "specialities", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
 
@@ -489,7 +626,9 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "in_progress"},
             {"name": "clinical_summary", "type": "Text", "is_mandatory": False},
             {"name": "started_at", "type": "DateTime", "is_mandatory": False},
-            {"name": "ended_at", "type": "DateTime", "is_mandatory": False}
+            {"name": "ended_at", "type": "DateTime", "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
     "whatsapp_notifications": {
@@ -499,6 +638,9 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "patient_id", "type": "Foreign Key", "parent_table": "patients", "is_mandatory": False},
             {"name": "patient_phone", "type": "Var Char", "max_length": 30, "is_mandatory": True},
             {"name": "notification_status", "type": "Var Char", "max_length": 20, "is_mandatory": True, "default": "queued"},
+            {"name": "status", "type": "Var Char", "max_length": 20, "is_mandatory": False, "default": "queued"},
+            {"name": "simulated_message_id", "type": "Var Char", "max_length": 100, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "template_id", "type": "Var Char", "max_length": 100, "is_mandatory": False},
             {"name": "template_params", "type": "Text", "is_mandatory": False, "default": "{}"},
             {"name": "provider_message_id", "type": "Var Char", "max_length": 100, "is_unique": True, "is_mandatory": False},
@@ -551,6 +693,7 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "consultation_id", "type": "Foreign Key", "parent_table": "consultations", "is_mandatory": True},
             {"name": "soap_type", "type": "Var Char", "max_length": 20, "is_mandatory": True},
             {"name": "note_content", "type": "Text", "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "is_private_to_clinicians", "type": "Boolean", "is_mandatory": True, "default": False}
         ]
     },
@@ -575,9 +718,13 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "document_type", "type": "Var Char", "max_length": 30, "is_mandatory": True},
             {"name": "file_name", "type": "Var Char", "max_length": 255, "is_mandatory": True},
             {"name": "storage_path", "type": "Text", "is_unique": False, "is_mandatory": True},
+            {"name": "bucket_name", "type": "Var Char", "max_length": 120, "is_mandatory": False},
+            {"name": "storage_key", "type": "Text", "is_mandatory": False},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": False},
             {"name": "file_size_bytes", "type": "BigInt", "is_mandatory": True},
             {"name": "mime_type", "type": "Var Char", "max_length": 100, "is_mandatory": True},
-            {"name": "uploaded_by", "type": "Foreign Key", "parent_table": "users", "is_mandatory": True}
+            {"name": "uploaded_by", "type": "Foreign Key", "parent_table": "users", "is_mandatory": True},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
 

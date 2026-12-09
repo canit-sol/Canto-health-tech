@@ -1,107 +1,104 @@
-import json
-from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, HTTPException, status
-from database import get_db
-from auth import get_current_user, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
+"""
+CANTO Health Tech — WhatsApp Notifications Outbox Router
+100% backed by Zoho Catalyst Data Store (`whatsapp_notifications`, `appointments`, `hospitals`).
+"""
 
-router = APIRouter(prefix="/api/notifications", tags=["Simulated WhatsApp Outbox"])
+import json
+from typing import Optional
+from fastapi import APIRouter, Depends, Query, HTTPException, status
+
+from catalyst_store import catalyst_store
+from auth import require_any_role, get_doctor_affiliated_hospital_ids, UserContext
+
+router = APIRouter(prefix="/api/notifications", tags=["WhatsApp Notifications"])
+
 
 @router.get("")
 def list_notifications(
     hospital_id: Optional[str] = Query(None),
     patient_id: Optional[str] = Query(None),
-    user: UserContext = Depends(require_any_role)
+    user: UserContext = Depends(require_any_role),
 ):
-    """
-    List simulated WhatsApp notifications.
-    Enforces default-deny role and tenant scoping.
-    """
-    with get_db() as conn:
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if not user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
-                if hospital_id and hospital_id not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view notifications for another hospital."
-                    )
-            elif user.is_doctor:
-                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view notifications for another hospital."
-                    )
-            elif user.is_patient:
-                if patient_id and patient_id != user.user_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view another patient's notifications."
-                    )
-            else:
+    """Lists WhatsApp notifications from Catalyst Data Store with default-deny role & tenant scoping."""
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Insufficient role permissions."
+                    detail="Forbidden: No hospital scope assigned.",
                 )
+            if hospital_id and hospital_id not in user.hospital_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view notifications for another hospital.",
+                )
+        elif user.is_doctor:
+            if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(None, user):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view notifications for another hospital.",
+                )
+        elif user.is_patient:
+            if patient_id and patient_id != user.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view another patient's notifications.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient role permissions.",
+            )
 
-        query = """
-            SELECT n.*, a.booking_reference, a.hospital_id, h.name as hospital_name
-            FROM whatsapp_notifications n
-            LEFT JOIN appointments a ON n.appointment_id = a.id
-            LEFT JOIN hospitals h ON a.hospital_id = h.id
-            WHERE 1=1
-        """
-        params = []
+    notifs = catalyst_store.select("whatsapp_notifications", order_by="created_at", desc=True)
+    appts_by_id = {a["id"]: a for a in catalyst_store.list_all("appointments")}
+    hosps_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals")}
+
+    result = []
+    for n in notifs:
+        appt = appts_by_id.get(n.get("appointment_id") or "") or {}
+        a_hosp_id = appt.get("hospital_id")
+        a_doc_id = appt.get("doctor_id")
 
         if not user.is_super_admin:
-            if user.is_hospital_admin:
-                h_ids = list(user.hospital_ids)
-                placeholders = ",".join("?" for _ in h_ids)
-                query += f" AND a.hospital_id IN ({placeholders})"
-                params.extend(h_ids)
-            elif user.is_doctor:
-                query += " AND a.doctor_id = ?"
-                params.append(user.user_id)
-            elif user.is_patient:
-                query += " AND n.patient_id = ?"
-                params.append(user.user_id)
+            if user.is_hospital_admin and a_hosp_id not in user.hospital_ids:
+                continue
+            elif user.is_doctor and a_doc_id != user.user_id:
+                continue
+            elif user.is_patient and n.get("patient_id") != user.user_id:
+                continue
 
-        if hospital_id:
-            query += " AND a.hospital_id = ?"
-            params.append(hospital_id)
+        if hospital_id and a_hosp_id != hospital_id:
+            continue
+        if patient_id and n.get("patient_id") != patient_id:
+            continue
 
-        if patient_id:
-            query += " AND n.patient_id = ?"
-            params.append(patient_id)
+        p_dict = {}
+        if n.get("template_params"):
+            try:
+                p_dict = json.loads(n["template_params"])
+            except Exception:
+                p_dict = {}
 
-        query += " ORDER BY n.created_at DESC"
-        rows = conn.execute(query, params).fetchall()
-
-        result = []
-        for r in rows:
-            p_dict = {}
-            if r["template_params"]:
-                try:
-                    p_dict = json.loads(r["template_params"])
-                except Exception:
-                    p_dict = {}
-
-            result.append({
-                "id": r["id"],
-                "appointment_id": r["appointment_id"],
-                "booking_reference": r["booking_reference"],
-                "hospital_id": r["hospital_id"],
-                "hospital_name": r["hospital_name"],
-                "patient_id": r["patient_id"],
-                "patient_phone": r["patient_phone"],
-                "template_id": r["template_id"],
+        hosp = hosps_by_id.get(a_hosp_id or "") or {}
+        result.append(
+            {
+                "id": n["id"],
+                "appointment_id": n.get("appointment_id"),
+                "booking_reference": appt.get("booking_reference"),
+                "hospital_id": a_hosp_id,
+                "hospital_name": hosp.get("name"),
+                "patient_id": n.get("patient_id"),
+                "patient_phone": n.get("patient_phone"),
+                "template_id": n.get("template_id"),
                 "template_params": p_dict,
-                "simulated_message_id": r["simulated_message_id"],
-                "status": r["status"],
-                "attempt_count": r["attempt_count"],
-                "submitted_at": r["submitted_at"],
-                "delivered_at": r["delivered_at"],
-                "created_at": r["created_at"]
-            })
+                "simulated_message_id": n.get("simulated_message_id") or n.get("provider_message_id"),
+                "status": n.get("status") or n.get("notification_status"),
+                "attempt_count": int(n.get("attempt_count") or 0),
+                "submitted_at": n.get("submitted_at"),
+                "delivered_at": n.get("delivered_at"),
+                "created_at": n.get("created_at"),
+            }
+        )
 
-        return result
+    return result

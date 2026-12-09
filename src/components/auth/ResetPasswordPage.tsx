@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DSButton, DSCard, DSInput } from '../design-system';
 
 export const ResetPasswordPage: React.FC = () => {
@@ -53,9 +53,11 @@ export const ResetPasswordPage: React.FC = () => {
           new_password: newPassword,
         }),
       });
-      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.detail || 'Unable to reset password. The link may be expired or already used.');
+        throw await extractApiError(
+          res,
+          'Unable to reset password. The link may be expired or already used.'
+        );
       }
 
       setIsDone(true);

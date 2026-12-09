@@ -193,41 +193,6 @@ def _format_checklist_result(has_quote: bool, has_branch: bool, has_schedule: bo
     }
 
 
-def compute_publish_checklist_sqlite(
-    conn,
-    hospital_id: str,
-    pending_quote: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Evaluates hospital-admin publish prerequisites against SQLite."""
-    if pending_quote is not None:
-        effective_quote = strip_html_preserve_breaks(pending_quote)
-    else:
-        row = conn.execute("SELECT quote FROM hospitals WHERE id = ?", (hospital_id,)).fetchone()
-        effective_quote = strip_html_preserve_breaks(row["quote"] if row else "")
-    has_quote = len(effective_quote) > 0
-
-    branch_count = conn.execute(
-        "SELECT COUNT(*) FROM branches WHERE hospital_id = ? AND is_active = 1",
-        (hospital_id,),
-    ).fetchone()[0]
-    has_branch = branch_count > 0
-
-    sched_count = conn.execute(
-        """
-        SELECT COUNT(*)
-        FROM schedule_rules sr
-        JOIN doctor_assignments da ON sr.doctor_assignment_id = da.id
-        JOIN branch_departments bd ON da.branch_department_id = bd.id
-        JOIN branches b ON bd.branch_id = b.id
-        WHERE b.hospital_id = ? AND b.is_active = 1 AND da.is_active = 1 AND sr.is_active = 1
-        """,
-        (hospital_id,),
-    ).fetchone()[0]
-    has_schedule = sched_count > 0
-
-    return _format_checklist_result(has_quote, has_branch, has_schedule)
-
-
 def compute_publish_checklist_catalyst(
     client,
     hospital_rowid: int,

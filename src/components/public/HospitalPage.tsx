@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
-import { getHospitalOrClinicBySlug } from '../../data/directoryService';
-import { DirectoryDoctor } from '../../types/directory';
+import { fetchHospitalBySlug } from '../../data/directoryService';
+import { DirectoryDoctor, DirectoryHospital } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
 
 interface HospitalPageProps {
@@ -15,7 +15,32 @@ export const HospitalPage: React.FC<HospitalPageProps> = ({
   onSelectRealDoctorForBooking,
 }) => {
   const { navigate } = useRouter();
-  const hospital = useMemo(() => getHospitalOrClinicBySlug(slug), [slug]);
+  const [hospital, setHospital] = useState<DirectoryHospital | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoading(true);
+    setLoadError('');
+    fetchHospitalBySlug(slug)
+      .then((data) => {
+        if (!cancelled) {
+          setHospital(data);
+          setIsLoading(false);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setHospital(null);
+          setLoadError(err?.message || 'Unable to load hospital details.');
+          setIsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
 
   useEffect(() => {
     if (hospital) {
@@ -24,13 +49,32 @@ export const HospitalPage: React.FC<HospitalPageProps> = ({
         description: hospital.shortAbout || `Explore medical facilities, branches, and doctors at ${hospital.name}.`,
         path: `/hospitals/${hospital.slug}`,
       });
-    } else {
+    } else if (!isLoading && !loadError) {
       updatePageMeta({
         title: 'Hospital not found | CANTO Health Flow',
         description: 'The requested healthcare facility could not be found.',
       });
     }
-  }, [hospital]);
+  }, [hospital, isLoading, loadError]);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center py-16 px-4 text-sm text-ink-muted">
+        Loading hospital details...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center space-y-3">
+          <h1 className="text-2xl font-bold text-ink">Unable to load hospital</h1>
+          <p className="text-sm text-status-dangerInk">{loadError}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!hospital) {
     return (

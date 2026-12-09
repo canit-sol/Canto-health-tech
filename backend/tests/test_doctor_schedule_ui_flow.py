@@ -4,127 +4,238 @@ and confirms generated slots appear on the public patient landing/booking flow.
 """
 
 import os
+import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from fastapi.testclient import TestClient
 
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_doctor_schedule_flow.db"
+os.environ["CANTO_TEST_MODE"] = "1"
 os.environ.setdefault("CANTO_MASTER_KEY", "schedule-flow-test-master-key-min-32chars!")
 
-from backend.main import app
-from backend.database import get_db, init_db
-from backend.auth import create_user_session, reset_rate_limit_stores
-from backend.routers.patient_flow import reset_booking_rate_limits
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from fastapi.testclient import TestClient
+
+from auth import create_user_session, reset_rate_limit_stores
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
 
 
 class TestDoctorScheduleUIFlow(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls._prev_db = os.environ.get("CANTO_DB_PATH")
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        for p in (TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")):
-            if p.exists():
-                p.unlink()
-
-        init_db()
-        cls.client = TestClient(app)
-
-        now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('usr-ha-sc', 'ha@sc.test', 'Apollo', 'Admin', '+91 90000 00020', ?, ?)",
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, quote,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-sc', 'Apollo SC', 'Apollo SC Ltd', 'LIC-SC-1',
-                    'apollo-sc', 'Care quote', 'sc@apollo.test', '+91 80 2630 4000',
-                    'Bengaluru', 'KA', '560041', 'Asia/Kolkata', 1, 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at) VALUES ('ur-ha-sc', 'usr-ha-sc', 'hospital_admin', 'hosp-sc', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-sc', 'hosp-sc', 'Jayanagar Branch', 'JAY-SC', '14th Main',
-                    'Bengaluru', 'KA', '560041', 'Asia/Kolkata', '+91 80 2630 4001',
-                    'jay@apollo.test', 1, ?, 'jayanagar'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-sc', 'Cardiology', 'SC-C', 1, 'hosp-sc')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-sc', 'br-sc', 'dept-sc', 1)"
-            )
-            conn.execute(
-                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-sc-1', 'hosp-sc', 'spec-1', 'Cardiology', 'cardiology', 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at) VALUES ('hs-sc-8', 'hosp-sc', 'spec-8', 'Internal Medicine', 'internal-med', 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('doc-sc', 'doc@sc.test', 'Ramesh', 'Babu', '+91 98000 00021', ?, ?)",
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO doctors (id, medical_license_number, qualification, experience_years, consultation_fee, is_verified, created_at) VALUES ('doc-sc', 'KMC-SC-1', 'MBBS, DM', 18, 1000.0, 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-sc', 'hosp-sc', 'doc-sc', 'dr-ramesh-babu', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES ('da-sc', 'doc-sc', 'bd-sc', 'spec-1', 1000.0, 'in_person', '2026-01-01', 1, ?)
-                """,
-                (now_iso,),
-            )
-            # Initial Monday-only rule (09:00-17:00)
-            conn.execute(
-                "INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active) VALUES ('sr-sc-1', 'da-sc', 1, 'morning', '09:00', '17:00', 20, 1)"
-            )
-        cls.ha_token = create_user_session("usr-ha-sc")
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls._prev_db is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = cls._prev_db
-        for p in (TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")):
-            if p.exists():
-                try:
-                    p.unlink()
-                except Exception:
-                    pass
-
     def setUp(self):
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
         reset_rate_limit_stores()
         reset_booking_rate_limits()
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for rid in ("super_admin", "hospital_admin", "branch_admin", "doctor", "patient"):
+            catalyst_store.insert("roles", {"id": rid, "role_name": rid.replace("_", " ").title(), "description": rid})
+
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "icon_name": "Heart",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-8",
+                "name": "Internal Medicine",
+                "slug": "internal-med",
+                "icon_name": "Stethoscope",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-ha-sc",
+                "role_id": "hospital_admin",
+                "email": "ha@sc.test",
+                "first_name": "Apollo",
+                "last_name": "Admin",
+                "phone": "+91 90000 00020",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-sc",
+                "name": "Apollo SC",
+                "legal_name": "Apollo SC Ltd",
+                "license_number": "LIC-SC-1",
+                "slug": "apollo-sc",
+                "quote": "Care quote",
+                "contact_email": "sc@apollo.test",
+                "contact_phone": "+91 80 2630 4000",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560041",
+                "timezone": "Asia/Kolkata",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-ha-sc",
+                "user_id": "usr-ha-sc",
+                "role_id": "hospital_admin",
+                "hospital_id": "hosp-sc",
+                "granted_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-sc",
+                "hospital_id": "hosp-sc",
+                "name": "Jayanagar Branch",
+                "code": "JAY-SC",
+                "address_line1": "14th Main",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560041",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 2630 4001",
+                "email": "jay@apollo.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "jayanagar",
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-sc",
+                "name": "Cardiology",
+                "code": "SC-C",
+                "is_active": True,
+                "hospital_id": "hosp-sc",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-sc",
+                "branch_id": "br-sc",
+                "department_id": "dept-sc",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_specialities",
+            {
+                "id": "hs-sc-1",
+                "hospital_id": "hosp-sc",
+                "speciality_id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_specialities",
+            {
+                "id": "hs-sc-8",
+                "hospital_id": "hosp-sc",
+                "speciality_id": "spec-8",
+                "name": "Internal Medicine",
+                "slug": "internal-med",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-sc",
+                "role_id": "doctor",
+                "email": "doc@sc.test",
+                "first_name": "Ramesh",
+                "last_name": "Babu",
+                "phone": "+91 98000 00021",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-sc",
+                "user_id": "doc-sc",
+                "hospital_id": "hosp-sc",
+                "medical_license_number": "KMC-SC-1",
+                "qualification": "MBBS, DM",
+                "experience_years": 18,
+                "consultation_fee": 1000.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-sc",
+                "hospital_id": "hosp-sc",
+                "doctor_id": "doc-sc",
+                "slug": "dr-ramesh-babu",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-sc",
+                "doctor_id": "doc-sc",
+                "branch_department_id": "bd-sc",
+                "speciality_id": "spec-1",
+                "consultation_fee": 1000.0,
+                "consultation_mode": "in_person",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        # Initial Monday-only rule (09:00-17:00)
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-sc-1",
+                "doctor_assignment_id": "da-sc",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "17:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
+
+        self.ha_token = create_user_session("usr-ha-sc")
+        self.client = TestClient(app)
 
     def test_hospital_admin_sets_mon_to_sat_10_to_17_20min_and_public_slots_update(self):
         ha_headers = {"Authorization": f"Bearer {self.ha_token}"}
@@ -186,47 +297,65 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
 
     def test_hospital_admin_can_assign_multiple_specialities_and_multiple_branches(self):
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-sc-2', 'hosp-sc', 'Indiranagar Branch', 'IND-SC', '100ft Rd',
-                    'Bengaluru', 'KA', '560038', 'Asia/Kolkata', '+91 80 2630 4999',
-                    'ind@apollo.test', 1, ?, 'indiranagar'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, quote,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-sc-other', 'Other SC', 'Other SC Ltd', 'LIC-SC-OTHER',
-                    'other-sc', 'Other quote', 'other@sc.test', '+91 80 1111 9999',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', 1, 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-sc-other', 'hosp-sc-other', 'Foreign Branch', 'FOR-SC', '1 Other Rd',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', '+91 80 1111 9998',
-                    'for@sc.test', 1, ?, 'foreign'
-                )
-                """,
-                (now_iso,),
-            )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-sc-2",
+                "hospital_id": "hosp-sc",
+                "name": "Indiranagar Branch",
+                "code": "IND-SC",
+                "address_line1": "100ft Rd",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560038",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 2630 4999",
+                "email": "ind@apollo.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "indiranagar",
+            },
+        )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-sc-other",
+                "name": "Other SC",
+                "legal_name": "Other SC Ltd",
+                "license_number": "LIC-SC-OTHER",
+                "slug": "other-sc",
+                "quote": "Other quote",
+                "contact_email": "other@sc.test",
+                "contact_phone": "+91 80 1111 9999",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-sc-other",
+                "hospital_id": "hosp-sc-other",
+                "name": "Foreign Branch",
+                "code": "FOR-SC",
+                "address_line1": "1 Other Rd",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 1111 9998",
+                "email": "for@sc.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "foreign",
+            },
+        )
 
         ha_headers = {"Authorization": f"Bearer {self.ha_token}"}
 
@@ -280,3 +409,7 @@ class TestDoctorScheduleUIFlow(unittest.TestCase):
         self.assertEqual(r_shrink.status_code, 200)
         r_pub_after = self.client.get("/api/catalyst/public/flow/apollo-sc/doctors/dr-ramesh-babu")
         self.assertEqual({b["branch_id"] for b in r_pub_after.json()["branches"]}, {"br-sc"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,12 +1,12 @@
 """
-CANTO Health Tech — Patient-Facing Slug-Based Booking Flow Router
+CANTO Health Tech — Patient-Facing Slug-Based Booking Flow Router (100% Zoho Catalyst Data Store)
 Features:
 - Dynamic Slug Resolution (Hospital & Doctor Slugs with Reserved Words & 301 Redirects)
 - Scoped Hierarchical Flow: Hospital -> Branch -> Speciality -> Doctors -> Slot Booking
 - Server-Side Slot Generation (from schedule_rules minus appointments minus leaves in branch timezone)
 - Accountless Patient Booking (stores name, phone, notes directly on appointment)
 - CRM Contact/Lead Upsert on Booking (No OTP, No Login)
-- Double-Booking Protection with DB Immediate Transaction & Partial Unique Index
+- Atomic Double-Booking Protection via Catalyst slot_reservations.slot_rowid unique lock
 - Silent IP Rate Limiting on POST /book
 """
 
@@ -18,52 +18,125 @@ import uuid
 import time
 from datetime import datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
-from typing import Optional, Dict, List, Any
+from typing import Optional, Dict, List, Any, Tuple
 from fastapi import APIRouter, HTTPException, Request, Response, status, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from backend.database import get_db
-from backend.auth import get_client_ip, require_super_admin, UserContext
+from catalyst_store import catalyst_store, CatalystDuplicateError
+from auth import (
+    get_client_ip,
+    require_super_admin,
+    UserContext,
+    check_rate_limit,
+    reset_rate_limit_stores,
+)
 from hospital_profile_utils import build_coming_soon_payload, parse_social_links
 from speciality_sync import get_branch_active_specialities
 
 router = APIRouter(prefix="/api/catalyst/public/flow", tags=["Patient Flow"])
 
+
 def check_ip_rate_limit(client_ip: str):
-    from auth import check_rate_limit
     if not check_rate_limit(f"booking_{client_ip}", max_requests=10, window_seconds=300):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many booking requests from this network. Please wait a few moments before trying again."
+            detail="Too many booking requests from this network. Please wait a few moments before trying again.",
         )
 
+
 def reset_booking_rate_limits():
-    from auth import reset_rate_limit_stores
     reset_rate_limit_stores()
+
+
+def _branch_name(b: Dict[str, Any]) -> str:
+    return b.get("name") or b.get("branch_name") or ""
+
+
+def _branch_address_line1(b: Dict[str, Any]) -> Optional[str]:
+    return b.get("address_line1") or b.get("address")
+
+
+def _parse_json_field(val: Any, default: Any) -> Any:
+    if val is None or val == "":
+        return default
+    if isinstance(val, (list, dict)):
+        return val
+    try:
+        return json.loads(val)
+    except Exception:
+        return default
 
 
 # ==============================================================================
 # 1. RESOLVE SLUG ENDPOINT (Dynamic Route Classification for Frontend)
 # ==============================================================================
 
-def _is_reserved_slug(conn, slug: str) -> bool:
-    return conn.execute("SELECT 1 FROM reserved_slugs WHERE slug = ?", (slug,)).fetchone() is not None
+def _is_reserved_slug(slug: str) -> bool:
+    return catalyst_store.find_one("reserved_slugs", slug=slug) is not None
 
 
-def _resolve_hospital_or_redirect(conn, hospital_slug: str):
+def _resolve_hospital_or_redirect(hospital_slug: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Returns (hospital_row, redirect_new_slug)."""
-    h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (hospital_slug,)).fetchone()
+    h = catalyst_store.find_one("hospitals", slug=hospital_slug, is_active=True)
     if h:
         return h, None
-    redir = conn.execute(
-        "SELECT new_slug FROM slug_redirects WHERE entity_type = 'hospital' AND old_slug = ? ORDER BY created_at DESC LIMIT 1",
-        (hospital_slug,),
-    ).fetchone()
-    return None, (redir["new_slug"] if redir else None)
+    redirs = catalyst_store.select(
+        "slug_redirects",
+        where={"entity_type": "hospital", "old_slug": hospital_slug},
+        order_by="created_at",
+        desc=True,
+        limit=1,
+    )
+    return None, (redirs[0]["new_slug"] if redirs else None)
 
 
-def _coming_soon_for_row(h_row, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _find_doctor_redirect(hospital_id: str, old_slug: str) -> Optional[str]:
+    redirs = catalyst_store.select(
+        "slug_redirects",
+        where={"entity_type": "doctor", "hospital_id": hospital_id, "old_slug": old_slug},
+        order_by="created_at",
+        desc=True,
+        limit=1,
+    )
+    return redirs[0]["new_slug"] if redirs else None
+
+
+def _find_active_branch(hospital_id: str, branch_slug: str) -> Optional[Dict[str, Any]]:
+    branches = catalyst_store.select("branches", where={"hospital_id": hospital_id, "is_active": True})
+    upper_slug = branch_slug.upper()
+    for b in branches:
+        if b.get("slug") == branch_slug or (b.get("code") or "").upper() == upper_slug:
+            return b
+    return None
+
+
+def _find_active_hospital_speciality_by_slug(hospital_id: str, spec_slug: str) -> Optional[Dict[str, Any]]:
+    hs_rows = catalyst_store.select(
+        "hospital_specialities",
+        where={"hospital_id": hospital_id, "is_active": True},
+    )
+    if not hs_rows:
+        return None
+    spec_by_id = {sp["id"]: sp for sp in catalyst_store.list_all("specialities") if sp.get("id")}
+    target = spec_slug.strip().lower()
+    for hs in hs_rows:
+        sp = spec_by_id.get(hs.get("speciality_id") or "")
+        if not sp:
+            continue
+        eff_name = (hs.get("name") or "").strip() or (sp.get("name") or "")
+        eff_slug = (hs.get("slug") or "").strip() or (sp.get("slug") or "")
+        sp_slug_l = (sp.get("slug") or "").strip().lower()
+        if eff_slug.strip().lower() == target or sp_slug_l == target:
+            return {
+                "id": hs["speciality_id"],
+                "name": eff_name,
+                "slug": eff_slug,
+            }
+    return None
+
+
+def _coming_soon_for_row(h_row: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     return build_coming_soon_payload(dict(h_row), extra=extra)
 
 
@@ -79,42 +152,79 @@ def resolve_slug_route(path: str):
     if not segments:
         return {"type": "home"}
 
-    with get_db() as conn:
-        if len(segments) > 3:
-            return {"type": "404", "message": "Invalid route path"}
+    if len(segments) > 3:
+        return {"type": "404", "message": "Invalid route path"}
 
-        hosp_slug = segments[0]
-        if _is_reserved_slug(conn, hosp_slug):
-            return {"type": "reserved", "slug": hosp_slug}
+    hosp_slug = segments[0]
+    if _is_reserved_slug(hosp_slug):
+        return {"type": "reserved", "slug": hosp_slug}
 
-        # Case 1: /<hospital-slug>
-        if len(segments) == 1:
-            h, redir_slug = _resolve_hospital_or_redirect(conn, hosp_slug)
-            if redir_slug:
-                return {
-                    "type": "redirect",
-                    "entity_type": "hospital",
-                    "old_slug": hosp_slug,
-                    "new_slug": redir_slug,
-                    "redirect_to": f"/{redir_slug}",
-                }
-            if not h:
-                return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
-            if not bool(h["is_published"]):
-                return {
-                    "type": "coming_soon",
-                    "intended_type": "hospital",
-                    **_coming_soon_for_row(h),
-                    "hospital_id": h["id"],
-                    "hospital_slug": h["slug"],
-                    "name": h["name"],
-                }
-            b_count = conn.execute(
-                "SELECT COUNT(*) FROM branches WHERE hospital_id = ? AND is_active = 1",
-                (h["id"],),
-            ).fetchone()[0]
+    # Case 1: /<hospital-slug>
+    if len(segments) == 1:
+        h, redir_slug = _resolve_hospital_or_redirect(hosp_slug)
+        if redir_slug:
             return {
-                "type": "hospital",
+                "type": "redirect",
+                "entity_type": "hospital",
+                "old_slug": hosp_slug,
+                "new_slug": redir_slug,
+                "redirect_to": f"/{redir_slug}",
+            }
+        if not h:
+            return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
+        if not bool(h.get("is_published")):
+            return {
+                "type": "coming_soon",
+                "intended_type": "hospital",
+                **_coming_soon_for_row(h),
+                "hospital_id": h["id"],
+                "hospital_slug": h["slug"],
+                "name": h["name"],
+            }
+        b_count = len(catalyst_store.select("branches", where={"hospital_id": h["id"], "is_active": True}))
+        return {
+            "type": "hospital",
+            "hospital_id": h["id"],
+            "hospital_slug": h["slug"],
+            "name": h["name"],
+            "branches_count": b_count,
+            "coming_soon": False,
+            "is_published": True,
+        }
+
+    # Case 2: /<hospital-slug>/book  OR  /<hospital-slug>/<doctor-slug>
+    if len(segments) == 2:
+        second = segments[1]
+        is_book_action = second == "book"
+        if not is_book_action and _is_reserved_slug(second):
+            return {"type": "reserved", "slug": second}
+
+        h, redir_h_slug = _resolve_hospital_or_redirect(hosp_slug)
+        if redir_h_slug:
+            return {
+                "type": "redirect",
+                "entity_type": "hospital",
+                "old_slug": hosp_slug,
+                "new_slug": redir_h_slug,
+                "redirect_to": f"/{redir_h_slug}/{second}",
+            }
+        if not h:
+            return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
+
+        if not bool(h.get("is_published")):
+            return {
+                "type": "coming_soon",
+                "intended_type": "hospital_book" if is_book_action else "doctor",
+                **_coming_soon_for_row(h),
+                "hospital_id": h["id"],
+                "hospital_slug": h["slug"],
+                "name": h["name"],
+            }
+
+        if is_book_action:
+            b_count = len(catalyst_store.select("branches", where={"hospital_id": h["id"], "is_active": True}))
+            return {
+                "type": "hospital_book",
                 "hospital_id": h["id"],
                 "hospital_slug": h["slug"],
                 "name": h["name"],
@@ -123,120 +233,10 @@ def resolve_slug_route(path: str):
                 "is_published": True,
             }
 
-        # Case 2: /<hospital-slug>/book  OR  /<hospital-slug>/<doctor-slug>
-        if len(segments) == 2:
-            second = segments[1]
-            is_book_action = second == "book"
-            if not is_book_action and _is_reserved_slug(conn, second):
-                return {"type": "reserved", "slug": second}
-
-            h, redir_h_slug = _resolve_hospital_or_redirect(conn, hosp_slug)
-            if redir_h_slug:
-                return {
-                    "type": "redirect",
-                    "entity_type": "hospital",
-                    "old_slug": hosp_slug,
-                    "new_slug": redir_h_slug,
-                    "redirect_to": f"/{redir_h_slug}/{second}",
-                }
-            if not h:
-                return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
-
-            if not bool(h["is_published"]):
-                return {
-                    "type": "coming_soon",
-                    "intended_type": "hospital_book" if is_book_action else "doctor",
-                    **_coming_soon_for_row(h),
-                    "hospital_id": h["id"],
-                    "hospital_slug": h["slug"],
-                    "name": h["name"],
-                }
-
-            if is_book_action:
-                b_count = conn.execute(
-                    "SELECT COUNT(*) FROM branches WHERE hospital_id = ? AND is_active = 1",
-                    (h["id"],),
-                ).fetchone()[0]
-                return {
-                    "type": "hospital_book",
-                    "hospital_id": h["id"],
-                    "hospital_slug": h["slug"],
-                    "name": h["name"],
-                    "branches_count": b_count,
-                    "coming_soon": False,
-                    "is_published": True,
-                }
-
-            hds = conn.execute(
-                "SELECT * FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-                (h["id"], second),
-            ).fetchone()
-            if hds:
-                return {
-                    "type": "doctor",
-                    "hospital_id": h["id"],
-                    "hospital_slug": h["slug"],
-                    "doctor_id": hds["doctor_id"],
-                    "doctor_slug": hds["slug"],
-                    "coming_soon": False,
-                    "is_published": True,
-                }
-
-            redir_d = conn.execute(
-                """
-                SELECT new_slug FROM slug_redirects
-                WHERE entity_type = 'doctor' AND hospital_id = ? AND old_slug = ?
-                ORDER BY created_at DESC LIMIT 1
-                """,
-                (h["id"], second),
-            ).fetchone()
-            if redir_d:
-                return {
-                    "type": "redirect",
-                    "entity_type": "doctor",
-                    "old_slug": second,
-                    "new_slug": redir_d["new_slug"],
-                    "redirect_to": f"/{h['slug']}/{redir_d['new_slug']}",
-                }
-
-            return {"type": "404", "message": f"Doctor '{second}' not found at {h['name']}."}
-
-        # Case 3: /<hospital-slug>/<doctor-slug>/book
-        doc_slug, action = segments[1], segments[2]
-        if action != "book":
-            return {"type": "404", "message": "Invalid route path"}
-        if _is_reserved_slug(conn, doc_slug):
-            return {"type": "reserved", "slug": doc_slug}
-
-        h, redir_h_slug = _resolve_hospital_or_redirect(conn, hosp_slug)
-        if redir_h_slug:
-            return {
-                "type": "redirect",
-                "entity_type": "hospital",
-                "old_slug": hosp_slug,
-                "new_slug": redir_h_slug,
-                "redirect_to": f"/{redir_h_slug}/{doc_slug}/book",
-            }
-        if not h:
-            return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
-
-        if not bool(h["is_published"]):
-            return {
-                "type": "coming_soon",
-                "intended_type": "doctor_book",
-                **_coming_soon_for_row(h),
-                "hospital_id": h["id"],
-                "hospital_slug": h["slug"],
-                "name": h["name"],
-            }
-
-        hds = conn.execute(
-            "SELECT * FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-            (h["id"], doc_slug),
-        ).fetchone()
+        hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=second)
         if hds:
             return {
-                "type": "doctor_book",
+                "type": "doctor",
                 "hospital_id": h["id"],
                 "hospital_slug": h["slug"],
                 "doctor_id": hds["doctor_id"],
@@ -245,24 +245,70 @@ def resolve_slug_route(path: str):
                 "is_published": True,
             }
 
-        redir_d = conn.execute(
-            """
-            SELECT new_slug FROM slug_redirects
-            WHERE entity_type = 'doctor' AND hospital_id = ? AND old_slug = ?
-            ORDER BY created_at DESC LIMIT 1
-            """,
-            (h["id"], doc_slug),
-        ).fetchone()
+        redir_d = _find_doctor_redirect(h["id"], second)
         if redir_d:
             return {
                 "type": "redirect",
                 "entity_type": "doctor",
-                "old_slug": doc_slug,
-                "new_slug": redir_d["new_slug"],
-                "redirect_to": f"/{h['slug']}/{redir_d['new_slug']}/book",
+                "old_slug": second,
+                "new_slug": redir_d,
+                "redirect_to": f"/{h['slug']}/{redir_d}",
             }
 
-        return {"type": "404", "message": f"Doctor '{doc_slug}' not found at {h['name']}."}
+        return {"type": "404", "message": f"Doctor '{second}' not found at {h['name']}."}
+
+    # Case 3: /<hospital-slug>/<doctor-slug>/book
+    doc_slug, action = segments[1], segments[2]
+    if action != "book":
+        return {"type": "404", "message": "Invalid route path"}
+    if _is_reserved_slug(doc_slug):
+        return {"type": "reserved", "slug": doc_slug}
+
+    h, redir_h_slug = _resolve_hospital_or_redirect(hosp_slug)
+    if redir_h_slug:
+        return {
+            "type": "redirect",
+            "entity_type": "hospital",
+            "old_slug": hosp_slug,
+            "new_slug": redir_h_slug,
+            "redirect_to": f"/{redir_h_slug}/{doc_slug}/book",
+        }
+    if not h:
+        return {"type": "404", "message": f"Hospital '{hosp_slug}' not found."}
+
+    if not bool(h.get("is_published")):
+        return {
+            "type": "coming_soon",
+            "intended_type": "doctor_book",
+            **_coming_soon_for_row(h),
+            "hospital_id": h["id"],
+            "hospital_slug": h["slug"],
+            "name": h["name"],
+        }
+
+    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=doc_slug)
+    if hds:
+        return {
+            "type": "doctor_book",
+            "hospital_id": h["id"],
+            "hospital_slug": h["slug"],
+            "doctor_id": hds["doctor_id"],
+            "doctor_slug": hds["slug"],
+            "coming_soon": False,
+            "is_published": True,
+        }
+
+    redir_d = _find_doctor_redirect(h["id"], doc_slug)
+    if redir_d:
+        return {
+            "type": "redirect",
+            "entity_type": "doctor",
+            "old_slug": doc_slug,
+            "new_slug": redir_d,
+            "redirect_to": f"/{h['slug']}/{redir_d}/book",
+        }
+
+    return {"type": "404", "message": f"Doctor '{doc_slug}' not found at {h['name']}."}
 
 
 class UpdateSlugRequest(BaseModel):
@@ -275,126 +321,158 @@ class UpdateSlugRequest(BaseModel):
 @router.post("/admin/update-slug")
 def update_slug_with_redirect(
     req: UpdateSlugRequest,
-    user: UserContext = Depends(require_super_admin)
+    user: UserContext = Depends(require_super_admin),
 ):
     """
     Updates an entity's slug, recording the redirect and flattening any existing historical redirects
     so they all point directly to the newest slug without chains.
     """
     from slug_utils import validate_slug
+
     now = datetime.now(timezone.utc).isoformat()
+    db_reserved = [r["slug"] for r in catalyst_store.list_all("reserved_slugs") if r.get("slug")]
+    try:
+        clean_slug = validate_slug(req.new_slug, reserved_extra=db_reserved)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
-    with get_db(immediate=True) as conn:
-        db_reserved = [r["slug"] for r in conn.execute("SELECT slug FROM reserved_slugs").fetchall()]
-        try:
-            clean_slug = validate_slug(req.new_slug, reserved_extra=db_reserved)
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+    if req.entity_type == "hospital":
+        h = catalyst_store.find_one("hospitals", id=req.entity_id)
+        if not h:
+            raise HTTPException(status_code=404, detail="Hospital not found")
+        old_slug = h["slug"]
+        if old_slug == clean_slug:
+            return {"success": True, "slug": clean_slug, "message": "Slug unchanged"}
 
-        if req.entity_type == "hospital":
-            h = conn.execute("SELECT id, slug FROM hospitals WHERE id = ?", (req.entity_id,)).fetchone()
-            if not h:
-                raise HTTPException(status_code=404, detail="Hospital not found")
-            old_slug = h["slug"]
-            if old_slug == clean_slug:
-                return {"success": True, "slug": clean_slug, "message": "Slug unchanged"}
+        # Check collision
+        clashes = [x for x in catalyst_store.select("hospitals", where={"slug": clean_slug}) if x["id"] != req.entity_id]
+        if clashes:
+            raise HTTPException(status_code=409, detail=f"Hospital slug '{clean_slug}' is already taken.")
 
-            # Check collision
-            clash = conn.execute("SELECT 1 FROM hospitals WHERE slug = ? AND id != ?", (clean_slug, req.entity_id)).fetchone()
-            if clash:
-                raise HTTPException(status_code=409, detail=f"Hospital slug '{clean_slug}' is already taken.")
+        # Update hospital
+        catalyst_store.update_by_rowid(
+            "hospitals",
+            str(h["ROWID"]),
+            {"slug": clean_slug, "updated_at": now},
+        )
 
-            # Update hospital
-            conn.execute("UPDATE hospitals SET slug = ?, updated_at = ? WHERE id = ?", (clean_slug, now, req.entity_id))
+        # Remove any stale redirect whose old_slug equals the newly claimed slug (or old_slug to avoid composite_key clash)
+        catalyst_store.delete_where("slug_redirects", {"entity_type": "hospital", "old_slug": clean_slug})
+        catalyst_store.delete_where("slug_redirects", {"entity_type": "hospital", "old_slug": old_slug})
 
-            conn.execute(
-                "DELETE FROM slug_redirects WHERE entity_type = 'hospital' AND old_slug = ?",
-                (clean_slug,)
-            )
-            # Compact older redirects that were pointing to old_slug -> new_slug
-            conn.execute(
-                "UPDATE slug_redirects SET new_slug = ? WHERE entity_type = 'hospital' AND new_slug = ?",
-                (clean_slug, old_slug)
-            )
+        # Compact older redirects that were pointing to old_slug -> clean_slug
+        catalyst_store.update_where(
+            "slug_redirects",
+            {"entity_type": "hospital", "new_slug": old_slug},
+            {"new_slug": clean_slug},
+        )
 
-            # Insert redirect
-            redir_id = f"redir-{uuid.uuid4().hex[:10]}"
-            conn.execute(
-                """
-                INSERT INTO slug_redirects (id, entity_type, entity_id, hospital_id, old_slug, new_slug, created_at)
-                VALUES (?, 'hospital', ?, NULL, ?, ?, ?)
-                """,
-                (redir_id, req.entity_id, old_slug, clean_slug, now)
-            )
-
-            return {
-                "success": True,
+        # Insert redirect
+        redir_id = f"redir-{uuid.uuid4().hex[:10]}"
+        catalyst_store.insert(
+            "slug_redirects",
+            {
+                "id": redir_id,
                 "entity_type": "hospital",
+                "entity_id": req.entity_id,
+                "hospital_id": None,
                 "old_slug": old_slug,
                 "new_slug": clean_slug,
-                "redirect_created": True
-            }
+                "composite_key": f"hospital_global_{old_slug.strip().lower()}",
+                "created_at": now,
+            },
+        )
 
-        elif req.entity_type == "doctor":
-            if not req.hospital_id:
-                raise HTTPException(status_code=400, detail="hospital_id is required for doctor slug updates.")
+        return {
+            "success": True,
+            "entity_type": "hospital",
+            "old_slug": old_slug,
+            "new_slug": clean_slug,
+            "redirect_created": True,
+        }
 
-            hds = conn.execute(
-                "SELECT id, slug FROM hospital_doctor_slugs WHERE hospital_id = ? AND doctor_id = ?",
-                (req.hospital_id, req.entity_id)
-            ).fetchone()
+    elif req.entity_type == "doctor":
+        if not req.hospital_id:
+            raise HTTPException(status_code=400, detail="hospital_id is required for doctor slug updates.")
 
-            if not hds:
-                raise HTTPException(status_code=404, detail="Doctor assignment slug not found for this hospital.")
+        hds = catalyst_store.find_one(
+            "hospital_doctor_slugs",
+            hospital_id=req.hospital_id,
+            doctor_id=req.entity_id,
+        )
+        if not hds:
+            raise HTTPException(status_code=404, detail="Doctor assignment slug not found for this hospital.")
 
-            old_slug = hds["slug"]
-            if old_slug == clean_slug:
-                return {"success": True, "slug": clean_slug, "message": "Slug unchanged"}
+        old_slug = hds["slug"]
+        if old_slug == clean_slug:
+            return {"success": True, "slug": clean_slug, "message": "Slug unchanged"}
 
-            # Check collision within hospital
-            clash = conn.execute(
-                "SELECT 1 FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ? AND doctor_id != ?",
-                (req.hospital_id, clean_slug, req.entity_id)
-            ).fetchone()
-            if clash:
-                raise HTTPException(status_code=409, detail=f"Doctor slug '{clean_slug}' is already taken at this hospital.")
-
-            # Update doctor slug
-            conn.execute(
-                "UPDATE hospital_doctor_slugs SET slug = ? WHERE hospital_id = ? AND doctor_id = ?",
-                (clean_slug, req.hospital_id, req.entity_id)
+        # Check collision within hospital
+        clashes = [
+            x
+            for x in catalyst_store.select(
+                "hospital_doctor_slugs",
+                where={"hospital_id": req.hospital_id, "slug": clean_slug},
             )
+            if x["doctor_id"] != req.entity_id
+        ]
+        if clashes:
+            raise HTTPException(status_code=409, detail=f"Doctor slug '{clean_slug}' is already taken at this hospital.")
 
-            # Compact older redirects
-            conn.execute(
-                """
-                UPDATE slug_redirects SET new_slug = ? 
-                WHERE entity_type = 'doctor' AND hospital_id = ? AND new_slug = ?
-                """,
-                (clean_slug, req.hospital_id, old_slug)
-            )
+        # Update doctor slug (and unique composite_key)
+        catalyst_store.update_by_rowid(
+            "hospital_doctor_slugs",
+            str(hds["ROWID"]),
+            {
+                "slug": clean_slug,
+                "composite_key": f"{req.hospital_id}_{clean_slug.strip().lower()}",
+            },
+        )
 
-            # Insert redirect
-            redir_id = f"redir-{uuid.uuid4().hex[:10]}"
-            conn.execute(
-                """
-                INSERT INTO slug_redirects (id, entity_type, entity_id, hospital_id, old_slug, new_slug, created_at)
-                VALUES (?, 'doctor', ?, ?, ?, ?, ?)
-                """,
-                (redir_id, req.entity_id, req.hospital_id, old_slug, clean_slug, now)
-            )
+        # Clear any stale redirect entries for clean_slug or old_slug in this hospital
+        catalyst_store.delete_where(
+            "slug_redirects",
+            {"entity_type": "doctor", "hospital_id": req.hospital_id, "old_slug": clean_slug},
+        )
+        catalyst_store.delete_where(
+            "slug_redirects",
+            {"entity_type": "doctor", "hospital_id": req.hospital_id, "old_slug": old_slug},
+        )
 
-            return {
-                "success": True,
+        # Compact older redirects pointing to old_slug -> clean_slug
+        catalyst_store.update_where(
+            "slug_redirects",
+            {"entity_type": "doctor", "hospital_id": req.hospital_id, "new_slug": old_slug},
+            {"new_slug": clean_slug},
+        )
+
+        # Insert redirect
+        redir_id = f"redir-{uuid.uuid4().hex[:10]}"
+        catalyst_store.insert(
+            "slug_redirects",
+            {
+                "id": redir_id,
                 "entity_type": "doctor",
+                "entity_id": req.entity_id,
                 "hospital_id": req.hospital_id,
                 "old_slug": old_slug,
                 "new_slug": clean_slug,
-                "redirect_created": True
-            }
+                "composite_key": f"doctor_{req.hospital_id}_{old_slug.strip().lower()}",
+                "created_at": now,
+            },
+        )
 
-        else:
-            raise HTTPException(status_code=400, detail="entity_type must be 'hospital' or 'doctor'")
+        return {
+            "success": True,
+            "entity_type": "doctor",
+            "hospital_id": req.hospital_id,
+            "old_slug": old_slug,
+            "new_slug": clean_slug,
+            "redirect_created": True,
+        }
+
+    else:
+        raise HTTPException(status_code=400, detail="entity_type must be 'hospital' or 'doctor'")
 
 
 # ==============================================================================
@@ -408,96 +486,100 @@ def get_hospital_flow_data(hospital_slug: str):
     If slug was redirected, returns redirect info.
     If hospital is unpublished, returns the Coming Soon payload.
     """
-    with get_db() as conn:
-        h, redir_slug = _resolve_hospital_or_redirect(conn, hospital_slug)
-        if redir_slug:
-            return {"redirect": True, "new_slug": redir_slug, "redirect_to": f"/{redir_slug}"}
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return _coming_soon_for_row(h, {"branches": []})
+    h, redir_slug = _resolve_hospital_or_redirect(hospital_slug)
+    if redir_slug:
+        return {"redirect": True, "new_slug": redir_slug, "redirect_to": f"/{redir_slug}"}
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return _coming_soon_for_row(h, {"branches": []})
 
-        # Fetch branches with count of active doctors; derive branch specialities strictly from active hospital_specialities
-        branches = conn.execute(
-            """
-            SELECT b.*,
-                   COUNT(DISTINCT da.doctor_id) as doctor_count
-            FROM branches b
-            LEFT JOIN branch_departments bd ON b.id = bd.branch_id AND bd.is_active = 1
-            LEFT JOIN doctor_assignments da ON bd.id = da.branch_department_id AND da.is_active = 1
-            WHERE b.hospital_id = ? AND b.is_active = 1
-            GROUP BY b.id
-            ORDER BY b.name ASC
-            """,
-            (h["id"],)
-        ).fetchall()
+    branches = catalyst_store.select("branches", where={"hospital_id": h["id"], "is_active": True})
+    branches.sort(key=lambda b: _branch_name(b).lower())
 
-        branch_specs_map = {
-            b["id"]: get_branch_active_specialities(conn, h["id"], b["id"])
-            for b in branches
+    active_bds = catalyst_store.select("branch_departments", where={"is_active": True})
+    active_das = catalyst_store.select("doctor_assignments", where={"is_active": True})
+
+    bds_by_branch: Dict[str, set] = {}
+    for bd in active_bds:
+        bid = bd.get("branch_id")
+        if bid and bd.get("id"):
+            bds_by_branch.setdefault(bid, set()).add(bd["id"])
+
+    branch_doc_counts: Dict[str, int] = {}
+    for b in branches:
+        bid = b["id"]
+        bd_ids = bds_by_branch.get(bid, set())
+        doc_ids = {
+            da["doctor_id"]
+            for da in active_das
+            if da.get("doctor_id")
+            and (da.get("branch_department_id") in bd_ids or da.get("branch_id") == bid)
         }
+        branch_doc_counts[bid] = len(doc_ids)
 
+    branch_specs_map = {
+        b["id"]: get_branch_active_specialities(None, h["id"], b["id"])
+        for b in branches
+    }
+
+    accreditations = _parse_json_field(h.get("accreditations"), [])
+    if not isinstance(accreditations, list):
         accreditations = []
-        if h["accreditations"]:
-            try:
-                accreditations = json.loads(h["accreditations"])
-            except Exception:
-                accreditations = []
 
-        h_dict = dict(h)
-        return {
-            "coming_soon": False,
+    return {
+        "coming_soon": False,
+        "is_published": True,
+        "hospital": {
+            "id": h["id"],
+            "name": h.get("name"),
+            "legal_name": h.get("legal_name"),
+            "slug": h.get("slug"),
+            "tagline": h.get("tagline"),
+            "description": h.get("description"),
+            "quote": h.get("quote"),
+            "about": h.get("about"),
+            "hero_image_url": h.get("hero_image_url"),
+            "hero_layout": h.get("hero_layout") or "image_right",
+            "landing_template": h.get("landing_template") or "default",
             "is_published": True,
-            "hospital": {
-                "id": h["id"],
-                "name": h["name"],
-                "legal_name": h["legal_name"],
-                "slug": h["slug"],
-                "tagline": h["tagline"],
-                "description": h["description"],
-                "quote": h_dict.get("quote"),
-                "about": h_dict.get("about"),
-                "hero_image_url": h_dict.get("hero_image_url"),
-                "hero_layout": h_dict.get("hero_layout") or "image_right",
-                "landing_template": h_dict.get("landing_template") or "default",
-                "is_published": True,
-                "logo_url": h["logo_url"],
-                "cover_image_url": h["cover_image_url"],
-                "website_url": h["website_url"],
-                "contact_email": h["contact_email"],
-                "contact_phone": h["contact_phone"],
-                "social_links": parse_social_links(h_dict.get("social_links")),
-                "city": h["city"],
-                "state": h["state"],
-                "postal_code": h["postal_code"],
-                "timezone": h["timezone"],
-                "accreditations": accreditations
-            },
-            "branches": [
-                {
-                    "id": b["id"],
-                    "name": b["name"],
-                    "slug": b["slug"] or b["code"].lower(),
-                    "code": b["code"],
-                    "address_line1": b["address_line1"],
-                    "city": b["city"],
-                    "state": b["state"],
-                    "postal_code": b["postal_code"],
-                    "timezone": b["timezone"],
-                    "phone": b["phone"],
-                    "email": b["email"],
-                    "image_url": dict(b).get("image_url"),
-                    "map_url": dict(b).get("map_url"),
-                    "operating_hours": dict(b).get("operating_hours"),
-                    "emergency_phone": dict(b).get("emergency_phone"),
-                    "description": dict(b).get("description"),
-                    "doctor_count": b["doctor_count"],
-                    "speciality_count": len(branch_specs_map.get(b["id"], [])),
-                    "specialities": branch_specs_map.get(b["id"], []),
-                }
-                for b in branches
-            ]
-        }
+            "logo_url": h.get("logo_url"),
+            "cover_image_url": h.get("cover_image_url"),
+            "website_url": h.get("website_url"),
+            "contact_email": h.get("contact_email"),
+            "contact_phone": h.get("contact_phone") or h.get("phone"),
+            "social_links": parse_social_links(h.get("social_links")),
+            "city": h.get("city"),
+            "state": h.get("state"),
+            "postal_code": h.get("postal_code"),
+            "timezone": h.get("timezone"),
+            "accreditations": accreditations,
+        },
+        "branches": [
+            {
+                "id": b["id"],
+                "name": _branch_name(b),
+                "slug": b.get("slug") or (b.get("code") or "").lower(),
+                "code": b.get("code"),
+                "address_line1": _branch_address_line1(b),
+                "city": b.get("city"),
+                "state": b.get("state"),
+                "postal_code": b.get("postal_code"),
+                "timezone": b.get("timezone"),
+                "phone": b.get("phone"),
+                "email": b.get("email"),
+                "image_url": b.get("image_url"),
+                "map_url": b.get("map_url"),
+                "operating_hours": b.get("operating_hours"),
+                "emergency_phone": b.get("emergency_phone"),
+                "description": b.get("description"),
+                "doctor_count": branch_doc_counts.get(b["id"], 0),
+                "speciality_count": len(branch_specs_map.get(b["id"], [])),
+                "specialities": branch_specs_map.get(b["id"], []),
+            }
+            for b in branches
+        ],
+    }
 
 
 # ==============================================================================
@@ -510,30 +592,26 @@ def get_branch_specialities(hospital_slug: str, branch_slug: str):
     Returns ONLY active hospital_specialities for this hospital that have active doctor
     assignments at this branch. Never uses global catalog or dummy items.
     """
-    with get_db() as conn:
-        h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (hospital_slug,)).fetchone()
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return _coming_soon_for_row(h, {"branch": None, "specialities": []})
+    h = catalyst_store.find_one("hospitals", slug=hospital_slug, is_active=True)
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return _coming_soon_for_row(h, {"branch": None, "specialities": []})
 
-        b = conn.execute(
-            "SELECT id, name, slug FROM branches WHERE hospital_id = ? AND (slug = ? OR code = ?) AND is_active = 1",
-            (h["id"], branch_slug, branch_slug.upper())
-        ).fetchone()
-        if not b:
-            raise HTTPException(status_code=404, detail="Branch not found")
+    b = _find_active_branch(h["id"], branch_slug)
+    if not b:
+        raise HTTPException(status_code=404, detail="Branch not found")
 
-        specialities = get_branch_active_specialities(conn, h["id"], b["id"])
+    specialities = get_branch_active_specialities(None, h["id"], b["id"])
 
-        return {
-            "branch": {
-                "id": b["id"],
-                "name": b["name"],
-                "slug": b["slug"]
-            },
-            "specialities": specialities
-        }
+    return {
+        "branch": {
+            "id": b["id"],
+            "name": _branch_name(b),
+            "slug": b.get("slug"),
+        },
+        "specialities": specialities,
+    }
 
 
 # ==============================================================================
@@ -546,95 +624,113 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
     Returns active doctors assigned to this branch for this hospital-scoped active speciality.
     Resolves doctor slug exclusively from hospital_doctor_slugs.
     """
-    with get_db() as conn:
-        h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (hospital_slug,)).fetchone()
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return _coming_soon_for_row(h, {"branch": None, "speciality": None, "doctors": []})
+    h = catalyst_store.find_one("hospitals", slug=hospital_slug, is_active=True)
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return _coming_soon_for_row(h, {"branch": None, "speciality": None, "doctors": []})
 
-        b = conn.execute(
-            "SELECT id, name, slug, timezone, address_line1, city FROM branches WHERE hospital_id = ? AND (slug = ? OR code = ?) AND is_active = 1",
-            (h["id"], branch_slug, branch_slug.upper())
-        ).fetchone()
-        if not b:
-            raise HTTPException(status_code=404, detail="Branch not found")
+    b = _find_active_branch(h["id"], branch_slug)
+    if not b:
+        raise HTTPException(status_code=404, detail="Branch not found")
 
-        s = conn.execute(
-            """
-            SELECT
-                hs.speciality_id AS id,
-                COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS name,
-                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) AS slug
-            FROM hospital_specialities hs
-            JOIN specialities sp ON sp.id = hs.speciality_id
-            WHERE hs.hospital_id = ?
-              AND hs.is_active = 1
-              AND (lower(trim(COALESCE(NULLIF(trim(hs.slug), ''), sp.slug))) = lower(?) OR lower(sp.slug) = lower(?))
-            LIMIT 1
-            """,
-            (h["id"], spec_slug, spec_slug),
-        ).fetchone()
-        if not s:
-            raise HTTPException(status_code=404, detail="Speciality not found")
+    s = _find_active_hospital_speciality_by_slug(h["id"], spec_slug)
+    if not s:
+        raise HTTPException(status_code=404, detail="Speciality not found")
 
-        rows = conn.execute(
-            """
-            SELECT 
-                d.id as doctor_id,
-                hds.slug as doctor_slug,
-                p.first_name,
-                p.last_name,
-                p.avatar_url,
-                d.qualification,
-                d.experience_years,
-                d.bio,
-                COALESCE(da.consultation_fee, d.consultation_fee) as consultation_fee,
-                da.id as assignment_id,
-                da.consultation_mode
-            FROM doctor_assignments da
-            JOIN doctors d ON da.doctor_id = d.id
-            JOIN profiles p ON d.id = p.id
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN hospital_doctor_slugs hds ON (hds.hospital_id = ? AND hds.doctor_id = d.id)
-            WHERE bd.branch_id = ? AND da.is_active = 1 AND (
-                da.speciality_id = ?
-                OR EXISTS (
-                    SELECT 1 FROM doctor_specialities ds
-                    WHERE ds.doctor_id = d.id
-                      AND ds.speciality_id = ?
-                      AND ds.is_active = 1
-                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
-                )
-            )
-            ORDER BY p.first_name ASC
-            """,
-            (h["id"], b["id"], s["id"], s["id"], h["id"])
-        ).fetchall()
+    branch_bd_ids = {
+        bd["id"]
+        for bd in catalyst_store.select("branch_departments", where={"branch_id": b["id"]})
+        if bd.get("id")
+    }
+    doctors_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
+    hds_by_doc = {
+        row["doctor_id"]: row
+        for row in catalyst_store.select("hospital_doctor_slugs", where={"hospital_id": h["id"]})
+        if row.get("doctor_id")
+    }
+    docs_with_spec = {
+        ds["doctor_id"]
+        for ds in catalyst_store.select(
+            "doctor_specialities",
+            where={"speciality_id": s["id"], "is_active": True},
+        )
+        if ds.get("doctor_id") and ds.get("hospital_id") in (h["id"], None, "")
+    }
 
-        branch_address = ", ".join(
-            [str(part).strip() for part in (b["address_line1"], b["city"]) if part and str(part).strip()]
-        ) or None
-        branch_tz = get_timezone_obj(b["timezone"] or "Asia/Kolkata")
-        day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
-        doctors = []
-        for r in rows:
-            rules = conn.execute(
-                "SELECT day_of_week, slot_duration_minutes, session_type FROM schedule_rules WHERE doctor_assignment_id = ? AND is_active = 1 ORDER BY day_of_week ASC",
-                (r["assignment_id"],)
-            ).fetchall()
+    matched_rows: List[Dict[str, Any]] = []
+    for da in catalyst_store.select("doctor_assignments", where={"is_active": True}):
+        if da.get("branch_department_id") not in branch_bd_ids and da.get("branch_id") != b["id"]:
+            continue
+        doc_id = da.get("doctor_id")
+        if not doc_id:
+            continue
+        if da.get("speciality_id") != s["id"] and doc_id not in docs_with_spec:
+            continue
+        d = doctors_by_id.get(doc_id)
+        p = users_by_id.get(doc_id)
+        hds = hds_by_doc.get(doc_id)
+        if not d or not p or not hds:
+            continue
+        fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
+        matched_rows.append(
+            {
+                "doctor_id": d["id"],
+                "doctor_slug": hds["slug"],
+                "first_name": p.get("first_name") or "",
+                "last_name": p.get("last_name") or "",
+                "avatar_url": p.get("avatar_url") or d.get("avatar_url"),
+                "qualification": d.get("qualification"),
+                "experience_years": d.get("experience_years"),
+                "bio": d.get("bio"),
+                "consultation_fee": fee,
+                "assignment_id": da["id"],
+                "consultation_mode": da.get("consultation_mode"),
+            }
+        )
 
-            working_days = sorted(list(set(r_item["day_of_week"] for r_item in rules)))
-            working_days_text = [day_names.get(d_num, "Mon") for d_num in working_days]
-            slot_duration = rules[0]["slot_duration_minutes"] if rules else None
-            next_available = _find_next_available_slot(
-                conn, r["assignment_id"], b["id"], h["id"], branch_tz
-            )
+    matched_rows.sort(key=lambda r: (r["first_name"] or "").lower())
 
-            raw_name = f"{r['first_name']} {r['last_name']}".strip()
-            full_name = raw_name if raw_name.lower().startswith("dr") else f"Dr. {raw_name}"
+    # Preload schedule data once for this request so slot lookup stays fast & live
+    all_active_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
+    all_exceptions = catalyst_store.list_all("schedule_exceptions")
+    all_appts = catalyst_store.list_all("appointments")
 
-            doctors.append({
+    addr_line1 = _branch_address_line1(b)
+    branch_address = ", ".join(
+        [str(part).strip() for part in (addr_line1, b.get("city")) if part and str(part).strip()]
+    ) or None
+    branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
+    day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
+
+    doctors = []
+    for r in matched_rows:
+        rules = [
+            rl
+            for rl in all_active_rules
+            if rl.get("doctor_assignment_id") == r["assignment_id"]
+        ]
+        rules.sort(key=lambda rl: (int(rl["day_of_week"]) if rl.get("day_of_week") is not None else 99))
+
+        working_days = sorted(list({int(rl["day_of_week"]) for rl in rules if rl.get("day_of_week") is not None}))
+        working_days_text = [day_names.get(d_num, "Mon") for d_num in working_days]
+        slot_duration = rules[0].get("slot_duration_minutes") if rules else None
+        next_available = _find_next_available_slot(
+            r["assignment_id"],
+            b["id"],
+            h["id"],
+            branch_tz,
+            all_rules=all_active_rules,
+            all_exceptions=all_exceptions,
+            all_appts=all_appts,
+        )
+
+        raw_name = f"{r['first_name']} {r['last_name']}".strip()
+        full_name = raw_name if raw_name.lower().startswith("dr") else f"Dr. {raw_name}"
+
+        doctors.append(
+            {
                 "id": r["doctor_id"],
                 "doctor_slug": r["doctor_slug"],
                 "assignment_id": r["assignment_id"],
@@ -647,7 +743,7 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "bio": r["bio"] or None,
                 "designation": None,
                 "speciality_name": s["name"],
-                "branch_name": b["name"],
+                "branch_name": _branch_name(b),
                 "branch_address": branch_address,
                 "consultation_fee": r["consultation_fee"],
                 "consultation_mode": r["consultation_mode"],
@@ -655,16 +751,24 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "working_days": working_days_text,
                 "has_rules": len(rules) > 0,
                 "next_available": next_available,
-            })
+            }
+        )
 
-        branch_dict = dict(b)
-        branch_dict["address"] = branch_address
-        return {
-            "hospital": dict(h),
-            "branch": branch_dict,
-            "speciality": dict(s),
-            "doctors": doctors
-        }
+    branch_dict = {
+        "id": b["id"],
+        "name": _branch_name(b),
+        "slug": b.get("slug"),
+        "timezone": b.get("timezone"),
+        "address_line1": addr_line1,
+        "city": b.get("city"),
+        "address": branch_address,
+    }
+    return {
+        "hospital": dict(h),
+        "branch": branch_dict,
+        "speciality": dict(s),
+        "doctors": doctors,
+    }
 
 
 # ==============================================================================
@@ -677,177 +781,195 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
     Authoritative doctor profile scoped strictly to this hospital via hospital_doctor_slugs.
     Returns doctor profile, branch assignments within this hospital, and practice details.
     """
-    with get_db() as conn:
-        h, redir_h_slug = _resolve_hospital_or_redirect(conn, hospital_slug)
-        if redir_h_slug:
-            return {"redirect": True, "new_slug": redir_h_slug, "redirect_to": f"/{redir_h_slug}/{doctor_slug}"}
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return _coming_soon_for_row(h, {"doctor": None, "branches": []})
+    h, redir_h_slug = _resolve_hospital_or_redirect(hospital_slug)
+    if redir_h_slug:
+        return {"redirect": True, "new_slug": redir_h_slug, "redirect_to": f"/{redir_h_slug}/{doctor_slug}"}
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return _coming_soon_for_row(h, {"doctor": None, "branches": []})
 
-        # Resolve doctor slug from hospital_doctor_slugs
-        hds = conn.execute(
-            "SELECT * FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-            (h["id"], doctor_slug)
-        ).fetchone()
+    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=doctor_slug)
+    if not hds:
+        redir_d = _find_doctor_redirect(h["id"], doctor_slug)
+        if redir_d:
+            return {"redirect": True, "new_slug": redir_d, "redirect_to": f"/{h['slug']}/{redir_d}"}
+        raise HTTPException(status_code=404, detail=f"Doctor '{doctor_slug}' not found at {h['name']}")
 
-        if not hds:
-            # Check redirect
-            redir_d = conn.execute(
-                "SELECT new_slug FROM slug_redirects WHERE entity_type = 'doctor' AND hospital_id = ? AND old_slug = ? ORDER BY created_at DESC LIMIT 1",
-                (h["id"], doctor_slug)
-            ).fetchone()
-            if redir_d:
-                return {"redirect": True, "new_slug": redir_d["new_slug"], "redirect_to": f"/{h['slug']}/{redir_d['new_slug']}"}
-            raise HTTPException(status_code=404, detail=f"Doctor '{doctor_slug}' not found at {h['name']}")
+    doctor_id = hds["doctor_id"]
 
-        doctor_id = hds["doctor_id"]
+    d = catalyst_store.find_one("doctors", id=doctor_id)
+    p = catalyst_store.find_one("users", id=doctor_id)
+    if not d or not p:
+        raise HTTPException(status_code=404, detail="Doctor profile data missing")
 
-        d = conn.execute("SELECT * FROM doctors WHERE id = ?", (doctor_id,)).fetchone()
-        p = conn.execute("SELECT * FROM profiles WHERE id = ?", (doctor_id,)).fetchone()
-        if not d or not p:
-            raise HTTPException(status_code=404, detail="Doctor profile data missing")
+    active_branches_by_id = {
+        b["id"]: b
+        for b in catalyst_store.select("branches", where={"hospital_id": h["id"], "is_active": True})
+        if b.get("id")
+    }
+    bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments") if bd.get("id")}
+    active_hs_by_spec = {
+        hs["speciality_id"]: hs
+        for hs in catalyst_store.select("hospital_specialities", where={"hospital_id": h["id"], "is_active": True})
+        if hs.get("speciality_id")
+    }
+    spec_by_id = {sp["id"]: sp for sp in catalyst_store.list_all("specialities") if sp.get("id")}
 
-        # Query all active assignments for this doctor within this hospital (resolved via hospital_specialities)
-        assignments = conn.execute(
-            """
-            SELECT da.*,
-                   b.id as branch_id, b.name as branch_name, b.slug as branch_slug,
-                   b.address_line1, b.city, b.timezone, b.image_url as branch_image_url, b.map_url as branch_map_url,
-                   s.id as speciality_id,
-                   COALESCE(NULLIF(trim(hs.name), ''), s.name) as speciality_name,
-                   COALESCE(NULLIF(trim(hs.slug), ''), s.slug) as speciality_slug,
-                   COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') as icon_name
-            FROM doctor_assignments da
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN branches b ON bd.branch_id = b.id
-            LEFT JOIN hospital_specialities hs ON hs.hospital_id = b.hospital_id AND hs.speciality_id = da.speciality_id AND hs.is_active = 1
-            LEFT JOIN specialities s ON da.speciality_id = s.id AND hs.id IS NOT NULL
-            WHERE da.doctor_id = ? AND b.hospital_id = ? AND da.is_active = 1 AND b.is_active = 1
-            ORDER BY b.name ASC
-            """,
-            (doctor_id, h["id"])
-        ).fetchall()
+    raw_assignments = catalyst_store.select(
+        "doctor_assignments",
+        where={"doctor_id": doctor_id, "is_active": True},
+    )
+    assignments: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    for da in raw_assignments:
+        bd = bd_by_id.get(da.get("branch_department_id") or "")
+        bid = (bd.get("branch_id") if bd else None) or da.get("branch_id")
+        b = active_branches_by_id.get(bid or "")
+        if not b:
+            continue
+        assignments.append((da, b))
 
-        day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
-        branches_data = []
-        for a in assignments:
-            rules = conn.execute(
-                "SELECT * FROM schedule_rules WHERE doctor_assignment_id = ? AND is_active = 1 ORDER BY day_of_week ASC, start_time ASC",
-                (a["id"],)
-            ).fetchall()
+    assignments.sort(key=lambda pair: _branch_name(pair[1]).lower())
 
-            working_days = sorted(list(set(r["day_of_week"] for r in rules)))
-            working_days_text = [day_names.get(w, "Mon") for w in working_days]
-            slot_duration = rules[0]["slot_duration_minutes"] if rules else None
-            branch_tz = get_timezone_obj(a["timezone"] or "Asia/Kolkata")
-            next_available = _find_next_available_slot(
-                conn, a["id"], a["branch_id"], h["id"], branch_tz
+    all_active_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
+    all_exceptions = catalyst_store.list_all("schedule_exceptions")
+    all_appts = catalyst_store.list_all("appointments")
+
+    day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
+    branches_data = []
+    for da, b in assignments:
+        rules = [
+            rl
+            for rl in all_active_rules
+            if rl.get("doctor_assignment_id") == da["id"]
+        ]
+        rules.sort(
+            key=lambda rl: (
+                int(rl["day_of_week"]) if rl.get("day_of_week") is not None else 99,
+                str(rl.get("start_time") or ""),
             )
-            full_branch_address = ", ".join(
-                [str(part).strip() for part in (a["address_line1"], a["city"]) if part and str(part).strip()]
-            ) or None
+        )
 
-            branches_data.append({
-                "assignment_id": a["id"],
-                "branch_id": a["branch_id"],
-                "branch_name": a["branch_name"],
-                "branch_slug": a["branch_slug"],
-                "address": a["address_line1"],
-                "city": a["city"],
+        working_days = sorted(list({int(r["day_of_week"]) for r in rules if r.get("day_of_week") is not None}))
+        working_days_text = [day_names.get(w, "Mon") for w in working_days]
+        slot_duration = rules[0].get("slot_duration_minutes") if rules else None
+        branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
+        next_available = _find_next_available_slot(
+            da["id"],
+            b["id"],
+            h["id"],
+            branch_tz,
+            all_rules=all_active_rules,
+            all_exceptions=all_exceptions,
+            all_appts=all_appts,
+        )
+
+        addr_line1 = _branch_address_line1(b)
+        full_branch_address = ", ".join(
+            [str(part).strip() for part in (addr_line1, b.get("city")) if part and str(part).strip()]
+        ) or None
+
+        da_spec_id = da.get("speciality_id")
+        hs = active_hs_by_spec.get(da_spec_id or "") if da_spec_id else None
+        sp = spec_by_id.get(da_spec_id or "") if hs else None
+        spec_obj = None
+        if hs and sp:
+            spec_obj = {
+                "id": sp["id"],
+                "name": (hs.get("name") or "").strip() or sp.get("name"),
+                "slug": (hs.get("slug") or "").strip() or sp.get("slug"),
+                "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+            }
+
+        branches_data.append(
+            {
+                "assignment_id": da["id"],
+                "branch_id": b["id"],
+                "branch_name": _branch_name(b),
+                "branch_slug": b.get("slug"),
+                "address": addr_line1,
+                "city": b.get("city"),
                 "full_address": full_branch_address,
-                "image_url": dict(a).get("branch_image_url"),
-                "map_url": dict(a).get("branch_map_url"),
-                "timezone": a["timezone"],
-                "consultation_fee": a["consultation_fee"] or d["consultation_fee"],
-                "designation": dict(a).get("designation") or None,
-                "speciality": {
-                    "id": a["speciality_id"],
-                    "name": a["speciality_name"],
-                    "slug": a["speciality_slug"],
-                    "icon_name": a["icon_name"]
-                } if a["speciality_id"] else None,
+                "image_url": b.get("image_url"),
+                "map_url": b.get("map_url"),
+                "timezone": b.get("timezone"),
+                "consultation_fee": da.get("consultation_fee") or d.get("consultation_fee"),
+                "designation": da.get("designation") or None,
+                "speciality": spec_obj,
                 "slot_duration_minutes": slot_duration,
                 "working_days": working_days_text,
                 "next_available": next_available,
-                "rules": [dict(r) for r in rules]
-            })
+                "rules": [dict(r) for r in rules],
+            }
+        )
 
-        d_dict = dict(d)
-        p_dict = dict(p)
+    first = p.get("first_name") or ""
+    last = p.get("last_name") or ""
+    raw_name = f"{first} {last}".strip()
+    full_name = raw_name if raw_name.lower().startswith("dr") else f"Dr. {raw_name}"
 
-        import json
-        def parse_json(val, default):
-            if not val:
-                return default
-            try:
-                return json.loads(val)
-            except Exception:
-                return default
+    ds_rows = [
+        ds
+        for ds in catalyst_store.select("doctor_specialities", where={"doctor_id": doctor_id, "is_active": True})
+        if ds.get("hospital_id") in (h["id"], None, "")
+    ]
+    doc_specialities: List[Dict[str, Any]] = []
+    seen_doc_spec_ids = set()
+    for ds in ds_rows:
+        sid = ds.get("speciality_id")
+        if not sid or sid in seen_doc_spec_ids:
+            continue
+        hs = active_hs_by_spec.get(sid)
+        sp = spec_by_id.get(sid)
+        if not hs or not sp:
+            continue
+        seen_doc_spec_ids.add(sid)
+        doc_specialities.append(
+            {
+                "id": sid,
+                "name": (hs.get("name") or "").strip() or sp.get("name") or "",
+                "slug": (hs.get("slug") or "").strip() or sp.get("slug") or "",
+                "is_primary": bool(ds.get("is_primary")),
+            }
+        )
+    doc_specialities.sort(key=lambda item: (0 if item.get("is_primary") else 1, (item.get("name") or "").lower()))
 
-        first = p_dict.get('first_name') or ''
-        last = p_dict.get('last_name') or ''
-        raw_name = f"{first} {last}".strip()
-        full_name = raw_name if raw_name.lower().startswith("dr") else f"Dr. {raw_name}"
+    if not doc_specialities:
+        seen_s = set()
+        for bd in branches_data:
+            if bd.get("speciality") and bd["speciality"]["id"] not in seen_s:
+                seen_s.add(bd["speciality"]["id"])
+                doc_specialities.append(bd["speciality"])
 
-        doc_specs_rows = conn.execute(
-            """
-            SELECT
-                hs.speciality_id AS id,
-                COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-                COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-                ds.is_primary
-            FROM hospital_specialities hs
-            JOIN specialities s ON s.id = hs.speciality_id
-            JOIN doctor_specialities ds ON hs.speciality_id = ds.speciality_id
-            WHERE hs.hospital_id = ?
-              AND hs.is_active = 1
-              AND ds.doctor_id = ?
-              AND ds.is_active = 1
-              AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
-            ORDER BY ds.is_primary DESC, lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-            """,
-            (h["id"], doctor_id, h["id"]),
-        ).fetchall()
-        doc_specialities = [dict(sp) for sp in doc_specs_rows]
-        if not doc_specialities:
-            seen_s = set()
-            for bd in branches_data:
-                if bd.get("speciality") and bd["speciality"]["id"] not in seen_s:
-                    seen_s.add(bd["speciality"]["id"])
-                    doc_specialities.append(bd["speciality"])
-
-        return {
-            "doctor": {
-                "id": doctor_id,
-                "doctor_slug": hds["slug"],
-                "name": full_name,
-                "first_name": first,
-                "last_name": last,
-                "avatar_url": p_dict.get("avatar_url"),
-                "qualification": d_dict.get("qualification"),
-                "experience_years": d_dict.get("experience_years", 0),
-                "bio": d_dict.get("bio"),
-                "specialities": doc_specialities,
-                "medical_license_number": d_dict.get("medical_license_number"),
-                "registration_council": d_dict.get("registration_council"),
-                "registration_year": d_dict.get("registration_year"),
-                "is_verified": bool(d_dict.get("is_verified", 1)),
-                "awards": parse_json(d_dict.get("awards"), []),
-                "memberships": parse_json(d_dict.get("memberships"), []),
-                "qualifications_detail": parse_json(d_dict.get("qualifications_detail"), [])
-            },
-            "hospital": {
-                "id": h["id"],
-                "name": h["name"],
-                "slug": h["slug"],
-                "logo_url": h["logo_url"],
-                "contact_phone": h["contact_phone"]
-            },
-            "branches": branches_data
-        }
-
+    return {
+        "doctor": {
+            "id": doctor_id,
+            "doctor_slug": hds["slug"],
+            "name": full_name,
+            "first_name": first,
+            "last_name": last,
+            "avatar_url": p.get("avatar_url") or d.get("avatar_url"),
+            "qualification": d.get("qualification"),
+            "experience_years": d.get("experience_years") if d.get("experience_years") is not None else 0,
+            "bio": d.get("bio"),
+            "specialities": doc_specialities,
+            "medical_license_number": d.get("medical_license_number"),
+            "registration_council": d.get("registration_council"),
+            "registration_year": d.get("registration_year"),
+            "is_verified": bool(d.get("is_verified", True)),
+            "awards": _parse_json_field(d.get("awards"), []),
+            "memberships": _parse_json_field(d.get("memberships"), []),
+            "qualifications_detail": _parse_json_field(d.get("qualifications_detail"), []),
+        },
+        "hospital": {
+            "id": h["id"],
+            "name": h.get("name"),
+            "slug": h.get("slug"),
+            "logo_url": h.get("logo_url"),
+            "contact_phone": h.get("contact_phone") or h.get("phone"),
+        },
+        "branches": branches_data,
+    }
 
 
 def get_timezone_obj(tz_name: Optional[str]):
@@ -862,12 +984,15 @@ def get_timezone_obj(tz_name: Optional[str]):
 
 
 def _compute_slots_for_date(
-    conn,
     assignment_id: str,
     branch_id: str,
     hospital_id: str,
     req_date: date,
     branch_tz,
+    *,
+    all_rules: Optional[List[Dict[str, Any]]] = None,
+    all_exceptions: Optional[List[Dict[str, Any]]] = None,
+    all_appts: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Computes live available consultation slots for a given assignment and date."""
     date_str = req_date.strftime("%Y-%m-%d")
@@ -884,20 +1009,30 @@ def _compute_slots_for_date(
             "reason": "Cannot book appointments in the past",
         }
 
-    exceptions = conn.execute(
-        """
-        SELECT * FROM schedule_exceptions
-        WHERE exception_date = ? AND (
-            (doctor_assignment_id = ? AND exception_type = 'doctor_leave') OR
-            (branch_id = ? AND exception_type = 'branch_closure') OR
-            (hospital_id = ? AND exception_type = 'hospital_holiday')
+    exc_source = all_exceptions if all_exceptions is not None else catalyst_store.list_all("schedule_exceptions")
+    exceptions = [
+        e
+        for e in exc_source
+        if str(e.get("exception_date") or "")[:10] == date_str
+        and (
+            (e.get("doctor_assignment_id") == assignment_id and e.get("exception_type") == "doctor_leave")
+            or (e.get("branch_id") == branch_id and e.get("exception_type") == "branch_closure")
+            or (e.get("hospital_id") == hospital_id and e.get("exception_type") == "hospital_holiday")
+            or (
+                bool(e.get("is_facility_closure"))
+                and (
+                    e.get("branch_id") == branch_id
+                    or (e.get("hospital_id") == hospital_id and not e.get("branch_id"))
+                )
+            )
         )
-        """,
-        (date_str, assignment_id, branch_id, hospital_id),
-    ).fetchall()
+    ]
 
     if exceptions:
-        reasons = [e["reason"] or e["exception_type"].replace("_", " ").title() for e in exceptions]
+        reasons = [
+            e.get("reason") or str(e.get("exception_type") or "Closed").replace("_", " ").title()
+            for e in exceptions
+        ]
         return {
             "date": date_str,
             "slots": [],
@@ -908,14 +1043,20 @@ def _compute_slots_for_date(
         }
 
     dow = (req_date.weekday() + 1) % 7
-    rules = conn.execute(
-        """
-        SELECT * FROM schedule_rules
-        WHERE doctor_assignment_id = ? AND day_of_week = ? AND is_active = 1
-        ORDER BY start_time ASC
-        """,
-        (assignment_id, dow),
-    ).fetchall()
+    rules_source = (
+        all_rules
+        if all_rules is not None
+        else catalyst_store.select("schedule_rules", where={"doctor_assignment_id": assignment_id, "is_active": True})
+    )
+    rules = [
+        r
+        for r in rules_source
+        if r.get("doctor_assignment_id") == assignment_id
+        and bool(r.get("is_active", True))
+        and r.get("day_of_week") is not None
+        and int(r["day_of_week"]) == dow
+    ]
+    rules.sort(key=lambda r: str(r.get("start_time") or ""))
 
     if not rules:
         return {
@@ -927,26 +1068,34 @@ def _compute_slots_for_date(
             "message": "Doctor does not consult at this branch on this day of the week.",
         }
 
-    booked_appts = conn.execute(
-        """
-        SELECT start_time, end_time FROM appointments
-        WHERE doctor_assignment_id = ? AND appointment_date = ? AND status != 'cancelled'
-        """,
-        (assignment_id, date_str),
-    ).fetchall()
-    booked_starts = set(ba["start_time"] for ba in booked_appts)
+    appts_source = (
+        all_appts
+        if all_appts is not None
+        else catalyst_store.select(
+            "appointments",
+            where={"doctor_assignment_id": assignment_id, "appointment_date": date_str},
+        )
+    )
+    booked_starts = {
+        a.get("start_time")
+        for a in appts_source
+        if a.get("doctor_assignment_id") == assignment_id
+        and str(a.get("appointment_date") or "")[:10] == date_str
+        and (a.get("status") or "").lower() != "cancelled"
+        and a.get("start_time")
+    }
 
     generated_slots = []
     is_today = req_date == today_in_branch
     current_time_str = now_in_branch.strftime("%H:%M")
 
     for rule in rules:
-        start_str = rule["start_time"]
-        end_str = rule["end_time"]
-        duration = int(rule["slot_duration_minutes"] or 20)
-        break_start = rule["break_start_time"]
-        break_end = rule["break_end_time"]
-        session_type = rule["session_type"]
+        start_str = rule.get("start_time") or ""
+        end_str = rule.get("end_time") or ""
+        duration = int(rule.get("slot_duration_minutes") or rule.get("slot_duration") or 20)
+        break_start = rule.get("break_start_time")
+        break_end = rule.get("break_end_time")
+        session_type = rule.get("session_type") or rule.get("session")
 
         try:
             cur_t = datetime.strptime(start_str, "%H:%M")
@@ -964,13 +1113,15 @@ def _compute_slots_for_date(
             is_booked = s_slot in booked_starts
 
             if not in_break and not is_past:
-                generated_slots.append({
-                    "start_time": s_slot,
-                    "end_time": e_slot,
-                    "session_type": session_type,
-                    "duration_minutes": duration,
-                    "status": "booked" if is_booked else "available",
-                })
+                generated_slots.append(
+                    {
+                        "start_time": s_slot,
+                        "end_time": e_slot,
+                        "session_type": session_type,
+                        "duration_minutes": duration,
+                        "status": "booked" if is_booked else "available",
+                    }
+                )
 
             cur_t += delta
 
@@ -985,18 +1136,42 @@ def _compute_slots_for_date(
 
 
 def _find_next_available_slot(
-    conn,
     assignment_id: str,
     branch_id: str,
     hospital_id: str,
     branch_tz,
     horizon_days: int = 14,
+    *,
+    all_rules: Optional[List[Dict[str, Any]]] = None,
+    all_exceptions: Optional[List[Dict[str, Any]]] = None,
+    all_appts: Optional[List[Dict[str, Any]]] = None,
 ) -> Optional[Dict[str, str]]:
     """Finds the earliest bookable slot across the upcoming horizon from live schedule."""
+    rules_src = (
+        all_rules
+        if all_rules is not None
+        else catalyst_store.select("schedule_rules", where={"doctor_assignment_id": assignment_id, "is_active": True})
+    )
+    exc_src = all_exceptions if all_exceptions is not None else catalyst_store.list_all("schedule_exceptions")
+    appts_src = (
+        all_appts
+        if all_appts is not None
+        else catalyst_store.select("appointments", where={"doctor_assignment_id": assignment_id})
+    )
+
     today_in_branch = datetime.now(branch_tz).date()
     for offset in range(horizon_days):
         candidate_date = today_in_branch + timedelta(days=offset)
-        res = _compute_slots_for_date(conn, assignment_id, branch_id, hospital_id, candidate_date, branch_tz)
+        res = _compute_slots_for_date(
+            assignment_id,
+            branch_id,
+            hospital_id,
+            candidate_date,
+            branch_tz,
+            all_rules=rules_src,
+            all_exceptions=exc_src,
+            all_appts=appts_src,
+        )
         slots = res.get("slots") or []
         if slots:
             first = slots[0]
@@ -1031,56 +1206,52 @@ def get_doctor_available_slots(hospital_slug: str, doctor_slug: str, branch_slug
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid date format. Expected YYYY-MM-DD")
 
-    with get_db() as conn:
-        h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (hospital_slug,)).fetchone()
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return _coming_soon_for_row(
-                h,
-                {
-                    "date": date,
-                    "slots": [],
-                    "total_slots": 0,
-                    "available_count": 0,
-                    "blocked": True,
-                },
-            )
+    h = catalyst_store.find_one("hospitals", slug=hospital_slug, is_active=True)
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return _coming_soon_for_row(
+            h,
+            {
+                "date": date,
+                "slots": [],
+                "total_slots": 0,
+                "available_count": 0,
+                "blocked": True,
+            },
+        )
 
-        b = conn.execute(
-            "SELECT id, name, slug, timezone FROM branches WHERE hospital_id = ? AND (slug = ? OR code = ?) AND is_active = 1",
-            (h["id"], branch_slug, branch_slug.upper())
-        ).fetchone()
-        if not b:
-            raise HTTPException(status_code=404, detail="Branch not found")
+    b = _find_active_branch(h["id"], branch_slug)
+    if not b:
+        raise HTTPException(status_code=404, detail="Branch not found")
 
-        hds = conn.execute(
-            "SELECT doctor_id FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-            (h["id"], doctor_slug)
-        ).fetchone()
-        if not hds:
-            raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
+    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=doctor_slug)
+    if not hds:
+        raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
 
-        doctor_id = hds["doctor_id"]
+    doctor_id = hds["doctor_id"]
 
-        da = conn.execute(
-            """
-            SELECT da.id, da.consultation_fee
-            FROM doctor_assignments da
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            WHERE da.doctor_id = ? AND bd.branch_id = ? AND da.is_active = 1
-            LIMIT 1
-            """,
-            (doctor_id, b["id"])
-        ).fetchone()
-        if not da:
-            raise HTTPException(status_code=404, detail="Doctor is not assigned to this branch")
+    branch_bd_ids = {
+        bd["id"]
+        for bd in catalyst_store.select("branch_departments", where={"branch_id": b["id"]})
+        if bd.get("id")
+    }
+    da = next(
+        (
+            a
+            for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
+            if a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"]
+        ),
+        None,
+    )
+    if not da:
+        raise HTTPException(status_code=404, detail="Doctor is not assigned to this branch")
 
-        tz_name = b["timezone"] or "Asia/Kolkata"
-        branch_tz = get_timezone_obj(tz_name)
-        slot_result = _compute_slots_for_date(conn, da["id"], b["id"], h["id"], req_date, branch_tz)
-        slot_result["branch_timezone"] = tz_name
-        return slot_result
+    tz_name = b.get("timezone") or "Asia/Kolkata"
+    branch_tz = get_timezone_obj(tz_name)
+    slot_result = _compute_slots_for_date(da["id"], b["id"], h["id"], req_date, branch_tz)
+    slot_result["branch_timezone"] = tz_name
+    return slot_result
 
 
 # ==============================================================================
@@ -1229,232 +1400,303 @@ def _validate_and_normalize_booking(req: PatientBookingRequest, now_iso: str) ->
 @router.post("/book", status_code=status.HTTP_201_CREATED)
 def book_appointment_flow(req: PatientBookingRequest, request: Request):
     """
-    Submits patient booking.
+    Submits accountless patient booking (Zoho Catalyst Data Store):
     - Silent IP rate limiting
     - Server-side validation of patient fields & sanitized notes
-    - Immediate DB write transaction & double-booking prevention
-    - Upserts CRM contacts without overwriting existing phone-keyed name
+    - Atomic Catalyst slot lock (slot_reservations.slot_rowid unique constraint) for double-booking protection
+    - Upserts hospital-scoped CRM contacts without overwriting existing phone-keyed name
     - Enqueues WhatsApp confirmation only when whatsapp_consent is checked
     """
     client_ip = get_client_ip(request)
     check_ip_rate_limit(client_ip)
 
     now_iso = datetime.now(timezone.utc).isoformat()
-    with get_db(immediate=True) as conn:
-        h = conn.execute("SELECT * FROM hospitals WHERE slug = ? AND is_active = 1", (req.hospital_slug,)).fetchone()
-        if not h:
-            raise HTTPException(status_code=404, detail="Hospital not found")
-        if not bool(h["is_published"]):
-            return JSONResponse(
-                status_code=status.HTTP_403_FORBIDDEN,
-                content=_coming_soon_for_row(
-                    h,
-                    {
-                        "success": False,
-                        "detail": "This hospital page is coming soon. Online booking will open shortly.",
-                    },
-                ),
-            )
 
-        validated = _validate_and_normalize_booking(req, now_iso)
-
-        b = conn.execute(
-            "SELECT id, name, slug, address_line1, city FROM branches WHERE hospital_id = ? AND (slug = ? OR code = ?) AND is_active = 1",
-            (h["id"], req.branch_slug, req.branch_slug.upper())
-        ).fetchone()
-        if not b:
-            raise HTTPException(status_code=404, detail="Branch not found")
-
-        hds = conn.execute(
-            "SELECT doctor_id, slug FROM hospital_doctor_slugs WHERE hospital_id = ? AND slug = ?",
-            (h["id"], req.doctor_slug)
-        ).fetchone()
-        if not hds:
-            raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
-
-        doctor_id = hds["doctor_id"]
-
-        s = conn.execute(
-            """
-            SELECT
-                hs.speciality_id AS id,
-                COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS name,
-                COALESCE(NULLIF(trim(hs.slug), ''), sp.slug) AS slug
-            FROM hospital_specialities hs
-            JOIN specialities sp ON sp.id = hs.speciality_id
-            WHERE hs.hospital_id = ?
-              AND hs.is_active = 1
-              AND (lower(trim(COALESCE(NULLIF(trim(hs.slug), ''), sp.slug))) = lower(?) OR lower(sp.slug) = lower(?))
-            LIMIT 1
-            """,
-            (h["id"], req.speciality_slug, req.speciality_slug),
-        ).fetchone()
-        if not s:
-            raise HTTPException(status_code=404, detail="Speciality not found or inactive for this hospital")
-
-        da = conn.execute(
-            """
-            SELECT da.id, COALESCE(da.consultation_fee, d.consultation_fee, 900.0) as consultation_fee
-            FROM doctor_assignments da
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN doctors d ON da.doctor_id = d.id
-            WHERE da.doctor_id = ? AND bd.branch_id = ? AND da.is_active = 1 AND (
-                da.speciality_id = ?
-                OR EXISTS (
-                    SELECT 1 FROM doctor_specialities ds
-                    WHERE ds.doctor_id = da.doctor_id
-                      AND ds.speciality_id = ?
-                      AND ds.is_active = 1
-                      AND (ds.hospital_id IS NULL OR ds.hospital_id = ?)
-                )
-            )
-            LIMIT 1
-            """,
-            (doctor_id, b["id"], s["id"], s["id"], h["id"])
-        ).fetchone()
-        if not da:
-            raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
-
-        assignment_id = da["id"]
-        fee = float(da["consultation_fee"])
-
-        existing = conn.execute(
-            """
-            SELECT id FROM appointments
-            WHERE doctor_assignment_id = ? AND appointment_date = ? AND start_time = ? AND status != 'cancelled'
-            """,
-            (assignment_id, req.appointment_date, req.start_time)
-        ).fetchone()
-
-        if existing:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This time slot was just booked by another patient. Please select another available time slot."
-            )
-
-        cnt = conn.execute(
-            "SELECT COUNT(*) FROM appointments WHERE doctor_id = ? AND appointment_date = ?",
-            (doctor_id, req.appointment_date)
-        ).fetchone()[0]
-        digital_token = f"TK-{(cnt + 1):02d}"
-
-        appt_id = f"appt-{uuid.uuid4().hex[:12]}"
-        booking_ref = f"CANTO-{uuid.uuid4().hex[:8].upper()}"
-
-        try:
-            conn.execute(
-                """
-                INSERT INTO appointments (
-                    id, booking_reference, digital_token, patient_id, doctor_id,
-                    hospital_id, branch_id, doctor_assignment_id, slot_id,
-                    appointment_date, start_time, end_time, consultation_type,
-                    consultation_fee, currency, status, chief_complaint,
-                    patient_name, patient_first_name, patient_last_name,
-                    patient_age, patient_gender, patient_phone, patient_notes,
-                    patient_email, patient_city, patient_pin_code,
-                    whatsapp_consent, whatsapp_consent_at, booking_for_self,
-                    speciality_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    appt_id, booking_ref, digital_token, "", doctor_id,
-                    h["id"], b["id"], assignment_id, f"slot-{uuid.uuid4().hex[:8]}",
-                    req.appointment_date, req.start_time, req.end_time, "in_person",
-                    fee, "INR", "booked", validated["reason"] or "Clinical consultation",
-                    validated["full_name"], validated["first_name"], validated["last_name"],
-                    validated["age"], validated["gender"], validated["phone"], validated["reason"],
-                    validated["email"], validated["city"], validated["pin_code"],
-                    1 if validated["whatsapp_consent"] else 0,
-                    validated["whatsapp_consent_at"],
-                    1 if validated["booking_for_self"] else 0,
-                    s["id"], now_iso, now_iso
-                )
-            )
-        except Exception as e:
-            if "UNIQUE" in str(e) or "constraint failed" in str(e).lower():
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="This time slot was just booked by another patient. Please select another slot."
-                )
-            raise
-
-        # CRM Lead/Contact Upsert: preserve existing non-empty name keyed by (hospital_id, phone)
-        crm_id = f"crm-{uuid.uuid4().hex[:10]}"
-        conn.execute(
-            """
-            INSERT INTO crm_contacts (
-                id, hospital_id, phone, name, email, branch_id, doctor_id, source,
-                last_booking_date, booking_count, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'patient_booking', ?, 1, ?, ?)
-            ON CONFLICT(hospital_id, phone) DO UPDATE SET
-                name = COALESCE(NULLIF(crm_contacts.name, ''), excluded.name),
-                email = COALESCE(NULLIF(excluded.email, ''), crm_contacts.email),
-                branch_id = excluded.branch_id,
-                doctor_id = excluded.doctor_id,
-                last_booking_date = excluded.last_booking_date,
-                booking_count = crm_contacts.booking_count + 1,
-                updated_at = excluded.updated_at
-            """,
-            (
-                crm_id, h["id"], validated["phone"], validated["full_name"],
-                validated["email"], b["id"], doctor_id, req.appointment_date, now_iso, now_iso
-            )
+    h = catalyst_store.find_one("hospitals", slug=req.hospital_slug, is_active=True)
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found")
+    if not bool(h.get("is_published")):
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content=_coming_soon_for_row(
+                h,
+                {
+                    "success": False,
+                    "detail": "This hospital page is coming soon. Online booking will open shortly.",
+                },
+            ),
         )
 
-        p_row = conn.execute("SELECT first_name, last_name FROM profiles WHERE id = ?", (doctor_id,)).fetchone()
-        doc_display_name = f"Dr. {p_row['first_name']} {p_row['last_name']}".strip() if p_row else "Doctor"
+    validated = _validate_and_normalize_booking(req, now_iso)
 
-        whatsapp_sent = False
-        if validated["whatsapp_consent"]:
-            notif_id = f"notif-{uuid.uuid4().hex[:12]}"
-            template_params = json.dumps({
+    b = _find_active_branch(h["id"], req.branch_slug)
+    if not b:
+        raise HTTPException(status_code=404, detail="Branch not found")
+
+    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=req.doctor_slug)
+    if not hds:
+        raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
+
+    doctor_id = hds["doctor_id"]
+
+    s = _find_active_hospital_speciality_by_slug(h["id"], req.speciality_slug)
+    if not s:
+        raise HTTPException(status_code=404, detail="Speciality not found or inactive for this hospital")
+
+    d = catalyst_store.find_one("doctors", id=doctor_id)
+    if not d:
+        raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
+
+    branch_bd_ids = {
+        bd["id"]
+        for bd in catalyst_store.select("branch_departments", where={"branch_id": b["id"]})
+        if bd.get("id")
+    }
+    has_doc_spec = any(
+        ds.get("hospital_id") in (h["id"], None, "")
+        for ds in catalyst_store.select(
+            "doctor_specialities",
+            where={"doctor_id": doctor_id, "speciality_id": s["id"], "is_active": True},
+        )
+    )
+    da = next(
+        (
+            a
+            for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
+            if (a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"])
+            and (a.get("speciality_id") == s["id"] or has_doc_spec)
+        ),
+        None,
+    )
+    if not da:
+        raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
+
+    assignment_id = da["id"]
+    raw_fee = da.get("consultation_fee")
+    if raw_fee is None:
+        raw_fee = d.get("consultation_fee")
+    fee = float(raw_fee if raw_fee is not None else 900.0)
+
+    # Check existing non-cancelled appointments for this slot
+    existing_appts = catalyst_store.select(
+        "appointments",
+        where={
+            "doctor_assignment_id": assignment_id,
+            "appointment_date": req.appointment_date,
+            "start_time": req.start_time,
+        },
+    )
+    if any((a.get("status") or "").lower() != "cancelled" for a in existing_appts):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
+        )
+
+    appt_id = f"appt-{uuid.uuid4().hex[:12]}"
+    booking_ref = f"CANTO-{uuid.uuid4().hex[:8].upper()}"
+
+    # Atomic Catalyst slot lock BEFORE inserting the appointment
+    lock_key = f"{assignment_id}_{req.appointment_date}_{req.start_time}"
+    lock_token = f"lock-{uuid.uuid4().hex[:12]}"
+    try:
+        catalyst_store.acquire_slot_lock(lock_key, lock_token, appointment_id=appt_id)
+    except CatalystDuplicateError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
+        )
+
+    cnt = len(
+        catalyst_store.select(
+            "appointments",
+            where={"doctor_id": doctor_id, "appointment_date": req.appointment_date},
+        )
+    )
+    digital_token = f"TK-{(cnt + 1):02d}"
+
+    try:
+        catalyst_store.insert(
+            "appointments",
+            {
+                "id": appt_id,
+                "booking_reference": booking_ref,
+                "digital_token": digital_token,
+                "patient_id": "guest",
+                "doctor_id": doctor_id,
+                "hospital_id": h["id"],
+                "branch_id": b["id"],
+                "doctor_assignment_id": assignment_id,
+                "calendar_id": f"cal-{assignment_id}",
+                "slot_id": f"slot-{uuid.uuid4().hex[:8]}",
+                "appointment_date": req.appointment_date,
+                "start_time": req.start_time,
+                "end_time": req.end_time,
+                "time_slot": f"{req.start_time}-{req.end_time}",
+                "consultation_type": "in_person",
+                "consultation_fee": fee,
+                "currency": "INR",
+                "status": "booked",
+                "chief_complaint": validated["reason"] or "Clinical consultation",
+                "reason": validated["reason"] or "Clinical consultation",
+                "patient_name": validated["full_name"],
+                "patient_first_name": validated["first_name"],
+                "patient_last_name": validated["last_name"],
+                "patient_age": validated["age"],
+                "patient_gender": validated["gender"],
+                "patient_phone": validated["phone"],
+                "patient_notes": validated["reason"],
+                "patient_email": validated["email"],
+                "patient_city": validated["city"],
+                "patient_pin_code": validated["pin_code"],
+                "whatsapp_consent": bool(validated["whatsapp_consent"]),
+                "whatsapp_consent_at": validated["whatsapp_consent_at"],
+                "booking_for_self": bool(validated["booking_for_self"]),
+                "speciality_id": s["id"],
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+    except CatalystDuplicateError:
+        catalyst_store.release_slot_lock(lock_key)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
+        )
+    except Exception:
+        catalyst_store.release_slot_lock(lock_key)
+        raise
+
+    # CRM Lead/Contact Upsert: hospital-scoped by (hospital_id, phone), preserving existing non-empty name
+    crm_id = f"crm-{uuid.uuid4().hex[:10]}"
+    existing_crm = catalyst_store.find_one("crm_contacts", hospital_id=h["id"], phone=validated["phone"])
+    if existing_crm:
+        crm_id = existing_crm["id"]
+        preserved_name = (existing_crm.get("name") or "").strip() or validated["full_name"]
+        updated_email = (validated["email"] or "").strip() or (existing_crm.get("email") or "")
+        catalyst_store.update_by_rowid(
+            "crm_contacts",
+            str(existing_crm["ROWID"]),
+            {
+                "name": preserved_name,
+                "email": updated_email,
+                "branch_id": b["id"],
+                "doctor_id": doctor_id,
+                "last_booking_date": req.appointment_date,
+                "booking_count": int(existing_crm.get("booking_count") or 0) + 1,
+                "updated_at": now_iso,
+            },
+        )
+    else:
+        try:
+            catalyst_store.insert(
+                "crm_contacts",
+                {
+                    "id": crm_id,
+                    "hospital_id": h["id"],
+                    "phone": validated["phone"],
+                    "name": validated["full_name"],
+                    "email": validated["email"],
+                    "branch_id": b["id"],
+                    "doctor_id": doctor_id,
+                    "source": "patient_booking",
+                    "last_booking_date": req.appointment_date,
+                    "booking_count": 1,
+                    "composite_key": f"{h['id']}_{validated['phone'].strip()}",
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
+        except CatalystDuplicateError:
+            raced_crm = catalyst_store.find_one("crm_contacts", hospital_id=h["id"], phone=validated["phone"])
+            if raced_crm:
+                crm_id = raced_crm["id"]
+                preserved_name = (raced_crm.get("name") or "").strip() or validated["full_name"]
+                updated_email = (validated["email"] or "").strip() or (raced_crm.get("email") or "")
+                catalyst_store.update_by_rowid(
+                    "crm_contacts",
+                    str(raced_crm["ROWID"]),
+                    {
+                        "name": preserved_name,
+                        "email": updated_email,
+                        "branch_id": b["id"],
+                        "doctor_id": doctor_id,
+                        "last_booking_date": req.appointment_date,
+                        "booking_count": int(raced_crm.get("booking_count") or 0) + 1,
+                        "updated_at": now_iso,
+                    },
+                )
+
+    p_row = catalyst_store.find_one("users", id=doctor_id)
+    doc_display_name = (
+        f"Dr. {p_row.get('first_name') or ''} {p_row.get('last_name') or ''}".strip()
+        if p_row
+        else "Doctor"
+    )
+    b_name = _branch_name(b)
+    b_addr = _branch_address_line1(b)
+
+    whatsapp_sent = False
+    if validated["whatsapp_consent"]:
+        notif_id = f"notif-{uuid.uuid4().hex[:12]}"
+        template_params = json.dumps(
+            {
                 "patient_name": validated["full_name"],
                 "booking_reference": booking_ref,
                 "doctor_name": doc_display_name,
-                "hospital_name": h["name"],
-                "branch_name": b["name"],
+                "hospital_name": h.get("name"),
+                "branch_name": b_name,
                 "date": req.appointment_date,
                 "time": req.start_time,
-            })
-            conn.execute(
-                """
-                INSERT INTO whatsapp_notifications (
-                    id, appointment_id, patient_id, patient_phone, template_id,
-                    template_params, simulated_message_id, status, attempt_count,
-                    submitted_at, delivered_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    notif_id, appt_id, crm_id, validated["phone"],
-                    "canto_appointment_confirmed_v1", template_params,
-                    f"sim_cpaas_{uuid.uuid4().hex[:10]}", "delivered", 1,
-                    now_iso, now_iso, now_iso
-                )
-            )
-            whatsapp_sent = True
+            }
+        )
+        catalyst_store.insert(
+            "whatsapp_notifications",
+            {
+                "id": notif_id,
+                "appointment_id": appt_id,
+                "patient_id": crm_id,
+                "patient_phone": validated["phone"],
+                "template_id": "canto_appointment_confirmed_v1",
+                "template_params": template_params,
+                "simulated_message_id": f"sim_cpaas_{uuid.uuid4().hex[:10]}",
+                "status": "delivered",
+                "notification_status": "delivered",
+                "attempt_count": 1,
+                "submitted_at": now_iso,
+                "delivered_at": now_iso,
+                "created_at": now_iso,
+            },
+        )
+        whatsapp_sent = True
 
-        return {
-            "success": True,
-            "appointment_id": appt_id,
-            "booking_reference": booking_ref,
-            "digital_token": digital_token,
-            "hospital": {"id": h["id"], "name": h["name"], "slug": h["slug"]},
-            "branch": {"id": b["id"], "name": b["name"], "slug": b["slug"], "address": b["address_line1"], "city": b["city"]},
-            "speciality": {"id": s["id"], "name": s["name"], "slug": s["slug"]},
-            "doctor": {"id": doctor_id, "name": doc_display_name, "slug": hds["slug"]},
-            "appointment_date": req.appointment_date,
-            "start_time": req.start_time,
-            "end_time": req.end_time,
-            "consultation_fee": fee,
-            "patient_name": validated["full_name"],
-            "patient_first_name": validated["first_name"],
-            "patient_last_name": validated["last_name"],
-            "patient_age": validated["age"],
-            "patient_gender": validated["gender"],
-            "booking_for_self": validated["booking_for_self"],
-            "whatsapp_consent": validated["whatsapp_consent"],
-            "whatsapp_sent": whatsapp_sent,
-            "patient_phone": validated["phone"],
-            "status": "booked",
-            "message": "Your in-person consultation appointment is booked."
-        }
+    return {
+        "success": True,
+        "appointment_id": appt_id,
+        "booking_reference": booking_ref,
+        "digital_token": digital_token,
+        "hospital": {"id": h["id"], "name": h.get("name"), "slug": h.get("slug")},
+        "branch": {
+            "id": b["id"],
+            "name": b_name,
+            "slug": b.get("slug"),
+            "address": b_addr,
+            "city": b.get("city"),
+        },
+        "speciality": {"id": s["id"], "name": s["name"], "slug": s["slug"]},
+        "doctor": {"id": doctor_id, "name": doc_display_name, "slug": hds["slug"]},
+        "appointment_date": req.appointment_date,
+        "start_time": req.start_time,
+        "end_time": req.end_time,
+        "consultation_fee": fee,
+        "patient_name": validated["full_name"],
+        "patient_first_name": validated["first_name"],
+        "patient_last_name": validated["last_name"],
+        "patient_age": validated["age"],
+        "patient_gender": validated["gender"],
+        "booking_for_self": validated["booking_for_self"],
+        "whatsapp_consent": validated["whatsapp_consent"],
+        "whatsapp_sent": whatsapp_sent,
+        "patient_phone": validated["phone"],
+        "status": "booked",
+        "message": "Your in-person consultation appointment is booked.",
+    }

@@ -1,153 +1,264 @@
 """
-End-to-end automated verification test suite for CANTO Patient-Facing Slug Flow.
+End-to-end automated verification test suite for CANTO Patient-Facing Slug Flow
+(100% isolated pure-RAM Zoho Catalyst test store).
 Tests all requirements specified by the user.
 """
 
 import os
-import shutil
+import sys
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+
+os.environ["CANTO_TEST_MODE"] = "1"
+os.environ.setdefault("CANTO_MASTER_KEY", "canto-isolated-test-master-key-min-32-chars!")
+os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 from fastapi.testclient import TestClient
 
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_canto.db"
-os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
+from auth import create_user_session, reset_rate_limit_stores
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
+from slug_utils import RESERVED_SLUGS
 
-from backend.main import app
-from backend.database import get_db, init_db
 
 class TestPatientFlowE2E(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        # Ensure clean test DB
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                try:
-                    p.unlink()
-                except Exception:
-                    pass
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
 
-        init_db()
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
+
+        for rid, desc in (
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Administrator"),
+            ("branch_admin", "Branch Administrator"),
+            ("doctor", "Medical Doctor"),
+            ("patient", "Patient"),
+        ):
+            catalyst_store.insert(
+                "roles",
+                {"id": rid, "role_name": rid.replace("_", " ").title(), "description": desc},
+            )
+
+        for slug in sorted(RESERVED_SLUGS):
+            catalyst_store.insert("reserved_slugs", {"slug": slug, "reason": "System route"})
+
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "icon_name": "Heart",
+                "is_active": True,
+            },
+        )
 
         # Seed isolated test fixtures
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            # 0. Super admin profile and role
-            conn.execute("""
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('usr-test-super-admin', 'testadmin@canto.test', 'Test', 'Admin', '+91 99999 00000', ?, ?)
-            """, (now_iso, now_iso))
-            conn.execute("""
-                INSERT INTO user_roles (id, user_id, role_id, granted_at)
-                VALUES ('ur-test-sa', 'usr-test-super-admin', 'super_admin', ?)
-            """, (now_iso,))
 
-            # 1. Hospital
-            conn.execute("""
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, tagline, description,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-1', 'Canto Central Test Hospital', 'Canto Central Health Ltd', 'LIC-CANTO-001',
-                    'canto-central', 'Leading Care', 'Test hospital description',
-                    'admin@canto.test', '+91 99999 11111', 'Bangalore', 'Karnataka', '560038',
-                    'Asia/Kolkata', 1, 1, ?, ?
-                )
-            """, (now_iso, now_iso))
+        # 0. Super admin profile and role
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-test-super-admin",
+                "role_id": "super_admin",
+                "email": "testadmin@canto.test",
+                "first_name": "Test",
+                "last_name": "Admin",
+                "phone": "+91 99999 00000",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-test-sa",
+                "user_id": "usr-test-super-admin",
+                "role_id": "super_admin",
+                "granted_at": now_iso,
+            },
+        )
 
-            # 2. Branch
-            conn.execute("""
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-1', 'hosp-1', 'Indiranagar', 'INDIRANAGAR', '12th Main Indiranagar',
-                    'Bangalore', 'Karnataka', '560038', 'Asia/Kolkata', '+91 99999 22222',
-                    'indiranagar@canto.test', 1, ?, 'indiranagar'
-                )
-            """, (now_iso,))
+        # 1. Hospital
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-1",
+                "name": "Canto Central Test Hospital",
+                "legal_name": "Canto Central Health Ltd",
+                "license_number": "LIC-CANTO-001",
+                "slug": "canto-central",
+                "tagline": "Leading Care",
+                "description": "Test hospital description",
+                "contact_email": "admin@canto.test",
+                "contact_phone": "+91 99999 11111",
+                "city": "Bangalore",
+                "state": "Karnataka",
+                "postal_code": "560038",
+                "timezone": "Asia/Kolkata",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
 
-            # 3. Department & Branch Department
-            conn.execute("""
-                INSERT INTO departments (id, name, code, description, is_active, hospital_id)
-                VALUES ('dept-1', 'Cardiology Department', 'CARDIO', 'Heart Care', 1, 'hosp-1')
-            """)
-            conn.execute("""
-                INSERT INTO branch_departments (id, branch_id, department_id, is_active)
-                VALUES ('bd-1', 'br-1', 'dept-1', 1)
-            """)
-            conn.execute("""
-                INSERT INTO hospital_specialities (id, hospital_id, speciality_id, name, slug, is_active, created_at)
-                VALUES ('hs-1', 'hosp-1', 'spec-1', 'Cardiology', 'cardiology', 1, ?)
-            """, (now_iso,))
+        # 2. Branch
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-1",
+                "hospital_id": "hosp-1",
+                "name": "Indiranagar",
+                "code": "INDIRANAGAR",
+                "address_line1": "12th Main Indiranagar",
+                "city": "Bangalore",
+                "state": "Karnataka",
+                "postal_code": "560038",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 99999 22222",
+                "email": "indiranagar@canto.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "indiranagar",
+            },
+        )
 
-            # 4. Doctor Profile & Doctor
-            conn.execute("""
-                INSERT OR IGNORE INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-2', 'rohit@test.com', 'Dr. Rohit', 'Menon', '+91 99999 88888', ?, ?)
-            """, (now_iso, now_iso))
-            conn.execute("""
-                INSERT INTO doctors (
-                    id, medical_license_number, qualification, experience_years, bio,
-                    consultation_fee, is_verified, created_at
-                ) VALUES (
-                    'doc-2', 'LIC-ROHIT-001', 'MBBS, MD, DM (Cardiology)', 15,
-                    'Senior Cardiologist with 15+ years experience.', 800.0, 1, ?
-                )
-            """, (now_iso,))
+        # 3. Department & Branch Department & Hospital Speciality
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-1",
+                "name": "Cardiology Department",
+                "code": "CARDIO",
+                "description": "Heart Care",
+                "is_active": True,
+                "hospital_id": "hosp-1",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-1",
+                "branch_id": "br-1",
+                "department_id": "dept-1",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_specialities",
+            {
+                "id": "hs-1",
+                "hospital_id": "hosp-1",
+                "speciality_id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
 
-            # 5. Doctor hospital slug
-            conn.execute("""
-                INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at)
-                VALUES ('hds-1', 'hosp-1', 'doc-2', 'dr-rohit-menon', ?)
-            """, (now_iso,))
+        # 4. Doctor Profile & Doctor
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-2",
+                "role_id": "doctor",
+                "email": "rohit@test.com",
+                "first_name": "Dr. Rohit",
+                "last_name": "Menon",
+                "phone": "+91 99999 88888",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-2",
+                "user_id": "doc-2",
+                "hospital_id": "hosp-1",
+                "medical_license_number": "LIC-ROHIT-001",
+                "qualification": "MBBS, MD, DM (Cardiology)",
+                "experience_years": 15,
+                "bio": "Senior Cardiologist with 15+ years experience.",
+                "consultation_fee": 800.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
 
-            # 6. Doctor assignment to branch department and cardiology speciality
-            conn.execute("""
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES (
-                    'da-1', 'doc-2', 'bd-1', 'spec-1', 800.0,
-                    'both', '2026-01-01', 1, ?
-                )
-            """, (now_iso,))
+        # 5. Doctor hospital slug
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-1",
+                "hospital_id": "hosp-1",
+                "doctor_id": "doc-2",
+                "slug": "dr-rohit-menon",
+                "created_at": now_iso,
+            },
+        )
 
-            # 7. Doctor schedule rule (day_of_week=1 is Monday for 2026-12-07)
-            conn.execute("""
-                INSERT INTO schedule_rules (
-                    id, doctor_assignment_id, day_of_week, session_type, start_time,
-                    end_time, slot_duration_minutes, is_active
-                ) VALUES (
-                    'sr-1', 'da-1', 1, 'morning', '09:00', '17:00', 20, 1
-                )
-            """)
+        # 6. Doctor assignment to branch department and cardiology speciality
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-1",
+                "doctor_id": "doc-2",
+                "branch_department_id": "bd-1",
+                "speciality_id": "spec-1",
+                "consultation_fee": 800.0,
+                "consultation_mode": "both",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
 
-        from backend.auth import create_user_session
+        # 7. Doctor schedule rule (day_of_week=1 is Monday)
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-1",
+                "doctor_assignment_id": "da-1",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "17:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
+
         cls.client = TestClient(app)
         cls.admin_token = create_user_session("usr-test-super-admin")
 
-    @classmethod
-    def tearDownClass(cls):
-        # Clean up test DB
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                try:
-                    p.unlink()
-                except Exception:
-                    pass
-
     def setUp(self):
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        from backend.auth import reset_rate_limit_stores
-        from backend.routers.patient_flow import reset_booking_rate_limits
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
         reset_rate_limit_stores()
         reset_booking_rate_limits()
 
     def test_01_reserved_slug_resolution(self):
-        """Reserved slugs from DB table must return type: 'reserved'."""
+        """Reserved slugs from Catalyst reserved_slugs table must return type: 'reserved'."""
         for reserved in ["admin", "login", "api", "developer", "hospital-admin", "directory"]:
             res = self.client.get(f"/api/catalyst/public/flow/resolve/{reserved}")
             self.assertEqual(res.status_code, 200)
@@ -191,7 +302,7 @@ class TestPatientFlowE2E(unittest.TestCase):
             "entity_type": "doctor",
             "entity_id": "doc-2",
             "hospital_id": "hosp-1",
-            "new_slug": "dr-rohit-v1"
+            "new_slug": "dr-rohit-v1",
         })
         self.assertEqual(res1.status_code, 200)
 
@@ -200,7 +311,7 @@ class TestPatientFlowE2E(unittest.TestCase):
             "entity_type": "doctor",
             "entity_id": "doc-2",
             "hospital_id": "hosp-1",
-            "new_slug": "dr-rohit-v2"
+            "new_slug": "dr-rohit-v2",
         })
         self.assertEqual(res2.status_code, 200)
 
@@ -217,7 +328,7 @@ class TestPatientFlowE2E(unittest.TestCase):
             "entity_type": "doctor",
             "entity_id": "doc-2",
             "hospital_id": "hosp-1",
-            "new_slug": "dr-rohit-menon"
+            "new_slug": "dr-rohit-menon",
         })
 
     def test_06_branch_specialities_active_only(self):
@@ -264,7 +375,7 @@ class TestPatientFlowE2E(unittest.TestCase):
             "end_time": "10:30",
             "patient_name": "Kavitha Ramanathan",
             "patient_phone": unique_phone,
-            "patient_notes": "Hypertension routine check"
+            "patient_notes": "Hypertension routine check",
         }
 
         res = self.client.post("/api/catalyst/public/flow/book", json=payload)
@@ -274,19 +385,18 @@ class TestPatientFlowE2E(unittest.TestCase):
         self.assertTrue(data.get("digital_token").startswith("TK-"))
         self.assertEqual(data.get("patient_name"), "Kavitha Ramanathan")
 
-        # Verify in SQLite database directly
-        with get_db() as conn:
-            appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (data["appointment_id"],)).fetchone()
-            self.assertIsNotNone(appt)
-            self.assertEqual(appt["patient_name"], "Kavitha Ramanathan")
-            self.assertEqual(appt["patient_phone"], unique_phone)
-            self.assertEqual(appt["patient_notes"], "Hypertension routine check")
+        # Verify in Catalyst Data Store directly
+        appt = catalyst_store.find_one("appointments", id=data["appointment_id"])
+        self.assertIsNotNone(appt)
+        self.assertEqual(appt["patient_name"], "Kavitha Ramanathan")
+        self.assertEqual(appt["patient_phone"], unique_phone)
+        self.assertEqual(appt["patient_notes"], "Hypertension routine check")
 
-            # Verify CRM contact was upserted
-            crm = conn.execute("SELECT * FROM crm_contacts WHERE phone = ?", (unique_phone,)).fetchone()
-            self.assertIsNotNone(crm)
-            self.assertEqual(crm["name"], "Kavitha Ramanathan")
-            self.assertEqual(crm["source"], "patient_booking")
+        # Verify CRM contact was upserted
+        crm = catalyst_store.find_one("crm_contacts", phone=unique_phone)
+        self.assertIsNotNone(crm)
+        self.assertEqual(crm["name"], "Kavitha Ramanathan")
+        self.assertEqual(crm["source"], "patient_booking")
 
     def test_09_double_booking_protection(self):
         """Attempting to book the same slot must return HTTP 409 Conflict."""
@@ -300,7 +410,7 @@ class TestPatientFlowE2E(unittest.TestCase):
             "start_time": "10:30",
             "end_time": "10:50",
             "patient_name": "Patient Alpha",
-            "patient_phone": "+91 98888 11111"
+            "patient_phone": "+91 98888 11111",
         }
 
         # First booking succeeds
@@ -311,6 +421,7 @@ class TestPatientFlowE2E(unittest.TestCase):
         res2 = self.client.post("/api/catalyst/public/flow/book", json=payload)
         self.assertEqual(res2.status_code, 409)
         self.assertIn("booked", res2.json().get("detail", "").lower())
+
 
 if __name__ == "__main__":
     unittest.main()

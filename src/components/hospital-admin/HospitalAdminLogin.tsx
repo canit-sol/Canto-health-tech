@@ -3,7 +3,7 @@ import { Eye, EyeOff, AlertCircle, ArrowLeft, Mail, Lock } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
 import { HospitalAdminSession } from '../../types/database';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DSButton, DSInput, DSCard } from '../design-system';
 
 export const HospitalAdminLogin: React.FC = () => {
@@ -86,14 +86,15 @@ export const HospitalAdminLogin: React.FC = () => {
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-
       if (!response.ok) {
+        const apiErr = await extractApiError(response, 'Invalid email or password.');
         setPassword('');
         passwordInputRef.current?.focus();
-        setErrorMessage(data.detail || 'Invalid email or password.');
+        setErrorMessage(apiErr.message);
         return;
       }
+
+      const data = await response.json().catch(() => ({}));
 
       const sessionData: HospitalAdminSession = {
         token: data.token,

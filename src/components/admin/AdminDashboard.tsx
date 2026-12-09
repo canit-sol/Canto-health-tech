@@ -8,25 +8,24 @@ import {
   ArrowRight, ArrowLeft, Menu, X
 } from 'lucide-react';
 import { Hospital, Branch, Doctor, Appointment, WhatsAppNotification } from '../../types/database';
-import { cantoDB } from '../../lib/supabaseClient';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { useToast } from '../common/Toast';
 import { useRouter } from '../../lib/router';
-import { DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
+import { DSButton, DSCard, DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
 import { AddHospitalModal } from './AddHospitalModal';
 import { EditHospitalModal } from './EditHospitalModal';
 import { DeveloperSignIn } from './DeveloperSignIn';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { resolveDoctorBookingUrl } from '../../lib/slugUtils';
 
 
 interface AdminDashboardProps {
   hospital?: Hospital | null;
-  branches: Branch[];
-  doctors: Doctor[];
-  appointments: Appointment[];
-  notifications: WhatsAppNotification[];
+  branches?: Branch[];
+  doctors?: Doctor[];
+  appointments?: Appointment[];
+  notifications?: WhatsAppNotification[];
   activeSubTab?: 'overview' | 'hospitals' | 'doctors' | 'branches' | 'outbox' | 'appointments' | 'logs';
   onExitToPublic?: () => void;
 }
@@ -42,19 +41,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Backend-persisted hospital list & workspace details
   const [backendHospitals, setBackendHospitals] = useState<(Hospital & { branch_count?: number; doctor_count?: number })[]>([]);
   const [backendAppointments, setBackendAppointments] = useState<any[]>([]);
+  const [backendNotifications, setBackendNotifications] = useState<WhatsAppNotification[]>([]);
   const [isLoadingHospitals, setIsLoadingHospitals] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string>('');
   const [workspaceBranches, setWorkspaceBranches] = useState<Branch[]>([]);
   const [workspaceDoctors, setWorkspaceDoctors] = useState<any[]>([]);
   const [workspaceLoadedHospitalId, setWorkspaceLoadedHospitalId] = useState<string | null>(null);
+  const [workspaceError, setWorkspaceError] = useState<string>('');
+  const [workspaceReloadTick, setWorkspaceReloadTick] = useState<number>(0);
 
-  // Reactive DB queries merged cleanly with SQLite backend state
-  const localHospitals = cantoDB.getHospitals();
-  const allHospitals = backendHospitals.length > 0 || !isLoadingHospitals ? backendHospitals : localHospitals;
-  const allBranches = cantoDB.getBranches();
-  const allDoctors = cantoDB.getDoctors();
-  const localAppointments = cantoDB.getAppointments();
-  const allAppointments = backendAppointments.length > 0 || !isLoadingHospitals ? backendAppointments : localAppointments;
-  const allNotifications = cantoDB.getWhatsAppNotifications();
+  const allHospitals = backendHospitals;
+  const allAppointments = backendAppointments;
+  const allNotifications = backendNotifications;
 
   // Navigation Scope: 'platform' (main console level) or 'hospital' (inside an opened workspace)
   const [activeScope, setActiveScope] = useState<'platform' | 'hospital'>(() => {
@@ -110,7 +108,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         return stored;
       }
     }
-    return hospital?.id || localHospitals[0]?.id || '';
+    return hospital?.id || '';
   });
 
   const currentHospital = useMemo(() => {
@@ -230,6 +228,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Security & Authentication Gatekeeping for Internal Console
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(true);
+  const [sessionVerifyError, setSessionVerifyError] = useState<string>('');
   const [developerUser, setDeveloperUser] = useState<any>(null);
 
   const getStoredDevToken = (): string => {
@@ -252,12 +251,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     setIsLoadingHospitals(true);
+    setLoadError('');
     try {
       const headers = { Authorization: `Bearer ${token}` };
-      const [res, apptsRes] = await Promise.all([
+      const [res, apptsRes, notifRes] = await Promise.all([
         fetch(apiUrl('/api/hospitals'), { headers }),
         fetch(apiUrl('/api/appointments'), { headers }),
+        fetch(apiUrl('/api/notifications'), { headers }).catch(() => null),
       ]);
+
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to load hospitals from the backend.');
+      }
+
+      const data = await res.json();
+      const mapped = (Array.isArray(data) ? data : []).map((h: any) => ({
+        ...h,
+        status: h.is_active === false ? ('archived' as const) : ('active' as const),
+      }));
+      setBackendHospitals(mapped);
+      if (mapped.length === 0 && activeScope === 'hospital') {
+        setActiveScope('platform');
+        setPlatformTab('overview');
+      } else if (mapped.length > 0 && !selectedHospitalId) {
+        setSelectedHospitalId(mapped[0].id);
+      }
+
       if (apptsRes.ok) {
         const apptData = await apptsRes.json();
         const mappedAppts = (Array.isArray(apptData) ? apptData : []).map((a: any) => ({
@@ -281,34 +300,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           },
         }));
         setBackendAppointments(mappedAppts);
+      } else {
+        const apptErr = await extractApiError(apptsRes, 'Unable to load appointments.');
+        setLoadError(apptErr.message);
       }
-      if (res.ok) {
-        const data = await res.json();
-        const mapped = (Array.isArray(data) ? data : []).map((h: any) => ({
-          ...h,
-          status: h.is_active === false ? ('archived' as const) : ('active' as const),
-        }));
-        setBackendHospitals(mapped);
-        if (mapped.length === 0 && activeScope === 'hospital') {
-          setActiveScope('platform');
-          setPlatformTab('overview');
-        } else if (mapped.length > 0 && !selectedHospitalId) {
-          setSelectedHospitalId(mapped[0].id);
-        }
+
+      if (notifRes && notifRes.ok) {
+        const notifData = await notifRes.json().catch(() => []);
+        setBackendNotifications(Array.isArray(notifData) ? notifData : []);
       }
-    } catch {
-      // keep existing state cleanly
+    } catch (err: any) {
+      setLoadError(err?.message || 'Unable to connect to the backend service.');
     } finally {
       setIsLoadingHospitals(false);
     }
   };
 
-  useEffect(() => {
+  const verifyDeveloperSession = () => {
     const rawSession = sessionStorage.getItem('canto_developer_session');
     if (!rawSession) {
       setIsAuthenticated(false);
       setIsLoadingHospitals(false);
       setIsVerifyingSession(false);
+      setSessionVerifyError('');
       return;
     }
     try {
@@ -317,16 +331,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setIsAuthenticated(false);
         setIsLoadingHospitals(false);
         setIsVerifyingSession(false);
+        setSessionVerifyError('');
         return;
       }
+      setIsVerifyingSession(true);
+      setSessionVerifyError('');
       fetch(apiUrl('/api/auth/me'), {
         headers: { Authorization: `Bearer ${parsed.token}` },
       })
         .then(async (res) => {
-          if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
             sessionStorage.removeItem('canto_developer_session');
             setIsAuthenticated(false);
             setDeveloperUser(null);
+            setIsLoadingHospitals(false);
+            return;
+          }
+          if (!res.ok) {
+            const apiErr = await extractApiError(res, 'Unable to verify administrator session.');
+            setSessionVerifyError(apiErr.message);
             setIsLoadingHospitals(false);
             return;
           }
@@ -366,7 +389,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           await fetchHospitals(parsed.token);
         })
         .catch(() => {
-          setIsAuthenticated(false);
+          setSessionVerifyError('Unable to reach the authentication service. Please check your connection and retry.');
           setIsLoadingHospitals(false);
         })
         .finally(() => {
@@ -378,9 +401,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setIsLoadingHospitals(false);
       setIsVerifyingSession(false);
     }
+  };
+
+  useEffect(() => {
+    verifyDeveloperSession();
   }, []);
 
-  // Load workspace branches & doctors from SQLite when viewing a specific hospital
+  // Load workspace branches & doctors from backend when viewing a specific hospital
   useEffect(() => {
     if (!isAuthenticated || activeScope !== 'hospital' || !currentHospital?.id) {
       return;
@@ -391,24 +418,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const targetId = currentHospital.id;
     let isCancelled = false;
     setWorkspaceLoadedHospitalId(null);
+    setWorkspaceError('');
 
     fetch(apiUrl(`/api/hospitals/${targetId}`), {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async (res) => {
-        if (!isCancelled && res.ok) {
-          const detail = await res.json();
-          setWorkspaceBranches(Array.isArray(detail.branches) ? detail.branches : []);
-          setWorkspaceDoctors(Array.isArray(detail.doctors) ? detail.doctors : []);
-          setWorkspaceLoadedHospitalId(targetId);
+        if (isCancelled) return;
+        if (!res.ok) {
+          const apiErr = await extractApiError(res, 'Unable to load hospital workspace details.');
+          setWorkspaceError(apiErr.message);
+          return;
         }
+        const detail = await res.json();
+        setWorkspaceBranches(Array.isArray(detail.branches) ? detail.branches : []);
+        setWorkspaceDoctors(Array.isArray(detail.doctors) ? detail.doctors : []);
+        setWorkspaceLoadedHospitalId(targetId);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!isCancelled) {
+          setWorkspaceError('Unable to connect to the backend service to load hospital workspace details.');
+        }
+      });
 
     return () => {
       isCancelled = true;
     };
-  }, [isAuthenticated, activeScope, currentHospital?.id, currentHospital?.slug]);
+  }, [isAuthenticated, activeScope, currentHospital?.id, currentHospital?.slug, workspaceReloadTick]);
 
   // Dropdown states
   const [isHospitalDropdownOpen, setIsHospitalDropdownOpen] = useState(false);
@@ -476,11 +512,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Platform-Level Fleet Metrics
   const totalOnboardedHospitals = allHospitals.length;
   const totalActiveBranches = allHospitals.reduce(
-    (sum, h: any) => sum + (typeof h.branch_count === 'number' ? h.branch_count : allBranches.filter(b => b.hospital_id === h.id && b.is_active).length),
+    (sum, h: any) => sum + (typeof h.branch_count === 'number' ? h.branch_count : 0),
     0
   );
   const totalRegisteredDoctors = allHospitals.reduce(
-    (sum, h: any) => sum + (typeof h.doctor_count === 'number' ? h.doctor_count : cantoDB.getHospitalDoctors(h.id).length),
+    (sum, h: any) => sum + (typeof h.doctor_count === 'number' ? h.doctor_count : 0),
     0
   );
   const hospitalsOnboarding = allHospitals.filter(h => h.status === 'onboarding').length;
@@ -517,18 +553,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
         }
         if (fleetSortBy === 'branches') {
-          const bCountA = allBranches.filter(br => br.hospital_id === a.id).length;
-          const bCountB = allBranches.filter(br => br.hospital_id === b.id).length;
+          const bCountA = typeof (a as any).branch_count === 'number' ? (a as any).branch_count : 0;
+          const bCountB = typeof (b as any).branch_count === 'number' ? (b as any).branch_count : 0;
           return bCountB - bCountA;
         }
         if (fleetSortBy === 'doctors') {
-          const dCountA = cantoDB.getHospitalDoctors(a.id).length;
-          const dCountB = cantoDB.getHospitalDoctors(b.id).length;
+          const dCountA = typeof (a as any).doctor_count === 'number' ? (a as any).doctor_count : 0;
+          const dCountB = typeof (b as any).doctor_count === 'number' ? (b as any).doctor_count : 0;
           return dCountB - dCountA;
         }
         return 0;
       });
-  }, [allHospitals, fleetSearch, fleetStatusFilter, fleetSortBy, allBranches]);
+  }, [allHospitals, fleetSearch, fleetStatusFilter, fleetSortBy]);
 
   // Dropdown Switcher Filtered List
   const switcherFilteredHospitals = useMemo(() => {
@@ -590,91 +626,200 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setTimeout(() => setCopiedUrl(null), 2500);
   };
 
-  const handleToggleArchive = (hosp: Hospital) => {
+  const handleToggleArchive = async (hosp: Hospital) => {
+    const token = getStoredDevToken();
+    if (!token) {
+      showToast({
+        type: 'error',
+        title: 'Authentication Required',
+        message: 'Your session token is missing. Please sign in again.',
+      });
+      return;
+    }
+
+    const isCurrentlyArchived = hosp.status === 'archived' || !hosp.is_active;
     try {
-      if (hosp.status === 'archived' || !hosp.is_active) {
-        cantoDB.unarchiveHospital(hosp.id);
-        showToast({
-          type: 'success',
-          title: 'Hospital Reactivated',
-          message: `${hosp.name} is now active and online.`
-        });
-      } else {
-        cantoDB.archiveHospital(hosp.id);
-        showToast({
-          type: 'info',
-          title: 'Hospital Archived',
-          message: `${hosp.name} has been soft-archived.`
-        });
+      const res = await fetch(apiUrl(`/api/hospitals/${encodeURIComponent(hosp.id)}`), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ is_active: isCurrentlyArchived }),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to modify archive state.');
       }
+      showToast({
+        type: isCurrentlyArchived ? 'success' : 'info',
+        title: isCurrentlyArchived ? 'Hospital Reactivated' : 'Hospital Archived',
+        message: isCurrentlyArchived
+          ? `${hosp.name} is now active and online.`
+          : `${hosp.name} has been soft-archived.`,
+      });
+      await fetchHospitals(token);
     } catch (err: any) {
       showToast({
         type: 'error',
-        title: 'Action Prohibited',
-        message: err.message || 'Unable to modify archive state.'
+        title: 'Action Failed',
+        message: err?.message || 'Unable to modify archive state.',
       });
     }
   };
 
-  const handleCreateDoctor = (e: React.FormEvent) => {
+  const handleCreateDoctor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!docFirstName || !docLastName || !docEmail) return;
+    if (!docFirstName || !docLastName || !docEmail || !currentHospital?.id) return;
 
-    cantoDB.upsertDoctor({
-      profile: {
-        id: '',
-        first_name: docFirstName.startsWith('Dr.') ? docFirstName : `Dr. ${docFirstName}`,
-        last_name: docLastName,
-        email: docEmail,
-        phone: '+91 98450 99881',
-        avatar_url: 'https://images.unsplash.com/photo-1594824813571-638f02638520?auto=format&fit=crop&q=80&w=260&h=260',
-        created_at: new Date().toISOString()
-      },
-      qualification: docQualification || 'MBBS, MD',
-      experience_years: 6,
-      bio: docBio || 'Consultant clinician and healthcare specialist.',
-      consultation_fee: parseFloat(docFee) || 900,
-      is_verified: true,
-      medical_license_number: `KMC-${Math.floor(10000 + Math.random() * 90000)}-2026`
-    });
+    const token = getStoredDevToken();
+    if (!token) {
+      showToast({
+        type: 'error',
+        title: 'Authentication Required',
+        message: 'Please sign in again to create a doctor.',
+      });
+      return;
+    }
 
-    showToast({
-      type: 'success',
-      title: 'Doctor Created',
-      message: `${docFirstName} ${docLastName} registered into roster.`
-    });
+    try {
+      const res = await fetch(apiUrl('/api/doctors'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          first_name: docFirstName.trim(),
+          last_name: docLastName.trim(),
+          email: docEmail.trim(),
+          qualification: docQualification.trim() || 'MBBS, MD',
+          experience_years: 6,
+          bio: docBio.trim() || 'Consultant clinician and healthcare specialist.',
+          consultation_fee: parseFloat(docFee) || 900,
+          medical_license_number: `REG-${Date.now().toString().slice(-6)}`,
+          hospital_id: currentHospital.id,
+          branch_id: hospitalBranches[0]?.id,
+        }),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to register doctor.');
+      }
 
-    setIsAddDoctorOpen(false);
-    setDocFirstName('');
-    setDocLastName('');
-    setDocEmail('');
-    setDocBio('');
+      showToast({
+        type: 'success',
+        title: 'Doctor Created',
+        message: `${docFirstName} ${docLastName} registered into ${currentHospital.name}.`,
+      });
+
+      setIsAddDoctorOpen(false);
+      setDocFirstName('');
+      setDocLastName('');
+      setDocEmail('');
+      setDocQualification('');
+      setDocBio('');
+      setWorkspaceReloadTick((t) => t + 1);
+      await fetchHospitals(token);
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Failed to Add Doctor',
+        message: err?.message || 'Unable to register doctor.',
+      });
+    }
   };
 
-  const handleCreateBranch = (e: React.FormEvent) => {
+  const handleCreateBranch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!branchName || !currentHospital?.id) return;
 
-    cantoDB.addBranch({
-      hospital_id: currentHospital.id,
-      name: branchName,
-      code: branchCode || `CANTO-BLR-${Math.floor(10 + Math.random() * 90)}`,
-      address_line1: branchAddress || '100 Feet Road, Outer Ring',
-      city: 'Bengaluru',
-      phone: branchPhone || '+91 80 4912 0500'
-    });
+    const token = getStoredDevToken();
+    if (!token) {
+      showToast({
+        type: 'error',
+        title: 'Authentication Required',
+        message: 'Please sign in again to add a branch.',
+      });
+      return;
+    }
 
-    showToast({
-      type: 'success',
-      title: 'Facility Commissioned',
-      message: `${branchName} added to ${currentHospital.name}.`
-    });
+    try {
+      const res = await fetch(apiUrl('/api/branches'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          hospital_id: currentHospital.id,
+          name: branchName.trim(),
+          code: branchCode.trim() || undefined,
+          address_line1: branchAddress.trim() || currentHospital.address || 'Main Facility',
+          city: currentHospital.city || 'Bengaluru',
+          phone: branchPhone.trim() || currentHospital.contact_phone || '',
+        }),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to add branch facility.');
+      }
 
-    setIsAddBranchOpen(false);
-    setBranchName('');
-    setBranchCode('');
-    setBranchAddress('');
-    setBranchPhone('');
+      showToast({
+        type: 'success',
+        title: 'Facility Commissioned',
+        message: `${branchName} added to ${currentHospital.name}.`,
+      });
+
+      setIsAddBranchOpen(false);
+      setBranchName('');
+      setBranchCode('');
+      setBranchAddress('');
+      setBranchPhone('');
+      setWorkspaceReloadTick((t) => t + 1);
+      await fetchHospitals(token);
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Failed to Add Facility',
+        message: err?.message || 'Unable to add branch facility.',
+      });
+    }
+  };
+
+  const handleUpdateAppointmentStatus = async (appointmentId: string, nextStatus: string) => {
+    const token = getStoredDevToken();
+    if (!token) return;
+    try {
+      const isCancel = nextStatus === 'cancelled';
+      const endpoint = isCancel
+        ? `/api/appointments/${encodeURIComponent(appointmentId)}/cancel`
+        : `/api/appointments/${encodeURIComponent(appointmentId)}/status`;
+      const res = await fetch(apiUrl(endpoint), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(
+          isCancel ? { reason: 'Cancelled by platform administrator' } : { status: nextStatus }
+        ),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to update appointment status.');
+      }
+      setBackendAppointments((prev) =>
+        prev.map((a) => (a.id === appointmentId ? { ...a, status: nextStatus } : a))
+      );
+      showToast({
+        type: 'success',
+        title: 'Status Updated',
+        message: `Appointment updated to ${nextStatus.replace('_', ' ')}.`,
+      });
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Update Failed',
+        message: err?.message || 'Unable to update appointment status.',
+      });
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -686,6 +831,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="w-full max-w-4xl space-y-6">
           <DSSkeletonCard lines={2} />
           <DSSkeletonTable rows={3} />
+        </div>
+      </div>
+    );
+  }
+
+  if (sessionVerifyError) {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-4 sm:p-8 font-sans text-ink">
+        <div className="w-full max-w-md">
+          <DSCard surface="white" padding="lg" className="text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-status-dangerBg text-status-dangerInk flex items-center justify-center mx-auto">
+              <AlertCircle className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h1 className="text-ds-h2 text-ink">Service Unavailable</h1>
+            <p className="text-sm text-ink-body leading-relaxed">{sessionVerifyError}</p>
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <DSButton variant="primary" fullWidth onClick={verifyDeveloperSession}>
+                Retry
+              </DSButton>
+              <DSButton variant="secondary" fullWidth onClick={handleDevLogout}>
+                Sign Out
+              </DSButton>
+            </div>
+          </DSCard>
         </div>
       </div>
     );
@@ -790,7 +959,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       const isSelected = h.id === currentHospital?.id;
                       const hBranchCount = typeof (h as any).branch_count === 'number'
                         ? (h as any).branch_count
-                        : allBranches.filter(b => b.hospital_id === h.id).length;
+                        : 0;
 
                       return (
                         <button
@@ -1113,6 +1282,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* MAIN SCROLLABLE CONTENT AREA */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
+          {(loadError || (activeScope === 'hospital' && workspaceError)) && (
+            <div
+              role="alert"
+              className="mb-6 max-w-6xl p-4 bg-status-dangerBg border border-status-dangerBorder rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 text-sm text-status-dangerInk font-medium">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{activeScope === 'hospital' && workspaceError ? workspaceError : loadError}</span>
+              </div>
+              <DSButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  if (activeScope === 'hospital' && workspaceError) {
+                    setWorkspaceReloadTick((t) => t + 1);
+                  } else {
+                    fetchHospitals();
+                  }
+                }}
+              >
+                Retry
+              </DSButton>
+            </div>
+          )}
           {/* ============================================================== */}
           {/* PLATFORM LEVEL 1: OVERVIEW (PLATFORM COMMAND OVERVIEW)          */}
           {/* ============================================================== */}
@@ -1239,10 +1433,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     {allHospitals.map(h => {
                       const hBranchCount = typeof (h as any).branch_count === 'number'
                         ? (h as any).branch_count
-                        : allBranches.filter(b => b.hospital_id === h.id).length;
+                        : 0;
                       const hDocCount = typeof (h as any).doctor_count === 'number'
                         ? (h as any).doctor_count
-                        : cantoDB.getHospitalDoctors(h.id).length;
+                        : 0;
 
                       return (
                         <div key={h.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
@@ -1729,10 +1923,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     filteredHospitals.map(hosp => {
                       const hospBranchCount = typeof (hosp as any).branch_count === 'number'
                         ? (hosp as any).branch_count
-                        : allBranches.filter(b => b.hospital_id === hosp.id).length;
+                        : 0;
                       const hospDocCount = typeof (hosp as any).doctor_count === 'number'
                         ? (hosp as any).doctor_count
-                        : cantoDB.getHospitalDoctors(hosp.id).length;
+                        : 0;
                       const isArchived = hosp.status === 'archived' || !hosp.is_active;
                       const isOnboarding = hosp.status === 'onboarding';
                       const statusLabel = isOnboarding ? 'Onboarding' : isArchived ? 'Archived' : 'Active';
@@ -2171,7 +2365,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         <select
                           value={a.status}
-                          onChange={(e) => cantoDB.updateAppointmentStatus(a.id, e.target.value as any)}
+                          onChange={(e) => handleUpdateAppointmentStatus(a.id, e.target.value)}
                           className="text-xs border border-slate-200 rounded-md px-2 py-1 bg-white font-medium text-slate-700 outline-none"
                         >
                           <option value="booked">Booked</option>

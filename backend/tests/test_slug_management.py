@@ -1,139 +1,235 @@
 """
 Automated tests for unified hospital/doctor slug generation, strict slug validation,
 Super Admin slug editing with redirect compaction, RBAC (hospital_admin -> 403),
-and Catalyst + SQLite agreement.
+and Catalyst Data Store / Catalyst SDK service agreement (100% pure-RAM test store).
 """
 
 import os
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+
+os.environ["CANTO_TEST_MODE"] = "1"
+os.environ.setdefault("CANTO_MASTER_KEY", "slug-test-master-key-min-32-characters!")
+os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 from fastapi.testclient import TestClient
 
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_slug_mgmt.db"
-os.environ.setdefault("CANTO_MASTER_KEY", "slug-test-master-key-min-32-characters!")
-
-from backend.main import app
-from backend.database import get_db, init_db
-from backend.auth import create_user_session
-from backend.catalyst_service import catalyst_service
+from auth import create_user_session, reset_rate_limit_stores
 from catalyst_client import catalyst_client
+from catalyst_service import catalyst_service
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
+from slug_utils import RESERVED_SLUGS
 
 
 class TestSlugManagement(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._prev_db_path = os.environ.get("CANTO_DB_PATH")
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                p.unlink()
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
 
-        init_db()
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
+
         cls.client = TestClient(app)
 
-        # Backup Catalyst in-memory tables
+        # Backup Catalyst SDK in-memory tables
         cls._saved_tables = {
             name: dict(tbl._rows) for name, tbl in catalyst_client.datastore()._tables.items()
         }
 
+        for rid, desc in (
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Administrator"),
+            ("branch_admin", "Branch Administrator"),
+            ("doctor", "Medical Doctor"),
+            ("patient", "Patient"),
+        ):
+            catalyst_store.insert(
+                "roles",
+                {"id": rid, "role_name": rid.replace("_", " ").title(), "description": desc},
+            )
+
+        for slug in sorted(RESERVED_SLUGS):
+            catalyst_store.insert("reserved_slugs", {"slug": slug, "reason": "System route"})
+
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            # Super Admin user
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('usr-sa-slug', 'sa-slug@canto.test', 'Super', 'Admin', '+91 90000 00001', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO user_roles (id, user_id, role_id, granted_at)
-                VALUES ('ur-sa-slug', 'usr-sa-slug', 'super_admin', ?)
-                """,
-                (now_iso,),
-            )
 
-            # Seed Hospital first so user_roles.hospital_id FK is satisfied
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, tagline, description,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-slug-1', 'Sunrise Heart Institute', 'Sunrise Ltd', 'LIC-01',
-                    'sunrise-heart-institute', '', 'Heart Care',
-                    'info@sunrise.test', '+91 80 1234 5678', 'Bengaluru', 'KA', '560001',
-                    'Asia/Kolkata', 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
+        # Super Admin user
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-sa-slug",
+                "role_id": "super_admin",
+                "email": "sa-slug@canto.test",
+                "first_name": "Super",
+                "last_name": "Admin",
+                "phone": "+91 90000 00001",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-sa-slug",
+                "user_id": "usr-sa-slug",
+                "role_id": "super_admin",
+                "granted_at": now_iso,
+            },
+        )
 
-            # Hospital Admin user (non-super-admin)
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('usr-ha-slug', 'ha-slug@canto.test', 'Hosp', 'Admin', '+91 90000 00002', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at)
-                VALUES ('ur-ha-slug', 'usr-ha-slug', 'hospital_admin', 'hosp-slug-1', ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, slug, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at
-                ) VALUES (
-                    'br-slug-1', 'hosp-slug-1', 'Main Branch', 'BR-SUN-1', 'main-branch',
-                    '1 MG Road', 'Bengaluru', 'KA', '560001', 'Asia/Kolkata',
-                    '+91 80 1234 5678', 'main@sunrise.test', 1, ?
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, description, is_active, hospital_id) VALUES ('dept-slug-1', 'Cardiology', 'CARD', 'Heart', 1, 'hosp-slug-1')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-slug-1', 'br-slug-1', 'dept-slug-1', 1)"
-            )
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-slug-1', 'ananya@sunrise.test', 'Dr. Ananya', 'Rao', '+91 90000 00003', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctors (id, medical_license_number, qualification, experience_years, bio, consultation_fee, is_verified, created_at)
-                VALUES ('doc-slug-1', 'LIC-DOC-1', 'MD, DM', 10, 'Cardiologist', 1000.0, 1, ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (id, doctor_id, branch_department_id, start_date, consultation_fee, is_active, created_at)
-                VALUES ('da-slug-1', 'doc-slug-1', 'bd-slug-1', '2026-01-01', 1000.0, 1, ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at)
-                VALUES ('hds-slug-1', 'hosp-slug-1', 'doc-slug-1', 'dr-ananya-rao', ?)
-                """,
-                (now_iso,),
-            )
+        # Seed Hospital first so hospital_id references are valid
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-slug-1",
+                "name": "Sunrise Heart Institute",
+                "legal_name": "Sunrise Ltd",
+                "license_number": "LIC-01",
+                "slug": "sunrise-heart-institute",
+                "tagline": "",
+                "description": "Heart Care",
+                "contact_email": "info@sunrise.test",
+                "contact_phone": "+91 80 1234 5678",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+
+        # Hospital Admin user (non-super-admin)
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-ha-slug",
+                "role_id": "hospital_admin",
+                "email": "ha-slug@canto.test",
+                "first_name": "Hosp",
+                "last_name": "Admin",
+                "phone": "+91 90000 00002",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-ha-slug",
+                "user_id": "usr-ha-slug",
+                "role_id": "hospital_admin",
+                "hospital_id": "hosp-slug-1",
+                "granted_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-slug-1",
+                "hospital_id": "hosp-slug-1",
+                "name": "Main Branch",
+                "code": "BR-SUN-1",
+                "slug": "main-branch",
+                "address_line1": "1 MG Road",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 1234 5678",
+                "email": "main@sunrise.test",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-slug-1",
+                "name": "Cardiology",
+                "code": "CARD",
+                "description": "Heart",
+                "is_active": True,
+                "hospital_id": "hosp-slug-1",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-slug-1",
+                "branch_id": "br-slug-1",
+                "department_id": "dept-slug-1",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-slug-1",
+                "role_id": "doctor",
+                "email": "ananya@sunrise.test",
+                "first_name": "Dr. Ananya",
+                "last_name": "Rao",
+                "phone": "+91 90000 00003",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-slug-1",
+                "user_id": "doc-slug-1",
+                "hospital_id": "hosp-slug-1",
+                "medical_license_number": "LIC-DOC-1",
+                "qualification": "MD, DM",
+                "experience_years": 10,
+                "bio": "Cardiologist",
+                "consultation_fee": 1000.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-slug-1",
+                "doctor_id": "doc-slug-1",
+                "branch_department_id": "bd-slug-1",
+                "start_date": "2026-01-01",
+                "consultation_fee": 1000.0,
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-slug-1",
+                "hospital_id": "hosp-slug-1",
+                "doctor_id": "doc-slug-1",
+                "slug": "dr-ananya-rao",
+                "created_at": now_iso,
+            },
+        )
 
         cls.sa_token = create_user_session("usr-sa-slug")
         cls.ha_token = create_user_session("usr-ha-slug")
@@ -143,19 +239,15 @@ class TestSlugManagement(unittest.TestCase):
         ds = catalyst_client.datastore()
         for name, rows in cls._saved_tables.items():
             ds.table(name)._rows = dict(rows)
-        if cls._prev_db_path is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = cls._prev_db_path
-        for p in [TEST_DB_PATH, Path(str(TEST_DB_PATH) + "-wal"), Path(str(TEST_DB_PATH) + "-shm")]:
-            if p.exists():
-                try:
-                    p.unlink()
-                except Exception:
-                    pass
+
+    def setUp(self):
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
 
     def test_01_unified_name_based_slug_never_uses_code(self):
-        # Clear any matching Catalyst rows inside this test's isolated snapshot
+        # Clear any matching Catalyst SDK rows inside this test's isolated snapshot
         h_tbl = catalyst_client.datastore().table("hospitals")
         h_tbl._rows = {
             k: v for k, v in h_tbl._rows.items()
@@ -194,32 +286,32 @@ class TestSlugManagement(unittest.TestCase):
         )
         self.assertEqual(cat_3["hospital"]["slug"], "unique-care-clinic-3")
 
-        # SQLite POST /api/hospitals generates identical slug from name with collision handling
-        res_sql_1 = self.client.post(
+        # POST /api/hospitals generates identical slug from name with collision handling
+        res_api_1 = self.client.post(
             "/api/hospitals",
             headers={"Authorization": f"Bearer {self.sa_token}"},
             json={
                 "name": "Unique Care Clinic",
-                "contact_email": "sql1@care.test",
+                "contact_email": "api1@care.test",
                 "contact_phone": "+91 80000 00011",
                 "city": "Bengaluru",
             },
         )
-        self.assertEqual(res_sql_1.status_code, 201, res_sql_1.text)
-        self.assertEqual(res_sql_1.json()["hospital"]["slug"], "unique-care-clinic")
+        self.assertEqual(res_api_1.status_code, 201, res_api_1.text)
+        self.assertEqual(res_api_1.json()["hospital"]["slug"], "unique-care-clinic")
 
-        res_sql_2 = self.client.post(
+        res_api_2 = self.client.post(
             "/api/hospitals",
             headers={"Authorization": f"Bearer {self.sa_token}"},
             json={
                 "name": "Unique Care Clinic",
-                "contact_email": "sql2@care.test",
+                "contact_email": "api2@care.test",
                 "contact_phone": "+91 80000 00012",
                 "city": "Bengaluru",
             },
         )
-        self.assertEqual(res_sql_2.status_code, 201, res_sql_2.text)
-        self.assertEqual(res_sql_2.json()["hospital"]["slug"], "unique-care-clinic-2")
+        self.assertEqual(res_api_2.status_code, 201, res_api_2.text)
+        self.assertEqual(res_api_2.json()["hospital"]["slug"], "unique-care-clinic-2")
 
         # Reserved word name skips reserved slug ('admin' -> 'admin-2')
         res_reserved = self.client.post(
@@ -338,3 +430,7 @@ class TestSlugManagement(unittest.TestCase):
         self.assertEqual(len(docs), 1)
         self.assertEqual(docs[0]["doctor_slug"], "dr-ananya-rao")
         self.assertEqual(docs[0]["booking_url"], "/sunrise-cardiac/dr-ananya-rao")
+
+
+if __name__ == "__main__":
+    unittest.main()

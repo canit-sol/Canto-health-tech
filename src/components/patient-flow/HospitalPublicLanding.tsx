@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { apiUrl } from '../../lib/apiConfig';
+import { AlertCircle, RefreshCw } from 'lucide-react';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useRouter } from '../../lib/router';
-import { DSSkeletonCard } from '../design-system';
+import { DSBadge, DSButton, DSCard, DSSkeletonCard } from '../design-system';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { HospitalComingSoon } from './HospitalComingSoon';
 import {
@@ -17,23 +18,36 @@ interface HospitalPublicLandingProps {
 /**
  * Public /<hospital-slug> landing page route controller.
  * Handles canonical slug redirects, Coming Soon state when unpublished, 404,
+ * backend error states (including HTTP 503 CATALYST_UNAVAILABLE),
  * and rendering the data-driven HospitalLandingTemplate.
  */
 export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ hospitalSlug }) => {
   const { navigate } = useRouter();
-  const [status, setStatus] = useState<'loading' | 'ready' | 'coming_soon' | '404'>('loading');
+  const [status, setStatus] = useState<'loading' | 'ready' | 'coming_soon' | '404' | 'error'>('loading');
+  const [errorDetail, setErrorDetail] = useState<string>('');
+  const [retryCount, setRetryCount] = useState<number>(0);
   const [hospital, setHospital] = useState<HospitalLandingData | null>(null);
   const [branches, setBranches] = useState<HospitalLandingBranch[]>([]);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
+    setErrorDetail('');
 
     fetch(apiUrl(`/api/catalyst/public/flow/${encodeURIComponent(hospitalSlug)}`))
       .then(async (res) => {
         if (cancelled) return;
-        if (!res.ok) {
+        if (res.status === 404) {
           setStatus('404');
+          return;
+        }
+        if (!res.ok) {
+          const apiErr = await extractApiError(
+            res,
+            'Unable to load hospital details right now. Please try again.'
+          );
+          setErrorDetail(apiErr.message);
+          setStatus('error');
           return;
         }
         const data = await res.json();
@@ -56,13 +70,16 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
         setStatus('ready');
       })
       .catch(() => {
-        if (!cancelled) setStatus('404');
+        if (!cancelled) {
+          setErrorDetail('Unable to connect to the hospital service. Please check your connection and try again.');
+          setStatus('error');
+        }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [hospitalSlug, navigate]);
+  }, [hospitalSlug, navigate, retryCount]);
 
   if (status === 'loading') {
     return (
@@ -71,6 +88,45 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
           <DSSkeletonCard lines={2} />
           <DSSkeletonCard lines={4} />
         </div>
+      </div>
+    );
+  }
+
+  if (status === 'error') {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-12 font-sans text-ink">
+        <main className="max-w-[480px] w-full">
+          <DSCard surface="white" padding="lg" className="text-center">
+            <div
+              className="w-12 h-12 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-center justify-center mx-auto mb-4 text-status-dangerInk"
+              aria-hidden="true"
+            >
+              <AlertCircle className="w-5 h-5" />
+            </div>
+
+            <div className="mb-3">
+              <DSBadge variant="danger" size="sm">Service Unavailable</DSBadge>
+            </div>
+
+            <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] mb-2 break-words">
+              Unable to Load Hospital Page
+            </h1>
+
+            <p className="text-sm text-ink-muted leading-relaxed mb-5 break-words">
+              {errorDetail || 'The hospital service is temporarily unavailable. Please try again.'}
+            </p>
+
+            <DSButton
+              variant="primary"
+              size="md"
+              fullWidth
+              icon={<RefreshCw className="w-4 h-4" />}
+              onClick={() => setRetryCount((c) => c + 1)}
+            >
+              Try Again
+            </DSButton>
+          </DSCard>
+        </main>
       </div>
     );
   }

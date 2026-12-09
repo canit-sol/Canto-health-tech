@@ -1,189 +1,299 @@
 """
-Automated tests for Step 2:
-- Unpublished hospital defaults (is_published = 0) & Coming Soon payload on EVERY public endpoint
-- Older DB migration + one-time active-hospital backfill + API-level hero_layout validation
+Automated tests for Hospital Landing Pages & Publishing (100% Zoho Catalyst RAM test store):
+- Unpublished hospital defaults (is_published = False) & Coming Soon payload on EVERY public endpoint
+- Publish state persistence & API-level hero_layout validation across all profile/admin endpoints
 - Hospital Admin publish checklist enforcement, HTML-stripping on quote/about, HTTPS hero_image_url, and Super Admin unpublish
 - Slug redirects across /<slug>, /<slug>/book, /<slug>/<doctor>, /<slug>/<doctor>/book and reserved slugs
+- Retired public routes & inactive hospital 404/booking blocks
 """
 
 import os
-import sqlite3
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+
+os.environ["CANTO_TEST_MODE"] = "1"
+os.environ.setdefault("CANTO_MASTER_KEY", "landing-publish-test-master-key-min-32!")
+os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = ROOT / "backend"
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 from fastapi.testclient import TestClient
 
-TEST_DB_PATH = Path(__file__).resolve().parent / "test_landing_publish.db"
-MIGRATED_DB_PATH = Path(__file__).resolve().parent / "test_landing_migrated.db"
-os.environ.setdefault("CANTO_MASTER_KEY", "landing-publish-test-master-key-min-32!")
-
-from backend.main import app
-from backend.database import get_db, init_db
-from backend.auth import create_user_session, reset_rate_limit_stores
-from backend.routers.patient_flow import reset_booking_rate_limits
-from catalyst_client import catalyst_client
+from auth import create_user_session, reset_rate_limit_stores
 from catalyst_auth import create_catalyst_admin_session
+from catalyst_client import catalyst_client
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
+from slug_utils import RESERVED_SLUGS
 
 
 class TestHospitalLandingAndPublishing(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls._prev_db_path = os.environ.get("CANTO_DB_PATH")
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
-        for base in (TEST_DB_PATH, MIGRATED_DB_PATH):
-            for suffix in ("", "-wal", "-shm"):
-                p = Path(str(base) + suffix)
-                if p.exists():
-                    p.unlink()
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
 
-        init_db()
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
+
         cls.client = TestClient(app)
 
         cls._saved_tables = {
             name: dict(tbl._rows) for name, tbl in catalyst_client.datastore()._tables.items()
         }
 
+        for rid, desc in (
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Administrator"),
+            ("branch_admin", "Branch Administrator"),
+            ("doctor", "Medical Doctor"),
+            ("patient", "Patient"),
+        ):
+            catalyst_store.insert(
+                "roles",
+                {"id": rid, "role_name": rid.replace("_", " ").title(), "description": desc},
+            )
+
+        for slug in sorted(RESERVED_SLUGS):
+            catalyst_store.insert("reserved_slugs", {"slug": slug, "reason": "System route"})
+
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "icon_name": "Heart",
+                "is_active": True,
+            },
+        )
+
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            # Users
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('usr-sa-pub', 'sa-pub@canto.test', 'Super', 'Admin', '+91 90000 10001', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO user_roles (id, user_id, role_id, granted_at)
-                VALUES ('ur-sa-pub', 'usr-sa-pub', 'super_admin', ?)
-                """,
-                (now_iso,),
-            )
 
-            # Unpublished hospital (default is_published = 0) WITH full clinical schedule behind it
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, tagline, description,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-unpub', 'Horizon Care Hospital', 'Horizon Care Pvt Ltd', 'LIC-UNPUB-01',
-                    'horizon-care', 'Old Tagline', 'Old Desc',
-                    'hello@horizon.test', '+91 80 4444 5555', 'Bengaluru', 'KA', '560001',
-                    'Asia/Kolkata', 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-unpub-1', 'hosp-unpub', 'MG Road', 'MGROAD', '10 MG Road',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', '+91 80 4444 5556',
-                    'mg@horizon.test', 1, ?, 'mg-road'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO departments (id, name, code, description, is_active, hospital_id)
-                VALUES ('dept-unpub-1', 'Horizon Cardiology', 'HORIZON-CARDIO', 'Heart Care', 1, 'hosp-unpub')
-                """
-            )
-            conn.execute(
-                """
-                INSERT INTO branch_departments (id, branch_id, department_id, is_active)
-                VALUES ('bd-unpub-1', 'br-unpub-1', 'dept-unpub-1', 1)
-                """
-            )
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-unpub-1', 'dr.a@horizon.test', 'Asha', 'Rao', '+91 98000 22222', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctors (
-                    id, medical_license_number, qualification, experience_years, bio,
-                    consultation_fee, is_verified, created_at
-                ) VALUES (
-                    'doc-unpub-1', 'KMC-UNPUB-1', 'MBBS, MD', 10, 'Consultant', 800.0, 1, ?
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at)
-                VALUES ('hds-unpub-1', 'hosp-unpub', 'doc-unpub-1', 'dr-asha-rao', ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES (
-                    'da-unpub-1', 'doc-unpub-1', 'bd-unpub-1', 'spec-1', 800.0,
-                    'in_person', '2026-01-01', 1, ?
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO schedule_rules (
-                    id, doctor_assignment_id, day_of_week, session_type, start_time,
-                    end_time, slot_duration_minutes, is_active
-                ) VALUES (
-                    'sr-unpub-1', 'da-unpub-1', 1, 'morning', '09:00', '13:00', 20, 1
-                )
-                """
-            )
+        # Users
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-sa-pub",
+                "role_id": "super_admin",
+                "email": "sa-pub@canto.test",
+                "first_name": "Super",
+                "last_name": "Admin",
+                "phone": "+91 90000 10001",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-sa-pub",
+                "user_id": "usr-sa-pub",
+                "role_id": "super_admin",
+                "granted_at": now_iso,
+            },
+        )
 
-            # Empty unpublished hospital for checklist testing ('hosp-chk')
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-chk', 'Checklist Clinic', 'Checklist Health', 'LIC-CHK-01',
-                    'checklist-clinic', 'chk@clinic.test', '+91 80 1111 2222',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', 1, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('usr-ha-chk', 'ha-chk@clinic.test', 'Clinic', 'Admin', '+91 90000 10002', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at)
-                VALUES ('ur-ha-chk', 'usr-ha-chk', 'hospital_admin', 'hosp-chk', ?)
-                """,
-                (now_iso,),
-            )
+        # Unpublished hospital (default is_published = False) WITH full clinical schedule behind it
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-unpub",
+                "name": "Horizon Care Hospital",
+                "legal_name": "Horizon Care Pvt Ltd",
+                "license_number": "LIC-UNPUB-01",
+                "slug": "horizon-care",
+                "tagline": "Old Tagline",
+                "description": "Old Desc",
+                "contact_email": "hello@horizon.test",
+                "contact_phone": "+91 80 4444 5555",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-unpub-1",
+                "hospital_id": "hosp-unpub",
+                "name": "MG Road",
+                "code": "MGROAD",
+                "address_line1": "10 MG Road",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 4444 5556",
+                "email": "mg@horizon.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "mg-road",
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-unpub-1",
+                "name": "Horizon Cardiology",
+                "code": "HORIZON-CARDIO",
+                "description": "Heart Care",
+                "is_active": True,
+                "hospital_id": "hosp-unpub",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-unpub-1",
+                "branch_id": "br-unpub-1",
+                "department_id": "dept-unpub-1",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_specialities",
+            {
+                "id": "hs-unpub-1",
+                "hospital_id": "hosp-unpub",
+                "speciality_id": "spec-1",
+                "name": "Cardiology",
+                "slug": "cardiology",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-unpub-1",
+                "role_id": "doctor",
+                "email": "dr.a@horizon.test",
+                "first_name": "Asha",
+                "last_name": "Rao",
+                "phone": "+91 98000 22222",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-unpub-1",
+                "user_id": "doc-unpub-1",
+                "hospital_id": "hosp-unpub",
+                "medical_license_number": "KMC-UNPUB-1",
+                "qualification": "MBBS, MD",
+                "experience_years": 10,
+                "bio": "Consultant",
+                "consultation_fee": 800.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-unpub-1",
+                "hospital_id": "hosp-unpub",
+                "doctor_id": "doc-unpub-1",
+                "slug": "dr-asha-rao",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-unpub-1",
+                "doctor_id": "doc-unpub-1",
+                "branch_department_id": "bd-unpub-1",
+                "speciality_id": "spec-1",
+                "consultation_fee": 800.0,
+                "consultation_mode": "in_person",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-unpub-1",
+                "doctor_assignment_id": "da-unpub-1",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "13:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
+
+        # Empty unpublished hospital for checklist testing ('hosp-chk')
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-chk",
+                "name": "Checklist Clinic",
+                "legal_name": "Checklist Health",
+                "license_number": "LIC-CHK-01",
+                "slug": "checklist-clinic",
+                "contact_email": "chk@clinic.test",
+                "contact_phone": "+91 80 1111 2222",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-ha-chk",
+                "role_id": "hospital_admin",
+                "email": "ha-chk@clinic.test",
+                "first_name": "Clinic",
+                "last_name": "Admin",
+                "phone": "+91 90000 10002",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-ha-chk",
+                "user_id": "usr-ha-chk",
+                "role_id": "hospital_admin",
+                "hospital_id": "hosp-chk",
+                "granted_at": now_iso,
+            },
+        )
 
         cls.sa_token = create_user_session("usr-sa-pub")
         cls.ha_chk_token = create_user_session("usr-ha-chk")
 
-        # Also seed unpublished hospital into Catalyst mock datastore
+        # Also seed unpublished hospital into Catalyst SDK test datastore
         ds = catalyst_client.datastore()
         cls.cat_unpub_hosp = ds.table("hospitals").insert_row({
             "id": "cat-hosp-unpub",
@@ -221,30 +331,17 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
             tbl = catalyst_client.datastore().table(name)
             tbl._rows = dict(rows)
 
-        if cls._prev_db_path is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = cls._prev_db_path
-
-        for base in (TEST_DB_PATH, MIGRATED_DB_PATH):
-            for suffix in ("", "-wal", "-shm"):
-                p = Path(str(base) + suffix)
-                if p.exists():
-                    try:
-                        p.unlink()
-                    except Exception:
-                        pass
-
     def setUp(self):
-        os.environ["CANTO_DB_PATH"] = str(TEST_DB_PATH)
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
         reset_rate_limit_stores()
         reset_booking_rate_limits()
 
     def test_01_unpublished_hospital_returns_coming_soon_on_every_public_endpoint(self):
-        """New hospitals default to is_published = 0 and return Coming Soon across ALL public endpoints."""
-        with get_db() as conn:
-            row = conn.execute("SELECT is_published FROM hospitals WHERE id = 'hosp-unpub'").fetchone()
-            self.assertEqual(row["is_published"], 0)
+        """New hospitals default to is_published = False and return Coming Soon across ALL public endpoints."""
+        row = catalyst_store.find_one("hospitals", id="hosp-unpub")
+        self.assertIsNotNone(row)
+        self.assertFalse(row["is_published"])
 
         # 1. Resolver endpoints
         for route_path in (
@@ -311,9 +408,8 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         self.assertTrue(r_book.json()["coming_soon"])
         self.assertFalse(r_book.json()["is_published"])
 
-        with get_db() as conn:
-            cnt = conn.execute("SELECT COUNT(*) FROM appointments WHERE hospital_id = 'hosp-unpub'").fetchone()[0]
-            self.assertEqual(cnt, 0)
+        cnt = len(catalyst_store.select("appointments", where={"hospital_id": "hosp-unpub"}))
+        self.assertEqual(cnt, 0)
 
         # 8. Catalyst public hospital specialities & doctor endpoints
         r_cat_spec = self.client.get("/api/catalyst/public/hospitals/catalyst-horizon/specialities")
@@ -324,137 +420,119 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         self.assertEqual(r_cat_doc.status_code, 200)
         self.assertTrue(r_cat_doc.json()["coming_soon"])
 
-    def test_02_migrated_older_db_backfill_once_and_api_rejects_invalid_hero_layout(self):
+    def test_02_publish_state_persistence_and_api_rejects_invalid_hero_layout(self):
         """
-        Migrating an older SQLite DB (without hero_layout CHECK constraint):
-        - Backfills active hospitals to is_published = 1 once (not on future restarts)
-        - Rejects invalid hero_layout values through the API on both SQLite and Catalyst endpoints.
+        Catalyst Data Store enforces explicit publish state transitions and
+        code-level API validation rejects invalid hero_layout values across every endpoint.
         """
-        prev_env = os.environ.get("CANTO_DB_PATH")
-        try:
-            # Build an older-version DB lacking the 6 new hospitals columns
-            conn = sqlite3.connect(str(MIGRATED_DB_PATH))
-            conn.executescript("""
-                CREATE TABLE hospitals (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    legal_name TEXT NOT NULL,
-                    license_number TEXT NOT NULL UNIQUE,
-                    slug TEXT NOT NULL UNIQUE,
-                    tagline TEXT,
-                    description TEXT,
-                    logo_url TEXT,
-                    cover_image_url TEXT,
-                    website_url TEXT,
-                    contact_email TEXT NOT NULL,
-                    contact_phone TEXT NOT NULL,
-                    city TEXT NOT NULL,
-                    state TEXT NOT NULL,
-                    postal_code TEXT,
-                    timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata',
-                    accreditations TEXT NOT NULL DEFAULT '[]',
-                    is_active INTEGER NOT NULL DEFAULT 1,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, contact_email,
-                    contact_phone, city, state, is_active, created_at, updated_at
-                ) VALUES (
-                    'mig-active', 'Migrated Active', 'Mig Pvt', 'LIC-MIG-1',
-                    'mig-active', 'a@mig.test', '+91 80 1234 0001', 'BLR', 'KA', 1, '2026-01-01', '2026-01-01'
-                );
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, contact_email,
-                    contact_phone, city, state, is_active, created_at, updated_at
-                ) VALUES (
-                    'mig-inactive', 'Migrated Inactive', 'Mig Pvt', 'LIC-MIG-2',
-                    'mig-inactive', 'b@mig.test', '+91 80 1234 0002', 'BLR', 'KA', 0, '2026-01-01', '2026-01-01'
-                );
-            """)
-            conn.commit()
-            conn.close()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "mig-active",
+                "name": "Migrated Active",
+                "legal_name": "Mig Pvt",
+                "license_number": "LIC-MIG-1",
+                "slug": "mig-active",
+                "contact_email": "a@mig.test",
+                "contact_phone": "+91 80 1234 0001",
+                "city": "BLR",
+                "state": "KA",
+                "is_published": True,
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "mig-inactive",
+                "name": "Migrated Inactive",
+                "legal_name": "Mig Pvt",
+                "license_number": "LIC-MIG-2",
+                "slug": "mig-inactive",
+                "contact_email": "b@mig.test",
+                "contact_phone": "+91 80 1234 0002",
+                "city": "BLR",
+                "state": "KA",
+                "is_published": False,
+                "is_active": False,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "usr-mig-ha",
+                "role_id": "hospital_admin",
+                "email": "ha@mig.test",
+                "first_name": "Mig",
+                "last_name": "Admin",
+                "phone": "+91 90000 00099",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "user_roles",
+            {
+                "id": "ur-mig-ha",
+                "user_id": "usr-mig-ha",
+                "role_id": "hospital_admin",
+                "hospital_id": "mig-active",
+                "granted_at": now_iso,
+            },
+        )
 
-            os.environ["CANTO_DB_PATH"] = str(MIGRATED_DB_PATH)
-            init_db()
+        mig_ha_token = create_user_session("usr-mig-ha")
 
-            now_iso = datetime.now(timezone.utc).isoformat()
-            with get_db(immediate=True) as mconn:
-                r_act = mconn.execute("SELECT is_published FROM hospitals WHERE id = 'mig-active'").fetchone()
-                r_inact = mconn.execute("SELECT is_published FROM hospitals WHERE id = 'mig-inactive'").fetchone()
-                self.assertEqual(r_act["is_published"], 1)
-                self.assertEqual(r_inact["is_published"], 0)
+        # Verify initial publish flags persisted cleanly
+        self.assertTrue(catalyst_store.find_one("hospitals", id="mig-active")["is_published"])
+        self.assertFalse(catalyst_store.find_one("hospitals", id="mig-inactive")["is_published"])
 
-                mconn.execute(
-                    "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('usr-mig-ha', 'ha@mig.test', 'Mig', 'Admin', '+91 90000 00099', ?, ?)",
-                    (now_iso, now_iso),
-                )
-                mconn.execute(
-                    "INSERT INTO user_roles (id, user_id, role_id, hospital_id, granted_at) VALUES ('ur-mig-ha', 'usr-mig-ha', 'hospital_admin', 'mig-active', ?)",
-                    (now_iso,),
-                )
-                mconn.execute(
-                    "INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at) VALUES ('usr-mig-sa', 'sa@mig.test', 'Mig', 'Super', '+91 90000 00098', ?, ?)",
-                    (now_iso, now_iso),
-                )
-                mconn.execute(
-                    "INSERT INTO user_roles (id, user_id, role_id, granted_at) VALUES ('ur-mig-sa', 'usr-mig-sa', 'super_admin', ?)",
-                    (now_iso,),
-                )
+        # Unpublish via API and confirm state persists as False
+        r_unpub = self.client.put(
+            "/api/hospitals/mig-active/profile",
+            headers={"Authorization": f"Bearer {mig_ha_token}"},
+            json={"is_published": False},
+        )
+        self.assertEqual(r_unpub.status_code, 200, r_unpub.text)
+        self.assertFalse(catalyst_store.find_one("hospitals", id="mig-active")["is_published"])
 
-            mig_ha_token = create_user_session("usr-mig-ha")
-            mig_sa_token = create_user_session("usr-mig-sa")
-
-            # Unpublish via API, re-run init_db(), confirm backfill does NOT re-run
-            r_unpub = self.client.put(
+        # API-level validation must reject invalid hero_layout values across all endpoints
+        for bad_layout in ("center", "image_top", "left", ""):
+            r_ha_bad = self.client.put(
                 "/api/hospitals/mig-active/profile",
                 headers={"Authorization": f"Bearer {mig_ha_token}"},
-                json={"is_published": False},
+                json={"hero_layout": bad_layout},
             )
-            self.assertEqual(r_unpub.status_code, 200)
-            init_db()
-            with get_db() as mconn:
-                self.assertEqual(
-                    mconn.execute("SELECT is_published FROM hospitals WHERE id = 'mig-active'").fetchone()["is_published"],
-                    0,
-                )
+            self.assertEqual(r_ha_bad.status_code, 422, f"Profile endpoint allowed {bad_layout!r}")
 
-            # Confirm SQLite migrated column accepts invalid values without DB CHECK — API must reject them!
-            for bad_layout in ("center", "image_top", "left", ""):
-                r_ha_bad = self.client.put(
-                    "/api/hospitals/mig-active/profile",
-                    headers={"Authorization": f"Bearer {mig_ha_token}"},
-                    json={"hero_layout": bad_layout},
-                )
-                self.assertEqual(r_ha_bad.status_code, 422, f"Profile endpoint allowed {bad_layout!r}")
-
-                r_sa_bad = self.client.put(
-                    "/api/hospitals/mig-active",
-                    headers={"Authorization": f"Bearer {mig_sa_token}"},
-                    json={"hero_layout": bad_layout},
-                )
-                self.assertEqual(r_sa_bad.status_code, 422, f"SuperAdmin endpoint allowed {bad_layout!r}")
-
-                r_cat_bad = self.client.put(
-                    f"/api/catalyst/hospital-admin/hospitals/{self.cat_unpub_hosp['ROWID']}/profile",
-                    headers={"Authorization": f"Bearer {self.cat_admin_token}"},
-                    json={"hero_layout": bad_layout},
-                )
-                self.assertEqual(r_cat_bad.status_code, 422, f"Catalyst endpoint allowed {bad_layout!r}")
-
-            # Valid layouts succeed
-            r_ok = self.client.put(
-                "/api/hospitals/mig-active/profile",
-                headers={"Authorization": f"Bearer {mig_ha_token}"},
-                json={"hero_layout": "image_left"},
+            r_sa_bad = self.client.put(
+                "/api/hospitals/mig-active",
+                headers={"Authorization": f"Bearer {self.sa_token}"},
+                json={"hero_layout": bad_layout},
             )
-            self.assertEqual(r_ok.status_code, 200)
-            self.assertEqual(r_ok.json()["hospital"]["hero_layout"], "image_left")
-        finally:
-            if prev_env is None:
-                os.environ.pop("CANTO_DB_PATH", None)
-            else:
-                os.environ["CANTO_DB_PATH"] = prev_env
+            self.assertEqual(r_sa_bad.status_code, 422, f"SuperAdmin endpoint allowed {bad_layout!r}")
+
+            r_cat_bad = self.client.put(
+                f"/api/catalyst/hospital-admin/hospitals/{self.cat_unpub_hosp['ROWID']}/profile",
+                headers={"Authorization": f"Bearer {self.cat_admin_token}"},
+                json={"hero_layout": bad_layout},
+            )
+            self.assertEqual(r_cat_bad.status_code, 422, f"Catalyst endpoint allowed {bad_layout!r}")
+
+        # Valid layouts succeed
+        r_ok = self.client.put(
+            "/api/hospitals/mig-active/profile",
+            headers={"Authorization": f"Bearer {mig_ha_token}"},
+            json={"hero_layout": "image_left"},
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.text)
+        self.assertEqual(r_ok.json()["hospital"]["hero_layout"], "image_left")
 
     def test_03_publish_checklist_html_stripping_https_and_super_admin_unpublish(self):
         """Hospital admin cannot publish until quote, branch, and doctor schedule exist; HTML is stripped; SA can unpublish."""
@@ -481,53 +559,109 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
 
         # Add branch + doctor assignment + schedule rule to 'hosp-chk'
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-chk-1', 'hosp-chk', 'Indiranagar', 'CHK-IND', '100ft Road',
-                    'Bengaluru', 'KA', '560038', 'Asia/Kolkata', '+91 80 1111 2223',
-                    'ind@clinic.test', 1, ?, 'indiranagar'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-chk-1', 'Chk Dept', 'CHK-DEPT', 1, 'hosp-chk')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-chk-1', 'br-chk-1', 'dept-chk-1', 1)"
-            )
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-chk-1', 'doc@clinic.test', 'Meera', 'Nair', '+91 98000 33333', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO doctors (id, medical_license_number, qualification, experience_years, consultation_fee, is_verified, created_at) VALUES ('doc-chk-1', 'KMC-CHK-001', 'MBBS', 5, 600, 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-chk-1', 'hosp-chk', 'doc-chk-1', 'dr-meera-nair', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES ('da-chk-1', 'doc-chk-1', 'bd-chk-1', 'spec-1', 600, 'in_person', '2026-01-01', 1, ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active) VALUES ('sr-chk-1', 'da-chk-1', 1, 'morning', '09:00', '12:00', 20, 1)"
-            )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-chk-1",
+                "hospital_id": "hosp-chk",
+                "name": "Indiranagar",
+                "code": "CHK-IND",
+                "address_line1": "100ft Road",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560038",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 1111 2223",
+                "email": "ind@clinic.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "indiranagar",
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-chk-1",
+                "name": "Chk Dept",
+                "code": "CHK-DEPT",
+                "is_active": True,
+                "hospital_id": "hosp-chk",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-chk-1",
+                "branch_id": "br-chk-1",
+                "department_id": "dept-chk-1",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-chk-1",
+                "role_id": "doctor",
+                "email": "doc@clinic.test",
+                "first_name": "Meera",
+                "last_name": "Nair",
+                "phone": "+91 98000 33333",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-chk-1",
+                "user_id": "doc-chk-1",
+                "hospital_id": "hosp-chk",
+                "medical_license_number": "KMC-CHK-001",
+                "qualification": "MBBS",
+                "experience_years": 5,
+                "consultation_fee": 600.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-chk-1",
+                "hospital_id": "hosp-chk",
+                "doctor_id": "doc-chk-1",
+                "slug": "dr-meera-nair",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-chk-1",
+                "doctor_id": "doc-chk-1",
+                "branch_department_id": "bd-chk-1",
+                "speciality_id": "spec-1",
+                "consultation_fee": 600.0,
+                "consultation_mode": "in_person",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-chk-1",
+                "doctor_assignment_id": "da-chk-1",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "12:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
 
         # Still missing quote -> rejected with only quote missing
         r_fail_quote = self.client.put("/api/hospitals/hosp-chk/profile", headers=ha_headers, json={"is_published": True})
@@ -657,83 +791,146 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
             self.assertEqual(r_res.json().get("type"), "reserved")
 
     def test_06_inactive_hospital_cannot_be_booked_and_404s_publicly(self):
-        """A hospital with is_active = 0 (even if is_published = 1) cannot be resolved or booked on any endpoint."""
+        """A hospital with is_active = False (even if is_published = True) cannot be resolved or booked on any endpoint."""
         now_iso = datetime.now(timezone.utc).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                """
-                INSERT INTO hospitals (
-                    id, name, legal_name, license_number, slug, quote,
-                    contact_email, contact_phone, city, state, postal_code, timezone,
-                    is_published, is_active, created_at, updated_at
-                ) VALUES (
-                    'hosp-inact', 'Deactivated Hospital', 'Deactivated Pvt Ltd', 'LIC-INACT-01',
-                    'deactivated-hosp', 'Care quote',
-                    'inact@hosp.test', '+91 80 7777 8888', 'Bengaluru', 'KA', '560001',
-                    'Asia/Kolkata', 1, 0, ?, ?
-                )
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                """
-                INSERT INTO branches (
-                    id, hospital_id, name, code, address_line1, city, state, postal_code,
-                    timezone, phone, email, is_active, created_at, slug
-                ) VALUES (
-                    'br-inact-1', 'hosp-inact', 'Main Branch', 'INACT-M', '1 Main St',
-                    'Bengaluru', 'KA', '560001', 'Asia/Kolkata', '+91 80 7777 8889',
-                    'main@inact.test', 1, ?, 'main-branch'
-                )
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO departments (id, name, code, is_active, hospital_id) VALUES ('dept-inact-1', 'Inact Cardio', 'INACT-CARD', 1, 'hosp-inact')"
-            )
-            conn.execute(
-                "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES ('bd-inact-1', 'br-inact-1', 'dept-inact-1', 1)"
-            )
-            conn.execute(
-                """
-                INSERT INTO profiles (id, email, first_name, last_name, phone, created_at, updated_at)
-                VALUES ('doc-inact-1', 'doc@inact.test', 'Kiran', 'Dev', '+91 98000 55555', ?, ?)
-                """,
-                (now_iso, now_iso),
-            )
-            conn.execute(
-                "INSERT INTO doctors (id, medical_license_number, qualification, experience_years, consultation_fee, is_verified, created_at) VALUES ('doc-inact-1', 'KMC-INACT-1', 'MBBS', 8, 700, 1, ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES ('hds-inact-1', 'hosp-inact', 'doc-inact-1', 'dr-kiran-dev', ?)",
-                (now_iso,),
-            )
-            conn.execute(
-                """
-                INSERT INTO doctor_assignments (
-                    id, doctor_id, branch_department_id, speciality_id, consultation_fee,
-                    consultation_mode, start_date, is_active, created_at
-                ) VALUES ('da-inact-1', 'doc-inact-1', 'bd-inact-1', 'spec-1', 700, 'in_person', '2026-01-01', 1, ?)
-                """,
-                (now_iso,),
-            )
-            conn.execute(
-                "INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active) VALUES ('sr-inact-1', 'da-inact-1', 1, 'morning', '09:00', '12:00', 20, 1)"
-            )
-            conn.execute(
-                """
-                INSERT INTO appointment_slots (
-                    id, doctor_assignment_id, slot_date, start_time, end_time,
-                    start_timestamp_utc, end_timestamp_utc, status, created_at
-                )
-                VALUES (
-                    'slot-inact-1', 'da-inact-1', '2026-12-07', '09:00', '09:20',
-                    '2026-12-07T03:30:00Z', '2026-12-07T03:50:00Z', 'available', ?
-                )
-                """,
-                (now_iso,),
-            )
+        catalyst_store.insert(
+            "hospitals",
+            {
+                "id": "hosp-inact",
+                "name": "Deactivated Hospital",
+                "legal_name": "Deactivated Pvt Ltd",
+                "license_number": "LIC-INACT-01",
+                "slug": "deactivated-hosp",
+                "quote": "Care quote",
+                "contact_email": "inact@hosp.test",
+                "contact_phone": "+91 80 7777 8888",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "is_published": True,
+                "is_active": False,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "branches",
+            {
+                "id": "br-inact-1",
+                "hospital_id": "hosp-inact",
+                "name": "Main Branch",
+                "code": "INACT-M",
+                "address_line1": "1 Main St",
+                "city": "Bengaluru",
+                "state": "KA",
+                "postal_code": "560001",
+                "timezone": "Asia/Kolkata",
+                "phone": "+91 80 7777 8889",
+                "email": "main@inact.test",
+                "is_active": True,
+                "created_at": now_iso,
+                "slug": "main-branch",
+            },
+        )
+        catalyst_store.insert(
+            "departments",
+            {
+                "id": "dept-inact-1",
+                "name": "Inact Cardio",
+                "code": "INACT-CARD",
+                "is_active": True,
+                "hospital_id": "hosp-inact",
+            },
+        )
+        catalyst_store.insert(
+            "branch_departments",
+            {
+                "id": "bd-inact-1",
+                "branch_id": "br-inact-1",
+                "department_id": "dept-inact-1",
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "users",
+            {
+                "id": "doc-inact-1",
+                "role_id": "doctor",
+                "email": "doc@inact.test",
+                "first_name": "Kiran",
+                "last_name": "Dev",
+                "phone": "+91 98000 55555",
+                "is_active": True,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctors",
+            {
+                "id": "doc-inact-1",
+                "user_id": "doc-inact-1",
+                "hospital_id": "hosp-inact",
+                "medical_license_number": "KMC-INACT-1",
+                "qualification": "MBBS",
+                "experience_years": 8,
+                "consultation_fee": 700.0,
+                "is_verified": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "hospital_doctor_slugs",
+            {
+                "id": "hds-inact-1",
+                "hospital_id": "hosp-inact",
+                "doctor_id": "doc-inact-1",
+                "slug": "dr-kiran-dev",
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "doctor_assignments",
+            {
+                "id": "da-inact-1",
+                "doctor_id": "doc-inact-1",
+                "branch_department_id": "bd-inact-1",
+                "speciality_id": "spec-1",
+                "consultation_fee": 700.0,
+                "consultation_mode": "in_person",
+                "start_date": "2026-01-01",
+                "is_active": True,
+                "created_at": now_iso,
+            },
+        )
+        catalyst_store.insert(
+            "schedule_rules",
+            {
+                "id": "sr-inact-1",
+                "doctor_assignment_id": "da-inact-1",
+                "day_of_week": 1,
+                "session_type": "morning",
+                "start_time": "09:00",
+                "end_time": "12:00",
+                "slot_duration_minutes": 20,
+                "is_active": True,
+            },
+        )
+        catalyst_store.insert(
+            "appointment_slots",
+            {
+                "id": "slot-inact-1",
+                "doctor_assignment_id": "da-inact-1",
+                "slot_date": "2026-12-07",
+                "start_time": "09:00",
+                "end_time": "09:20",
+                "start_timestamp_utc": "2026-12-07T03:30:00Z",
+                "end_timestamp_utc": "2026-12-07T03:50:00Z",
+                "status": "available",
+                "created_at": now_iso,
+            },
+        )
 
         # Resolver returns 404 across all 4 routes
         for path in (
@@ -786,11 +983,10 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         )
         self.assertEqual(r_staff_book.status_code, 404)
 
-        with get_db() as conn:
-            cnt = conn.execute("SELECT COUNT(*) FROM appointments WHERE hospital_id = 'hosp-inact'").fetchone()[0]
-            self.assertEqual(cnt, 0)
+        cnt = len(catalyst_store.select("appointments", where={"hospital_id": "hosp-inact"}))
+        self.assertEqual(cnt, 0)
 
-        # Catalyst mock inactive hospital also returns 404
+        # Catalyst SDK test inactive hospital also returns 404
         ds = catalyst_client.datastore()
         cat_inact = ds.table("hospitals").insert_row({
             "id": "cat-hosp-inact",
@@ -804,3 +1000,7 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         self.assertEqual(self.client.get("/api/catalyst/public/hospitals/catalyst-inactive/specialities").status_code, 404)
         self.assertEqual(self.client.get("/api/catalyst/public/doctors/catalyst-inactive/any-doc").status_code, 404)
         self.assertIsNotNone(cat_inact)
+
+
+if __name__ == "__main__":
+    unittest.main()

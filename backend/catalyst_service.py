@@ -160,7 +160,7 @@ class CatalystHealthService:
                 "name": name,
                 "date_of_birth": "1995-01-01",
                 "gender": "prefer_not_to_say",
-                "phone": phone or "+91 99000 00000",
+                "phone": phone or "",
                 "email": email
             })
 
@@ -909,7 +909,7 @@ class CatalystHealthService:
                     "id": f"wn-{uuid.uuid4().hex[:12]}",
                     "appointment_id": str(appt_rowid),
                     "patient_id": str(patient_id_val),
-                    "patient_phone": pat.get("phone", "+91 99000 00000"),
+                    "patient_phone": pat.get("phone") or "",
                     "status": "queued",
                     "template_id": "canto_appointment_confirmed_v1",
                     "template_params": json.dumps({
@@ -1622,7 +1622,7 @@ class CatalystHealthService:
                 doc["profile"] = user_res or {
                     "first_name": doc.get("name", "Dr. Specialist"),
                     "last_name": "",
-                    "email": "doctor@hospital.in",
+                    "email": "",
                     "avatar_url": doc.get("avatar_url")
                 }
                 meta = doctor_assignment_meta.get(did, {})
@@ -1725,14 +1725,14 @@ class CatalystHealthService:
             enriched_appt = dict(appt)
             enriched_appt["patient"] = patient_res or {
                 "name": appt.get("patient_name", "Patient"),
-                "phone": appt.get("patient_phone", "+91 98000 00000"),
-                "gender": "Unknown",
-                "date_of_birth": "1990-01-01"
+                "phone": appt.get("patient_phone") or "",
+                "gender": "",
+                "date_of_birth": ""
             }
             enriched_appt["doctor"] = {
                 "name": (doc_user.get("name") if doc_user else (doc_res.get("name") if doc_res else "Dr. Consultant")),
-                "qualification": doc_res.get("qualification", "MBBS, MD") if doc_res else "MBBS",
-                "speciality": doc_res.get("speciality_name", "General Medicine") if doc_res else "General Medicine"
+                "qualification": doc_res.get("qualification", "") if doc_res else "",
+                "speciality": doc_res.get("speciality_name", "") if doc_res else ""
             }
             enriched_appt["branch_name"] = (
                 (branch_res.get("branch_name") or branch_res.get("name"))
@@ -1958,9 +1958,9 @@ class CatalystHealthService:
             "first_name": doc_data["name"].split(" ")[0],
             "last_name": " ".join(doc_data["name"].split(" ")[1:]) if len(doc_data["name"].split(" ")) > 1 else "",
             "email": doc_data["email"],
-            "phone": doc_data.get("phone", "+91 98000 00000"),
+            "phone": doc_data.get("phone") or "",
             "role_id": 4, # doctor
-            "avatar_url": doc_data.get("avatar_url") or "https://images.unsplash.com/photo-1559839734-2b71ea197ec2?auto=format&fit=crop&q=80&w=260&h=260",
+            "avatar_url": doc_data.get("avatar_url") or "",
             "is_active": True
         })
         self.client.table("user_roles").insert_row({

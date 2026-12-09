@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
-import { 
-  getDirectoryCounts, 
-  getAllHospitals, 
-  getAllDirectoryDoctors,
-  getSpecialitiesList 
+import {
+  fetchAllHospitals,
+  fetchAllDirectoryDoctors,
+  fetchSpecialitiesList,
 } from '../../data/directoryService';
+import type { DirectoryHospital, DirectoryDoctor } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
 
 interface ProductLandingPageProps {
@@ -18,6 +18,9 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
   onSelectRealDoctorForBooking,
 }) => {
   const { navigate } = useRouter();
+  const [allHospitals, setAllHospitals] = useState<DirectoryHospital[]>([]);
+  const [allDoctors, setAllDoctors] = useState<DirectoryDoctor[]>([]);
+  const [specialities, setSpecialities] = useState<string[]>([]);
 
   // Dynamic Open Graph and SEO meta tags
   useEffect(() => {
@@ -28,18 +31,39 @@ export const ProductLandingPage: React.FC<ProductLandingPageProps> = ({
     });
   }, []);
 
-  const counts = useMemo(() => getDirectoryCounts(), []);
-  const hospitals = useMemo(() => getAllHospitals().slice(0, 3), []);
-  const allDoctors = useMemo(() => getAllDirectoryDoctors(), []);
-  
-  // Pick 4 featured doctors: real doctors first, then top demo doctors
-  const featuredDoctors = useMemo(() => {
-    const realDocs = allDoctors.filter((d) => !d.demo);
-    const demoDocs = allDoctors.filter((d) => d.demo);
-    return [...realDocs.slice(0, 2), ...demoDocs.slice(0, 2)].slice(0, 4);
-  }, [allDoctors]);
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fetchAllHospitals(),
+      fetchAllDirectoryDoctors(),
+      fetchSpecialitiesList(),
+    ])
+      .then(([hospitalsList, doctorsList, specsList]) => {
+        if (!cancelled) {
+          setAllHospitals(hospitalsList);
+          setAllDoctors(doctorsList);
+          setSpecialities(specsList);
+        }
+      })
+      .catch(() => {
+        // Leave lists empty on backend unavailability; never populate mock data
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const specialities = useMemo(() => getSpecialitiesList(), []);
+  const counts = useMemo(
+    () => ({
+      hospitalsCount: allHospitals.length,
+      clinicsCount: 0,
+      doctorsCount: allDoctors.length,
+    }),
+    [allHospitals.length, allDoctors.length]
+  );
+  const hospitals = useMemo(() => allHospitals.slice(0, 3), [allHospitals]);
+
+  const featuredDoctors = useMemo(() => allDoctors.slice(0, 4), [allDoctors]);
 
   return (
     <div className="min-h-screen bg-white font-sans text-ink selection:bg-accent-soft selection:text-accent">

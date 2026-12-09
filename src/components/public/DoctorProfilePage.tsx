@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, Link } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
 import { useToast } from '../common/Toast';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { Doctor } from '../../types/database';
 import { updatePageMeta } from '../../lib/seo';
 import {
@@ -63,16 +63,6 @@ interface HospitalGroup {
   branches: BranchAffiliation[];
 }
 
-const DEFAULT_SCHEDULE = [
-  { day: 'Mon', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
-  { day: 'Tue', morning: '09:00 AM to 01:00 PM', evening: '', isOff: false },
-  { day: 'Wed', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
-  { day: 'Thu', morning: '09:00 AM to 01:00 PM', evening: '', isOff: false },
-  { day: 'Fri', morning: '09:00 AM to 01:00 PM', evening: '04:00 PM to 07:30 PM', isOff: false },
-  { day: 'Sat', morning: '10:00 AM to 01:00 PM', evening: '', isOff: false },
-  { day: 'Sun', morning: '', evening: '', isOff: true },
-];
-
 export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) => {
   const { navigate } = useRouter();
   const { showToast } = useToast();
@@ -91,7 +81,9 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
 
     fetch(apiUrl(`/api/catalyst/public/doctors/${slug}`))
       .then(async (res) => {
-        if (!res.ok) throw new Error(`Doctor not found in Catalyst registry (HTTP ${res.status})`);
+        if (!res.ok) {
+          throw await extractApiError(res, `Doctor not found in Catalyst registry (HTTP ${res.status})`);
+        }
         return res.json();
       })
       .then((data) => {
@@ -116,46 +108,19 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
     if (doctor.branches && doctor.branches.length > 0) {
       return doctor.branches.map((b: any) => ({
         id: String(b.id || b.ROWID),
-        name: b.name || b.branch_name || 'Main Branch',
-        fee: Number(b.fee ?? doctor.consultation_fee ?? doctor.fee ?? 900),
-        hospitalName: b.hospitalName || doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
+        name: b.name || b.branch_name || '',
+        fee: Number(b.fee ?? doctor.consultation_fee ?? doctor.fee ?? 0),
+        hospitalName: b.hospitalName || doctor.hospitalName || '',
         hospitalSlug: b.hospitalSlug || doctor.hospitalSlug || '',
-        city: b.city || 'Bengaluru',
+        city: b.city || '',
         address: b.address || '',
         phone: b.phone || '',
-        designation: b.designation || doctor.designation || 'Consultant Specialist',
-        working_days: b.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-        schedule: b.schedule || (doctor.weekly_schedule_override?.[b.name] ?? DEFAULT_SCHEDULE),
+        designation: b.designation || doctor.designation || '',
+        working_days: Array.isArray(b.working_days) ? b.working_days : [],
+        schedule: Array.isArray(b.schedule) ? b.schedule : [],
       }));
     }
-    if (doctor.branchNames && doctor.branchNames.length > 0) {
-      return doctor.branchNames.map((bName: string, idx: number) => ({
-        id: `branch-${idx + 1}`,
-        name: bName,
-        fee: Number(doctor.branchFees?.[bName] ?? doctor.consultation_fee ?? doctor.fee ?? 900),
-        hospitalName: doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
-        hospitalSlug: doctor.hospitalSlug || '',
-        city: 'Bengaluru',
-        address: '',
-        phone: '',
-        designation: doctor.designation || 'Consultant Specialist',
-        working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-        schedule: doctor.weekly_schedule_override?.[bName] ?? DEFAULT_SCHEDULE,
-      }));
-    }
-    return [{
-      id: 'branch-1',
-      name: 'Main Branch',
-      fee: Number(doctor.consultation_fee ?? doctor.fee ?? 900),
-      hospitalName: doctor.hospitalName || doctor.hospitalName || 'Healthcare Center',
-      hospitalSlug: doctor.hospitalSlug || '',
-      city: 'Bengaluru',
-      address: '',
-      phone: '',
-      designation: doctor.designation || 'Consultant Specialist',
-      working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-      schedule: DEFAULT_SCHEDULE,
-    }];
+    return [];
   }, [doctor]);
 
   // Group branches by hospital name
@@ -187,18 +152,18 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
 
   const currentBranch = useMemo(() => {
     return doctorBranches.find(b => b.id === selectedBranchId) || doctorBranches[0] || {
-      id: 'branch-1',
-      name: 'Main Branch',
-      fee: 900,
-      hospitalName: doctor.hospitalName || 'Healthcare Center',
-      city: 'Bengaluru',
-      designation: 'Consultant Specialist',
-      working_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-      schedule: DEFAULT_SCHEDULE,
+      id: '',
+      name: '',
+      fee: Number(doctor?.consultation_fee ?? doctor?.fee ?? 0),
+      hospitalName: doctor?.hospitalName || '',
+      city: '',
+      designation: doctor?.designation || '',
+      working_days: [],
+      schedule: [],
     };
-  }, [doctorBranches, selectedBranchId]);
+  }, [doctorBranches, selectedBranchId, doctor]);
 
-  const currentFee = currentBranch?.fee ?? doctor?.consultation_fee ?? 900;
+  const currentFee = currentBranch?.fee ?? doctor?.consultation_fee ?? 0;
 
   // 3. Appointment Dates: Next 7 days
   const dateOptions = useMemo(() => {
@@ -225,31 +190,7 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<CatalystSlotItem | null>(null);
 
-  // Fallback slot generator if backend calendar has ungenerated days
-  const getFallbackSlots = useCallback((branchId: string, slotDate: string, fee: number): CatalystSlotItem[] => {
-    const times = [
-      ['09:30 AM', '10:00 AM'],
-      ['10:00 AM', '10:30 AM'],
-      ['10:30 AM', '11:00 AM'],
-      ['11:30 AM', '12:00 PM'],
-      ['02:30 PM', '03:00 PM'],
-      ['03:30 PM', '04:00 PM'],
-      ['04:30 PM', '05:00 PM'],
-      ['05:30 PM', '06:00 PM'],
-    ];
-    return times.map(([st, et], idx) => ({
-      id: `slot-${branchId}-${slotDate}-${idx + 1}`,
-      ROWID: 2136000000001000 + idx,
-      slot_date: slotDate,
-      start_time: st,
-      end_time: et,
-      status: 'available',
-      consultation_fee: fee,
-      branch_id: branchId,
-    }));
-  }, []);
-
-  // Fetch slots strictly scoped to selected doctor and branch
+  // Fetch slots strictly scoped to selected doctor and branch (zero mock fallback)
   const fetchBranchSlots = useCallback(async (bId: string, dStr: string) => {
     if (!doctor || !bId) return;
     setIsLoadingSlots(true);
@@ -257,23 +198,26 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
       const docId = doctor.realDoctorId || doctor.id || doctor.ROWID;
       const url = apiUrl(`/api/catalyst/doctors/${encodeURIComponent(docId)}/branches/${encodeURIComponent(bId)}/slots?slot_date=${encodeURIComponent(dStr)}`);
       const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        const slotList = Array.isArray(data) ? data : (data.slots || []);
-        if (slotList.length > 0) {
-          setSlots(slotList);
-        } else {
-          setSlots(getFallbackSlots(bId, dStr, currentFee));
-        }
-      } else {
-        setSlots(getFallbackSlots(bId, dStr, currentFee));
+      if (!res.ok) {
+        const apiErr = await extractApiError(res, 'Unable to load available consultation slots.');
+        setSlots([]);
+        showToast({ type: 'error', title: 'Schedule Unavailable', message: apiErr.message });
+        return;
       }
+      const data = await res.json();
+      const slotList = Array.isArray(data) ? data : (data.slots || []);
+      setSlots(slotList);
     } catch {
-      setSlots(getFallbackSlots(bId, dStr, currentFee));
+      setSlots([]);
+      showToast({
+        type: 'error',
+        title: 'Schedule Unavailable',
+        message: 'Unable to reach the scheduling service. Please try again.',
+      });
     } finally {
       setIsLoadingSlots(false);
     }
-  }, [doctor, currentFee, getFallbackSlots]);
+  }, [doctor, showToast]);
 
   // When selectedBranchId or selectedDate changes, fetch discrete slots
   useEffect(() => {
@@ -1018,7 +962,11 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
 
               <div className="rounded-xl border border-ink-divider overflow-hidden">
                 <div className="divide-y divide-ink-divider">
-                  {(currentBranch.schedule || DEFAULT_SCHEDULE).map((row: any) => (
+                  {(currentBranch.schedule || []).length === 0 ? (
+                    <div className="px-4 py-4 text-center text-xs sm:text-sm text-ink-muted bg-white">
+                      No weekly schedule published for this branch yet.
+                    </div>
+                  ) : (currentBranch.schedule || []).map((row: any) => (
                     <div
                       key={row.day}
                       className={`px-4 py-2.5 flex items-center justify-between text-xs sm:text-sm ${

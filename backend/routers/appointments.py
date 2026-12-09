@@ -4,23 +4,39 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from database import get_db
+
+from catalyst_store import catalyst_store, CatalystDuplicateError
 from auth import get_current_user, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
 
 router = APIRouter(prefix="/api", tags=["Appointments, Slots & EHR"])
+
+
+def _slot_lock_key(doctor_assignment_id: str, appointment_date: str, start_time: str) -> str:
+    date_part = str(appointment_date or "")[:10]
+    return f"{doctor_assignment_id}_{date_part}_{start_time}"
+
+
+def _branch_display_name(branch: Optional[Dict[str, Any]]) -> Optional[str]:
+    if not branch:
+        return None
+    return branch.get("name") or branch.get("branch_name")
+
 
 class BookAppointmentRequest(BaseModel):
     slot_id: str
     chief_complaint: str = Field(..., min_length=3)
     symptoms: Optional[str] = None
     consultation_type: str = Field("in_person", pattern="^(in_person|video)$")
-    patient_id: Optional[str] = None # Optional; if authenticated, uses user.user_id
+    patient_id: Optional[str] = None  # Optional; if authenticated, uses user.user_id
+
 
 class CancelAppointmentRequest(BaseModel):
     reason: str = Field(..., min_length=2)
 
+
 class UpdateStatusRequest(BaseModel):
     status: str = Field(..., pattern="^(in_consultation|completed|no_show|booked)$")
+
 
 class SOAPNoteRequest(BaseModel):
     appointment_id: str
@@ -29,357 +45,457 @@ class SOAPNoteRequest(BaseModel):
     assessment: str
     plan: str
 
+
 @router.get("/slots")
 def list_available_slots(
     doctor_id: Optional[str] = Query(None),
     branch_id: Optional[str] = Query(None),
     hospital_id: Optional[str] = Query(None),
     slot_date: Optional[str] = Query(None),
-    user: UserContext = Depends(require_any_role)
+    user: UserContext = Depends(require_any_role),
 ):
     """
     Query discrete bookable slots filtered by doctor, branch, hospital, or date.
     Returns facility details and assignment-specific consultation fee.
     """
-    with get_db() as conn:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not user.hospital_ids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
+            if hospital_id and hospital_id not in user.hospital_ids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
+        elif user.is_doctor:
+            if doctor_id and doctor_id != user.user_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot view another doctor's slots.")
+            if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(None, user):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
+        elif not user.is_patient:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
+
+    slot_where: Dict[str, Any] = {"status": "available"}
+    if slot_date:
+        slot_where["slot_date"] = slot_date
+    slots = catalyst_store.select("appointment_slots", where=slot_where)
+    if not slots:
+        return []
+
+    da_by_id = {
+        da["id"]: da
+        for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
+        if da.get("id")
+    }
+    doctors_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
+    bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments") if bd.get("id")}
+    branches_by_id = {b["id"]: b for b in catalyst_store.list_all("branches") if b.get("id")}
+    hospitals_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals") if h.get("id")}
+
+    results: List[Dict[str, Any]] = []
+    for s in slots:
+        da = da_by_id.get(s.get("doctor_assignment_id") or "")
+        if not da:
+            continue
+        d = doctors_by_id.get(da.get("doctor_id") or "")
+        if not d:
+            continue
+        p = users_by_id.get(d["id"])
+        if not p:
+            continue
+        bd = bd_by_id.get(da.get("branch_department_id") or "")
+        resolved_branch_id = (bd.get("branch_id") if bd else None) or da.get("branch_id")
+        b = branches_by_id.get(resolved_branch_id or "")
+        if not b:
+            continue
+        h = hospitals_by_id.get(b.get("hospital_id") or "")
+        if not h:
+            continue
+
+        # Role scoping
         if not user.is_super_admin:
             if user.is_hospital_admin:
-                if not user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
-                if hospital_id and hospital_id not in user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
+                if h["id"] not in user.hospital_ids:
+                    continue
             elif user.is_doctor:
-                if doctor_id and doctor_id != user.user_id:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot view another doctor's slots.")
-                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot access slots of another hospital.")
-            elif not user.is_patient:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
+                if d["id"] != user.user_id:
+                    continue
 
-        query = """
-            SELECT 
-                s.id as slot_id, s.slot_date, s.start_time, s.end_time, s.status,
-                da.id as doctor_assignment_id, da.consultation_mode,
-                COALESCE(da.consultation_fee, d.consultation_fee) as consultation_fee,
-                d.id as doctor_id, p.first_name as doctor_first_name, p.last_name as doctor_last_name,
-                b.id as branch_id, b.name as branch_name,
-                h.id as hospital_id, h.name as hospital_name, h.slug as hospital_slug
-            FROM appointment_slots s
-            JOIN doctor_assignments da ON s.doctor_assignment_id = da.id
-            JOIN doctors d ON da.doctor_id = d.id
-            JOIN profiles p ON d.id = p.id
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN branches b ON bd.branch_id = b.id
-            JOIN hospitals h ON b.hospital_id = h.id
-            WHERE s.status = 'available' AND da.is_active = 1
-        """
-        params = []
+        # Query filters
+        if doctor_id and d["id"] != doctor_id:
+            continue
+        if branch_id and b["id"] != branch_id:
+            continue
+        if hospital_id and h["id"] != hospital_id:
+            continue
+        if slot_date and str(s.get("slot_date") or "")[:10] != slot_date:
+            continue
 
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                placeholders = ",".join("?" for _ in user.hospital_ids)
-                query += f" AND h.id IN ({placeholders})"
-                params.extend(list(user.hospital_ids))
-            elif user.is_doctor:
-                query += " AND d.id = ?"
-                params.append(user.user_id)
+        fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
+        results.append(
+            {
+                "slot_id": s["id"],
+                "slot_date": str(s.get("slot_date") or "")[:10],
+                "start_time": s.get("start_time"),
+                "end_time": s.get("end_time"),
+                "status": s.get("status"),
+                "doctor_assignment_id": da["id"],
+                "consultation_mode": da.get("consultation_mode"),
+                "consultation_fee": fee,
+                "doctor_id": d["id"],
+                "doctor_first_name": p.get("first_name"),
+                "doctor_last_name": p.get("last_name"),
+                "branch_id": b["id"],
+                "branch_name": _branch_display_name(b),
+                "hospital_id": h["id"],
+                "hospital_name": h.get("name"),
+                "hospital_slug": h.get("slug"),
+            }
+        )
 
-        if doctor_id:
-            query += " AND d.id = ?"
-            params.append(doctor_id)
-        if branch_id:
-            query += " AND b.id = ?"
-            params.append(branch_id)
-        if hospital_id:
-            query += " AND h.id = ?"
-            params.append(hospital_id)
-        if slot_date:
-            query += " AND s.slot_date = ?"
-            params.append(slot_date)
+    results.sort(key=lambda r: (r["slot_date"] or "", r["start_time"] or ""))
+    return results
 
-        query += " ORDER BY s.slot_date ASC, s.start_time ASC"
-        rows = conn.execute(query, params).fetchall()
-
-        return [dict(r) for r in rows]
 
 @router.post("/appointments/book")
 def book_appointment_slot(
     req: BookAppointmentRequest,
-    user: UserContext = Depends(require_any_role)
+    user: UserContext = Depends(require_any_role),
 ):
     """
-    Atomic Slot Booking Transaction:
-    1. Verifies slot availability under an exclusive write lock.
-    2. Freezes hospital_id, branch_id, doctor_assignment_id, and consultation_fee at booking time.
-    3. Atomically sets slot status to 'booked'.
-    4. Enqueues local simulated WhatsApp confirmation notice.
-    5. Protected against double-booking by SQLite partial unique index.
+    Atomic Slot Booking Transaction (Zoho Catalyst Data Store):
+    1. Verifies slot, branch, hospital, doctor assignment, and RBAC.
+    2. Acquires an atomic Catalyst slot lock via slot_reservations.slot_rowid unique constraint.
+    3. Freezes hospital_id, branch_id, doctor_assignment_id, speciality_id, and consultation_fee.
+    4. Updates linked slot status to 'booked' and inserts appointment record.
+    5. Enqueues simulated WhatsApp confirmation notice.
     """
-    with get_db(immediate=True) as conn:
-        # 1. Fetch slot with write lock
-        slot = conn.execute(
-            """
-            SELECT s.*, da.doctor_id, da.branch_department_id, da.speciality_id as assignment_speciality_id,
-                   da.is_active as assignment_is_active,
-                   COALESCE(da.consultation_fee, d.consultation_fee) as fee,
-                   bd.branch_id, b.hospital_id, b.is_active as branch_is_active,
-                   p.first_name as doc_first_name, p.last_name as doc_last_name,
-                   b.name as branch_name, h.name as hospital_name, h.is_active as hospital_is_active
-            FROM appointment_slots s
-            JOIN doctor_assignments da ON s.doctor_assignment_id = da.id
-            JOIN doctors d ON da.doctor_id = d.id
-            JOIN profiles p ON d.id = p.id
-            JOIN branch_departments bd ON da.branch_department_id = bd.id
-            JOIN branches b ON bd.branch_id = b.id
-            JOIN hospitals h ON b.hospital_id = h.id
-            WHERE s.id = ?
-            """,
-            (req.slot_id,)
-        ).fetchone()
+    slot = catalyst_store.find_one("appointment_slots", id=req.slot_id)
+    if not slot:
+        raise HTTPException(status_code=404, detail="Appointment slot or hospital does not exist or is inactive.")
 
-        if not slot or not slot["hospital_is_active"]:
-            raise HTTPException(status_code=404, detail="Appointment slot or hospital does not exist or is inactive.")
-        if not slot["branch_is_active"] or not slot["assignment_is_active"]:
-            raise HTTPException(status_code=400, detail="This branch or doctor assignment is inactive.")
+    da = catalyst_store.find_one("doctor_assignments", id=slot.get("doctor_assignment_id"))
+    d = catalyst_store.find_one("doctors", id=da.get("doctor_id")) if da else None
+    doc_user = catalyst_store.find_one("users", id=d["id"]) if d else None
+    bd = (
+        catalyst_store.find_one("branch_departments", id=da.get("branch_department_id"))
+        if da and da.get("branch_department_id")
+        else None
+    )
+    resolved_branch_id = (bd.get("branch_id") if bd else None) or (da.get("branch_id") if da else None)
+    b = catalyst_store.find_one("branches", id=resolved_branch_id) if resolved_branch_id else None
+    h = catalyst_store.find_one("hospitals", id=b.get("hospital_id")) if b else None
 
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if slot["hospital_id"] not in user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another hospital.")
-            elif user.is_doctor:
-                if slot["doctor_id"] != user.user_id:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another doctor.")
-            elif not user.is_patient:
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
+    if not da or not d or not doc_user or not b or not h or not bool(h.get("is_active", True)):
+        raise HTTPException(status_code=404, detail="Appointment slot or hospital does not exist or is inactive.")
+    if not bool(b.get("is_active", True)) or not bool(da.get("is_active", True)):
+        raise HTTPException(status_code=400, detail="This branch or doctor assignment is inactive.")
 
-        if slot["status"] != "available":
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if h["id"] not in user.hospital_ids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another hospital.")
+        elif user.is_doctor:
+            if d["id"] != user.user_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Cannot book slot for another doctor.")
+        elif not user.is_patient:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: Insufficient role permissions.")
+
+    if slot.get("status") != "available":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This slot is no longer available. It may have just been booked by another patient.",
+        )
+
+    # Determine patient_id
+    patient_id = req.patient_id or (user.user_id if user else "usr-patient-arjun")
+    patient = catalyst_store.find_one("users", id=patient_id)
+    if not patient:
+        patient_id = "usr-patient-arjun"
+        patient = catalyst_store.find_one("users", id=patient_id)
+
+    # Resolve speciality_id from assignment or doctor's primary speciality (and verify active if present)
+    resolved_spec_id = da.get("speciality_id")
+    if not resolved_spec_id:
+        doc_specs = [
+            ds
+            for ds in catalyst_store.select("doctor_specialities", where={"doctor_id": d["id"], "is_active": True})
+            if ds.get("hospital_id") in (h["id"], None, "")
+        ]
+        doc_specs.sort(key=lambda r: (0 if bool(r.get("is_primary")) else 1, str(r.get("id") or "")))
+        resolved_spec_id = doc_specs[0]["speciality_id"] if doc_specs else None
+
+    if resolved_spec_id:
+        hs_row = catalyst_store.find_one("hospital_specialities", hospital_id=h["id"], speciality_id=resolved_spec_id)
+        if hs_row is not None and not bool(hs_row.get("is_active", True)):
             raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="This slot is no longer available. It may have just been booked by another patient."
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Cannot book: this speciality has been deactivated by the hospital.",
             )
 
-        # Determine patient_id
-        patient_id = req.patient_id or (user.user_id if user else "usr-patient-arjun")
-        patient = conn.execute("SELECT * FROM profiles WHERE id = ?", (patient_id,)).fetchone()
-        if not patient:
-            # Fallback to default demo patient
-            patient_id = "usr-patient-arjun"
-            patient = conn.execute("SELECT * FROM profiles WHERE id = ?", (patient_id,)).fetchone()
+    slot_date_str = str(slot.get("slot_date") or "")[:10]
+    start_time_str = str(slot.get("start_time") or "")
+    end_time_str = str(slot.get("end_time") or "")
 
-        # Resolve speciality_id from assignment or doctor's primary speciality (and verify active if present)
-        resolved_spec_id = slot["assignment_speciality_id"]
-        if not resolved_spec_id:
-            prim_row = conn.execute(
-                """
-                SELECT speciality_id FROM doctor_specialities
-                WHERE doctor_id = ? AND is_active = 1 AND (hospital_id = ? OR hospital_id IS NULL)
-                ORDER BY is_primary DESC LIMIT 1
-                """,
-                (slot["doctor_id"], slot["hospital_id"]),
-            ).fetchone()
-            resolved_spec_id = prim_row["speciality_id"] if prim_row else None
-
-        if resolved_spec_id:
-            hs_active = conn.execute(
-                "SELECT is_active FROM hospital_specialities WHERE hospital_id = ? AND speciality_id = ?",
-                (slot["hospital_id"], resolved_spec_id),
-            ).fetchone()
-            if hs_active is not None and not bool(hs_active["is_active"]):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Cannot book: this speciality has been deactivated by the hospital.",
-                )
-
-        # 2. Mark slot booked
-        conn.execute(
-            "UPDATE appointment_slots SET status = 'booked' WHERE id = ?",
-            (req.slot_id,)
+    # Pre-check existing non-cancelled appointments for this slot
+    existing_appts = catalyst_store.select(
+        "appointments",
+        where={
+            "doctor_assignment_id": da["id"],
+            "appointment_date": slot_date_str,
+            "start_time": start_time_str,
+        },
+    )
+    if any((a.get("status") or "").lower() != "cancelled" for a in existing_appts):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
         )
 
-        # 3. Create Immutable Appointment Record
-        now_iso = datetime.now(timezone.utc).isoformat()
-        appt_id = f"appt-{secrets.token_hex(8)}"
-        booking_ref = f"CANTO-{slot['slot_date'][:4]}-{secrets.token_hex(3).upper()}"
-        digital_token = f"TK-{slot['slot_date'].replace('-', '')[-4:]}-{secrets.token_hex(2).upper()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    appt_id = f"appt-{secrets.token_hex(8)}"
+    booking_ref = f"CANTO-{slot_date_str[:4]}-{secrets.token_hex(3).upper()}"
+    digital_token = f"TK-{slot_date_str.replace('-', '')[-4:]}-{secrets.token_hex(1).upper()}"
+    fee = float(da["consultation_fee"] if da.get("consultation_fee") is not None else (d.get("consultation_fee") or 0.0))
+    branch_name = _branch_display_name(b)
 
-        conn.execute(
-            """
-            INSERT INTO appointments (
-                id, booking_reference, digital_token, patient_id, doctor_id, hospital_id, branch_id,
-                doctor_assignment_id, slot_id, appointment_date, start_time, end_time,
-                consultation_type, consultation_fee, currency, status, chief_complaint,
-                symptoms, payment_status, speciality_id, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                appt_id, booking_ref, digital_token, patient_id, slot["doctor_id"], slot["hospital_id"],
-                slot["branch_id"], slot["doctor_assignment_id"], req.slot_id, slot["slot_date"],
-                slot["start_time"], slot["end_time"], req.consultation_type, slot["fee"],
-                "INR", "booked", req.chief_complaint, req.symptoms, "pending", resolved_spec_id, now_iso, now_iso
-            )
+    # Atomic Catalyst slot lock BEFORE inserting the appointment
+    lock_key = _slot_lock_key(da["id"], slot_date_str, start_time_str)
+    lock_token = f"lock-{secrets.token_hex(8)}"
+    try:
+        catalyst_store.acquire_slot_lock(lock_key, lock_token, appointment_id=appt_id)
+    except CatalystDuplicateError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
         )
 
-        # 4. Enqueue Local WhatsApp Confirmation Notification
-        notif_id = f"notif-{secrets.token_hex(8)}"
-        template_params = json.dumps({
-            "patient_name": patient["first_name"] if patient else "Patient",
-            "booking_reference": booking_ref,
-            "doctor_name": f"{slot['doc_first_name']} {slot['doc_last_name']}",
-            "hospital_name": slot["hospital_name"],
-            "branch_name": slot["branch_name"],
-            "date": slot["slot_date"],
-            "time": slot["start_time"]
-        })
+    slot_marked_booked = False
+    try:
+        # Mark slot booked
+        catalyst_store.update_by_rowid("appointment_slots", str(slot["ROWID"]), {"status": "booked"})
+        slot_marked_booked = True
 
-        conn.execute(
-            """
-            INSERT INTO whatsapp_notifications (
-                id, appointment_id, patient_id, patient_phone, template_id,
-                template_params, simulated_message_id, status, attempt_count,
-                submitted_at, delivered_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                notif_id, appt_id, patient_id,
-                patient["phone"] if patient and patient["phone"] else "+91 99001 23456",
-                "canto_appointment_confirmed_v1", template_params,
-                f"sim_cpaas_{secrets.token_hex(6)}", "delivered", 1, now_iso, now_iso, now_iso
-            )
-        )
-
-        return {
-            "success": True,
-            "appointment_id": appt_id,
-            "booking_reference": booking_ref,
-            "digital_token": digital_token,
-            "appointment": {
+        # Create immutable appointment record
+        catalyst_store.insert(
+            "appointments",
+            {
                 "id": appt_id,
                 "booking_reference": booking_ref,
                 "digital_token": digital_token,
-                "appointment_date": slot["slot_date"],
-                "start_time": slot["start_time"],
-                "end_time": slot["end_time"],
+                "patient_id": patient_id,
+                "doctor_id": d["id"],
+                "hospital_id": h["id"],
+                "branch_id": b["id"],
+                "doctor_assignment_id": da["id"],
+                "calendar_id": slot.get("calendar_id") or f"cal-{da['id']}",
+                "slot_id": req.slot_id,
+                "appointment_date": slot_date_str,
+                "start_time": start_time_str,
+                "end_time": end_time_str,
+                "time_slot": f"{start_time_str}-{end_time_str}",
                 "consultation_type": req.consultation_type,
-                "consultation_fee": slot["fee"],
+                "consultation_fee": fee,
                 "currency": "INR",
                 "status": "booked",
                 "chief_complaint": req.chief_complaint,
-                "hospital_name": slot["hospital_name"],
-                "branch_name": slot["branch_name"],
-                "doctor_name": f"{slot['doc_first_name']} {slot['doc_last_name']}"
-            }
+                "reason": req.chief_complaint or "Consultation",
+                "symptoms": req.symptoms,
+                "payment_status": "pending",
+                "speciality_id": resolved_spec_id,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
+        )
+    except CatalystDuplicateError:
+        catalyst_store.release_slot_lock(lock_key)
+        if slot_marked_booked:
+            catalyst_store.update_by_rowid("appointment_slots", str(slot["ROWID"]), {"status": "available"})
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked.",
+        )
+    except Exception:
+        catalyst_store.release_slot_lock(lock_key)
+        if slot_marked_booked:
+            catalyst_store.update_by_rowid("appointment_slots", str(slot["ROWID"]), {"status": "available"})
+        raise
+
+    # Enqueue WhatsApp confirmation notification
+    notif_id = f"notif-{secrets.token_hex(8)}"
+    doc_first = doc_user.get("first_name") or ""
+    doc_last = doc_user.get("last_name") or ""
+    doc_full_name = f"{doc_first} {doc_last}".strip()
+    template_params = json.dumps(
+        {
+            "patient_name": patient.get("first_name") if patient and patient.get("first_name") else "Patient",
+            "booking_reference": booking_ref,
+            "doctor_name": doc_full_name,
+            "hospital_name": h.get("name"),
+            "branch_name": branch_name,
+            "date": slot_date_str,
+            "time": start_time_str,
         }
+    )
+
+    catalyst_store.insert(
+        "whatsapp_notifications",
+        {
+            "id": notif_id,
+            "appointment_id": appt_id,
+            "patient_id": patient_id,
+            "patient_phone": (patient.get("phone") if patient and patient.get("phone") else ""),
+            "template_id": "canto_appointment_confirmed_v1",
+            "template_params": template_params,
+            "simulated_message_id": f"sim_cpaas_{secrets.token_hex(6)}",
+            "status": "delivered",
+            "notification_status": "delivered",
+            "attempt_count": 1,
+            "submitted_at": now_iso,
+            "delivered_at": now_iso,
+            "created_at": now_iso,
+        },
+    )
+
+    return {
+        "success": True,
+        "appointment_id": appt_id,
+        "booking_reference": booking_ref,
+        "digital_token": digital_token,
+        "appointment": {
+            "id": appt_id,
+            "booking_reference": booking_ref,
+            "digital_token": digital_token,
+            "appointment_date": slot_date_str,
+            "start_time": start_time_str,
+            "end_time": end_time_str,
+            "consultation_type": req.consultation_type,
+            "consultation_fee": fee,
+            "currency": "INR",
+            "status": "booked",
+            "chief_complaint": req.chief_complaint,
+            "hospital_name": h.get("name"),
+            "branch_name": branch_name,
+            "doctor_name": doc_full_name,
+        },
+    }
+
 
 @router.post("/appointments/{id}/cancel")
 def cancel_appointment(
     id: str,
     req: CancelAppointmentRequest,
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
     Atomic Cancellation & Slot Recycling Transaction:
     1. Sets appointment status to 'cancelled', recording reason and timestamp.
-    2. Atomically frees the linked slot back to 'available'.
-    3. Because partial unique index excludes 'cancelled', new patients can rebook this slot.
+    2. Releases the atomic Catalyst slot lock so the slot immediately becomes available again.
+    3. Frees any linked appointment_slots row back to 'available'.
     4. Enqueues cancellation WhatsApp notice.
     """
-    with get_db(immediate=True) as conn:
-        appt = conn.execute(
-            """
-            SELECT a.*, 
-                   COALESCE(p.first_name, a.patient_name) as first_name, 
-                   COALESCE(p.last_name, '') as last_name, 
-                   COALESCE(a.patient_phone, p.phone) as phone
-            FROM appointments a
-            LEFT JOIN profiles p ON a.patient_id = p.id AND a.patient_id != ''
-            WHERE a.id = ?
-            """,
-            (id,)
-        ).fetchone()
+    appt = catalyst_store.find_one("appointments", id=id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
 
-        if not appt:
-            raise HTTPException(status_code=404, detail="Appointment not found.")
-
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if appt["hospital_id"] not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot cancel appointment of another hospital."
-                    )
-            elif user.is_doctor:
-                if appt["doctor_id"] != user.user_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot cancel another doctor's appointment."
-                    )
-            elif user.is_patient:
-                if appt["patient_id"] != user.user_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot cancel another patient's appointment."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if appt.get("hospital_id") not in user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Insufficient role permissions."
+                    detail="Forbidden: Cannot cancel appointment of another hospital.",
                 )
-
-        if appt["status"] in ("completed", "cancelled", "no_show"):
+        elif user.is_doctor:
+            if appt.get("doctor_id") != user.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot cancel another doctor's appointment.",
+                )
+        elif user.is_patient:
+            if appt.get("patient_id") != user.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot cancel another patient's appointment.",
+                )
+        else:
             raise HTTPException(
-                status_code=400,
-                detail=f"Cannot cancel an appointment with status: {appt['status']}"
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient role permissions.",
             )
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-
-        # Update appointment
-        conn.execute(
-            """
-            UPDATE appointments
-            SET status = 'cancelled', cancellation_reason = ?, cancelled_at = ?,
-                cancelled_by = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (req.reason, now_iso, user.user_id if user else None, now_iso, id)
+    if appt.get("status") in ("completed", "cancelled", "no_show"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel an appointment with status: {appt.get('status')}",
         )
 
-        # Free linked slot
-        conn.execute(
-            "UPDATE appointment_slots SET status = 'available' WHERE id = ?",
-            (appt["slot_id"],)
-        )
+    pat_id = appt.get("patient_id")
+    pat_user = (
+        catalyst_store.find_one("users", id=pat_id)
+        if pat_id and pat_id not in ("", "guest")
+        else None
+    )
+    first_name = (pat_user.get("first_name") if pat_user and pat_user.get("first_name") else None) or appt.get("patient_name")
+    phone = appt.get("patient_phone") or (pat_user.get("phone") if pat_user else None) or ""
 
-        # Enqueue WhatsApp cancellation notice
-        notif_id = f"notif-cancel-{secrets.token_hex(6)}"
-        conn.execute(
-            """
-            INSERT INTO whatsapp_notifications (
-                id, appointment_id, patient_id, patient_phone, template_id,
-                template_params, simulated_message_id, status, attempt_count,
-                submitted_at, delivered_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                notif_id, id, appt["patient_id"],
-                appt["phone"] or "+91 99001 23456",
-                "canto_appointment_cancelled_v1",
-                json.dumps({
-                    "patient_name": appt["first_name"],
-                    "booking_reference": appt["booking_reference"],
-                    "date": appt["appointment_date"],
-                    "reason": req.reason
-                }),
-                f"sim_cpaas_cancel_{secrets.token_hex(6)}",
-                "delivered", 1, now_iso, now_iso, now_iso
-            )
-        )
+    now_iso = datetime.now(timezone.utc).isoformat()
 
-        return {
-            "success": True,
-            "message": "Appointment cancelled and slot immediately released for booking.",
-            "slot_freed": True
-        }
+    # Update appointment status to cancelled
+    catalyst_store.update_by_rowid(
+        "appointments",
+        str(appt["ROWID"]),
+        {
+            "status": "cancelled",
+            "cancellation_reason": req.reason,
+            "cancelled_at": now_iso,
+            "cancelled_by": user.user_id if user else None,
+            "updated_at": now_iso,
+        },
+    )
+
+    # Free linked slot if present in appointment_slots
+    if appt.get("slot_id"):
+        slot_row = catalyst_store.find_one("appointment_slots", id=appt["slot_id"])
+        if slot_row:
+            catalyst_store.update_by_rowid("appointment_slots", str(slot_row["ROWID"]), {"status": "available"})
+
+    # Release atomic Catalyst slot lock so the slot immediately becomes available again
+    if appt.get("doctor_assignment_id") and appt.get("appointment_date") and appt.get("start_time"):
+        lock_key = _slot_lock_key(appt["doctor_assignment_id"], appt["appointment_date"], appt["start_time"])
+        catalyst_store.release_slot_lock(lock_key)
+
+    # Enqueue WhatsApp cancellation notice
+    notif_id = f"notif-cancel-{secrets.token_hex(6)}"
+    catalyst_store.insert(
+        "whatsapp_notifications",
+        {
+            "id": notif_id,
+            "appointment_id": id,
+            "patient_id": pat_id or "",
+            "patient_phone": phone,
+            "template_id": "canto_appointment_cancelled_v1",
+            "template_params": json.dumps(
+                {
+                    "patient_name": first_name,
+                    "booking_reference": appt.get("booking_reference"),
+                    "date": str(appt.get("appointment_date") or "")[:10],
+                    "reason": req.reason,
+                }
+            ),
+            "simulated_message_id": f"sim_cpaas_cancel_{secrets.token_hex(6)}",
+            "status": "delivered",
+            "notification_status": "delivered",
+            "attempt_count": 1,
+            "submitted_at": now_iso,
+            "delivered_at": now_iso,
+            "created_at": now_iso,
+        },
+    )
+
+    return {
+        "success": True,
+        "message": "Appointment cancelled and slot immediately released for booking.",
+        "slot_freed": True,
+    }
+
 
 @router.get("/appointments")
 def list_appointments(
@@ -388,325 +504,403 @@ def list_appointments(
     doctor_id: Optional[str] = Query(None),
     patient_id: Optional[str] = Query(None),
     appt_status: Optional[str] = Query(None, alias="status"),
-    user: UserContext = Depends(require_any_role)
+    user: UserContext = Depends(require_any_role),
 ):
     """
-    List appointments with strict database-backed tenant and role scoping.
+    List appointments with strict tenant and role scoping.
     - Patient sees their own bookings.
     - Doctor sees their assigned queue only.
     - Hospital Admin sees all appointments for their hospital.
+    Joins hospital_specialities WITHOUT filtering is_active so renames propagate
+    and deactivated specialities stay visible on past appointments.
     """
-    with get_db() as conn:
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if not user.hospital_ids:
-                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
-                if hospital_id and hospital_id not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view appointments for another hospital."
-                    )
-            elif user.is_doctor:
-                if doctor_id and doctor_id != user.user_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view appointments for another doctor."
-                    )
-                if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(conn, user):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view appointments for another hospital."
-                    )
-            elif user.is_patient:
-                if patient_id and patient_id != user.user_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot view another patient's appointments."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not user.hospital_ids:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden: No hospital scope assigned.")
+            if hospital_id and hospital_id not in user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Insufficient role permissions."
+                    detail="Forbidden: Cannot view appointments for another hospital.",
                 )
+        elif user.is_doctor:
+            if doctor_id and doctor_id != user.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view appointments for another doctor.",
+                )
+            if hospital_id and hospital_id not in get_doctor_affiliated_hospital_ids(None, user):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view appointments for another hospital.",
+                )
+        elif user.is_patient:
+            if patient_id and patient_id != user.user_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot view another patient's appointments.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient role permissions.",
+            )
 
-        query = """
-            SELECT 
-                a.*,
-                COALESCE(a.patient_name, pat_p.first_name || ' ' || pat_p.last_name, 'Patient') as resolved_patient_full_name,
-                COALESCE(NULLIF(a.patient_first_name, ''), pat_p.first_name, a.patient_name) as resolved_patient_first_name,
-                COALESCE(NULLIF(a.patient_last_name, ''), pat_p.last_name, '') as resolved_patient_last_name,
-                COALESCE(NULLIF(a.patient_email, ''), pat_p.email, '') as resolved_patient_email,
-                COALESCE(NULLIF(a.patient_phone, ''), pat_p.phone, '') as resolved_patient_phone,
-                doc_p.first_name as doctor_first_name, doc_p.last_name as doctor_last_name,
-                d.qualification as doctor_qualification,
-                h.name as hospital_name, h.slug as hospital_slug,
-                b.name as branch_name, b.code as branch_code,
-                COALESCE(a.speciality_id, da.speciality_id) as resolved_speciality_id,
-                COALESCE(NULLIF(trim(hs.name), ''), sp.name) as speciality_name
-            FROM appointments a
-            LEFT JOIN profiles pat_p ON a.patient_id = pat_p.id AND a.patient_id != ''
-            JOIN doctors d ON a.doctor_id = d.id
-            JOIN profiles doc_p ON d.id = doc_p.id
-            JOIN hospitals h ON a.hospital_id = h.id
-            JOIN branches b ON a.branch_id = b.id
-            LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
-            LEFT JOIN hospital_specialities hs
-                ON hs.hospital_id = a.hospital_id AND hs.speciality_id = COALESCE(a.speciality_id, da.speciality_id)
-            LEFT JOIN specialities sp ON COALESCE(a.speciality_id, da.speciality_id) = sp.id
-            WHERE 1=1
-        """
-        params = []
+    appts = catalyst_store.list_all("appointments")
+    if not appts:
+        return []
 
-        # Database-enforced role filtering
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
+    doctors_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
+    hospitals_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals") if h.get("id")}
+    branches_by_id = {b["id"]: b for b in catalyst_store.list_all("branches") if b.get("id")}
+    da_by_id = {da["id"]: da for da in catalyst_store.list_all("doctor_assignments") if da.get("id")}
+    # Join hospital_specialities WITHOUT filtering is_active so renames propagate & deactivated stay visible
+    hs_by_key = {
+        (hs.get("hospital_id"), hs.get("speciality_id")): hs
+        for hs in catalyst_store.list_all("hospital_specialities")
+        if hs.get("hospital_id") and hs.get("speciality_id")
+    }
+    spec_by_id = {sp["id"]: sp for sp in catalyst_store.list_all("specialities") if sp.get("id")}
+
+    filtered: List[Dict[str, Any]] = []
+    for a in appts:
+        # Role-enforced scoping
         if not user.is_super_admin:
             if user.is_hospital_admin:
-                h_ids = list(user.hospital_ids)
-                placeholders = ",".join("?" for _ in h_ids)
-                query += f" AND a.hospital_id IN ({placeholders})"
-                params.extend(h_ids)
+                if a.get("hospital_id") not in user.hospital_ids:
+                    continue
             elif user.is_doctor:
-                query += " AND a.doctor_id = ?"
-                params.append(user.user_id)
+                if a.get("doctor_id") != user.user_id:
+                    continue
             elif user.is_patient:
-                query += " AND a.patient_id = ?"
-                params.append(user.user_id)
+                if a.get("patient_id") != user.user_id:
+                    continue
 
         # Additional query filters
-        if hospital_id:
-            query += " AND a.hospital_id = ?"
-            params.append(hospital_id)
-        if branch_id:
-            query += " AND a.branch_id = ?"
-            params.append(branch_id)
-        if doctor_id:
-            query += " AND a.doctor_id = ?"
-            params.append(doctor_id)
-        if patient_id:
-            query += " AND a.patient_id = ?"
-            params.append(patient_id)
-        if appt_status:
-            query += " AND a.status = ?"
-            params.append(appt_status)
+        if hospital_id and a.get("hospital_id") != hospital_id:
+            continue
+        if branch_id and a.get("branch_id") != branch_id:
+            continue
+        if doctor_id and a.get("doctor_id") != doctor_id:
+            continue
+        if patient_id and a.get("patient_id") != patient_id:
+            continue
+        if appt_status and a.get("status") != appt_status:
+            continue
 
-        query += " ORDER BY a.appointment_date DESC, a.start_time DESC"
-        rows = conn.execute(query, params).fetchall()
+        # Required joins: doctors, doc profile, hospitals, branches
+        d = doctors_by_id.get(a.get("doctor_id") or "")
+        doc_p = users_by_id.get(d["id"]) if d else None
+        h = hospitals_by_id.get(a.get("hospital_id") or "")
+        b = branches_by_id.get(a.get("branch_id") or "")
+        if not d or not doc_p or not h or not b:
+            continue
 
-        result = []
-        for r in rows:
-            result.append({
-                "id": r["id"],
-                "booking_reference": r["booking_reference"],
-                "patient_id": r["patient_id"],
-                "patient_name": r["resolved_patient_full_name"],
-                "patient_phone": r["resolved_patient_phone"],
+        filtered.append(a)
+
+    filtered.sort(
+        key=lambda a: (str(a.get("appointment_date") or "")[:10], str(a.get("start_time") or "")),
+        reverse=True,
+    )
+
+    result: List[Dict[str, Any]] = []
+    for a in filtered:
+        pat_id = a.get("patient_id")
+        pat_p = users_by_id.get(pat_id) if pat_id and pat_id not in ("", "guest") else None
+        pat_p_full = (
+            f"{pat_p.get('first_name') or ''} {pat_p.get('last_name') or ''}".strip()
+            if pat_p and (pat_p.get("first_name") is not None or pat_p.get("last_name") is not None)
+            else None
+        )
+        resolved_patient_full_name = a.get("patient_name") or pat_p_full or "Patient"
+        resolved_patient_first_name = (
+            (a.get("patient_first_name") or None)
+            or (pat_p.get("first_name") if pat_p else None)
+            or a.get("patient_name")
+        )
+        resolved_patient_last_name = (
+            (a.get("patient_last_name") or None)
+            or (pat_p.get("last_name") if pat_p else None)
+            or ""
+        )
+        resolved_patient_email = (
+            (a.get("patient_email") or None)
+            or (pat_p.get("email") if pat_p else None)
+            or ""
+        )
+        resolved_patient_phone = (
+            (a.get("patient_phone") or None)
+            or (pat_p.get("phone") if pat_p else None)
+            or ""
+        )
+
+        d = doctors_by_id[a["doctor_id"]]
+        doc_p = users_by_id[d["id"]]
+        h = hospitals_by_id[a["hospital_id"]]
+        b = branches_by_id[a["branch_id"]]
+        branch_name = _branch_display_name(b)
+
+        da = da_by_id.get(a.get("doctor_assignment_id") or "")
+        resolved_spec_id = a.get("speciality_id") or (da.get("speciality_id") if da else None)
+        hs = hs_by_key.get((a.get("hospital_id"), resolved_spec_id)) if resolved_spec_id else None
+        sp = spec_by_id.get(resolved_spec_id) if resolved_spec_id else None
+        hs_name = (hs.get("name") or "").strip() if hs else ""
+        speciality_name = hs_name or (sp.get("name") if sp else None)
+
+        result.append(
+            {
+                "id": a["id"],
+                "booking_reference": a.get("booking_reference"),
+                "patient_id": a.get("patient_id"),
+                "patient_name": resolved_patient_full_name,
+                "patient_phone": resolved_patient_phone,
                 "patient": {
-                    "id": r["patient_id"],
-                    "first_name": r["resolved_patient_first_name"],
-                    "last_name": r["resolved_patient_last_name"],
-                    "email": r["resolved_patient_email"],
-                    "phone": r["resolved_patient_phone"]
+                    "id": a.get("patient_id"),
+                    "first_name": resolved_patient_first_name,
+                    "last_name": resolved_patient_last_name,
+                    "email": resolved_patient_email,
+                    "phone": resolved_patient_phone,
                 },
-                "doctor_id": r["doctor_id"],
+                "doctor_id": a.get("doctor_id"),
                 "doctor": {
-                    "id": r["doctor_id"],
-                    "first_name": r["doctor_first_name"],
-                    "last_name": r["doctor_last_name"],
-                    "qualification": r["doctor_qualification"],
-                    "speciality": r["speciality_name"]
+                    "id": a.get("doctor_id"),
+                    "first_name": doc_p.get("first_name"),
+                    "last_name": doc_p.get("last_name"),
+                    "qualification": d.get("qualification"),
+                    "speciality": speciality_name,
                 },
-                "speciality_id": r["resolved_speciality_id"],
-                "speciality_name": r["speciality_name"],
-                "hospital_id": r["hospital_id"],
+                "speciality_id": resolved_spec_id,
+                "speciality_name": speciality_name,
+                "hospital_id": a.get("hospital_id"),
                 "hospital": {
-                    "id": r["hospital_id"],
-                    "name": r["hospital_name"],
-                    "slug": r["hospital_slug"]
+                    "id": a.get("hospital_id"),
+                    "name": h.get("name"),
+                    "slug": h.get("slug"),
                 },
-                "branch_id": r["branch_id"],
-                "branch_name": r["branch_name"],
+                "branch_id": a.get("branch_id"),
+                "branch_name": branch_name,
                 "branch": {
-                    "id": r["branch_id"],
-                    "name": r["branch_name"],
-                    "code": r["branch_code"]
+                    "id": a.get("branch_id"),
+                    "name": branch_name,
+                    "code": b.get("code"),
                 },
-                "doctor_assignment_id": r["doctor_assignment_id"],
-                "slot_id": r["slot_id"],
-                "appointment_date": r["appointment_date"],
-                "start_time": r["start_time"],
-                "end_time": r["end_time"],
-                "consultation_type": r["consultation_type"],
-                "consultation_fee": r["consultation_fee"],
-                "currency": r["currency"],
-                "status": r["status"],
-                "chief_complaint": r["chief_complaint"],
-                "symptoms": r["symptoms"],
-                "cancellation_reason": r["cancellation_reason"],
-                "cancelled_at": r["cancelled_at"],
-                "payment_status": r["payment_status"],
-                "created_at": r["created_at"]
-            })
-        return result
+                "doctor_assignment_id": a.get("doctor_assignment_id"),
+                "slot_id": a.get("slot_id"),
+                "appointment_date": str(a.get("appointment_date") or "")[:10],
+                "start_time": a.get("start_time"),
+                "end_time": a.get("end_time"),
+                "consultation_type": a.get("consultation_type"),
+                "consultation_fee": a.get("consultation_fee"),
+                "currency": a.get("currency"),
+                "status": a.get("status"),
+                "chief_complaint": a.get("chief_complaint"),
+                "symptoms": a.get("symptoms"),
+                "cancellation_reason": a.get("cancellation_reason"),
+                "cancelled_at": a.get("cancelled_at"),
+                "payment_status": a.get("payment_status"),
+                "created_at": a.get("created_at"),
+            }
+        )
+    return result
+
 
 @router.get("/appointments/{id}")
 def get_appointment_details(
     id: str,
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
     Retrieve single appointment details.
     Enforces tenant boundaries: hospital admins can only view their hospital's appointments.
+    Joins hospital_specialities WITHOUT filtering is_active so renames propagate
+    and deactivated specialities stay visible on past appointments.
     """
-    with get_db() as conn:
-        appt = conn.execute(
-            """
-            SELECT a.*,
-                   COALESCE(NULLIF(trim(hs.name), ''), sp.name) AS speciality_name
-            FROM appointments a
-            LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
-            LEFT JOIN hospital_specialities hs
-                ON hs.hospital_id = a.hospital_id AND hs.speciality_id = COALESCE(a.speciality_id, da.speciality_id)
-            LEFT JOIN specialities sp ON COALESCE(a.speciality_id, da.speciality_id) = sp.id
-            WHERE a.id = ?
-            """,
-            (id,),
-        ).fetchone()
-        if not appt:
-            raise HTTPException(status_code=404, detail="Appointment not found.")
+    appt = catalyst_store.find_one("appointments", id=id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
 
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if appt["hospital_id"] not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access appointment of another hospital."
-                    )
-            elif user.is_doctor:
-                if user.user_id != appt["doctor_id"]:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access appointment of another doctor."
-                    )
-            elif user.is_patient:
-                if user.user_id != appt["patient_id"]:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot access another patient's appointment."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if appt.get("hospital_id") not in user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Insufficient role permissions."
+                    detail="Forbidden: Cannot access appointment of another hospital.",
                 )
-        return dict(appt)
+        elif user.is_doctor:
+            if user.user_id != appt.get("doctor_id"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot access appointment of another doctor.",
+                )
+        elif user.is_patient:
+            if user.user_id != appt.get("patient_id"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot access another patient's appointment.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Insufficient role permissions.",
+            )
+
+    da = (
+        catalyst_store.find_one("doctor_assignments", id=appt["doctor_assignment_id"])
+        if appt.get("doctor_assignment_id")
+        else None
+    )
+    resolved_spec_id = appt.get("speciality_id") or (da.get("speciality_id") if da else None)
+    speciality_name = None
+    if resolved_spec_id:
+        hs = catalyst_store.find_one(
+            "hospital_specialities",
+            hospital_id=appt.get("hospital_id"),
+            speciality_id=resolved_spec_id,
+        )
+        hs_name = (hs.get("name") or "").strip() if hs else ""
+        if hs_name:
+            speciality_name = hs_name
+        else:
+            sp = catalyst_store.find_one("specialities", id=resolved_spec_id)
+            speciality_name = sp.get("name") if sp else None
+
+    out = dict(appt)
+    out["speciality_name"] = speciality_name
+    if out.get("branch_id"):
+        b = catalyst_store.find_one("branches", id=out["branch_id"])
+        if b:
+            out["branch_name"] = _branch_display_name(b)
+    return out
+
 
 @router.post("/appointments/{id}/status")
 def update_appointment_status(
     id: str,
     req: UpdateStatusRequest,
-    user: UserContext = Depends(require_any_role)
+    user: UserContext = Depends(require_any_role),
 ):
     """
-    Updates appointment state (e.g. in_consultation, completed, no_show).
+    Updates appointment state (e.g. in_consultation, completed, no_show, booked).
     Enforces tenant boundaries for hospital administrators and doctors.
     """
-    with get_db(immediate=True) as conn:
-        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (id,)).fetchone()
-        if not appt:
-            raise HTTPException(status_code=404, detail="Appointment not found.")
+    appt = catalyst_store.find_one("appointments", id=id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
 
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if appt["hospital_id"] not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot modify appointment of another hospital."
-                    )
-            elif user.is_doctor:
-                if user.user_id != appt["doctor_id"]:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot modify another doctor's appointment."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if appt.get("hospital_id") not in user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Only hospital administrators or the assigned doctor may update appointment status."
+                    detail="Forbidden: Cannot modify appointment of another hospital.",
                 )
+        elif user.is_doctor:
+            if user.user_id != appt.get("doctor_id"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot modify another doctor's appointment.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Only hospital administrators or the assigned doctor may update appointment status.",
+            )
 
-        now_iso = datetime.now(timezone.utc).isoformat()
-        conn.execute(
-            "UPDATE appointments SET status = ?, updated_at = ? WHERE id = ?",
-            (req.status, now_iso, id)
-        )
-        return {"success": True, "status": req.status}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    catalyst_store.update_by_rowid(
+        "appointments",
+        str(appt["ROWID"]),
+        {"status": req.status, "updated_at": now_iso},
+    )
+    return {"success": True, "status": req.status}
+
 
 @router.post("/consultations/soap")
 def save_soap_notes(
     req: SOAPNoteRequest,
-    user: UserContext = Depends(get_current_user)
+    user: UserContext = Depends(get_current_user),
 ):
     """
     Saves SOAP clinical documentation in EHR and marks consultation completed.
     """
-    with get_db(immediate=True) as conn:
-        appt = conn.execute("SELECT * FROM appointments WHERE id = ?", (req.appointment_id,)).fetchone()
-        if not appt:
-            raise HTTPException(status_code=404, detail="Appointment not found.")
+    appt = catalyst_store.find_one("appointments", id=req.appointment_id)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
 
-        if not user.is_super_admin:
-            if user.is_hospital_admin:
-                if appt["hospital_id"] not in user.hospital_ids:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot record SOAP notes for another hospital."
-                    )
-            elif user.is_doctor:
-                if user.user_id != appt["doctor_id"]:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Forbidden: Cannot record SOAP notes for another doctor's consultation."
-                    )
-            else:
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if appt.get("hospital_id") not in user.hospital_ids:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Forbidden: Only clinicians or hospital administrators may record SOAP notes."
+                    detail="Forbidden: Cannot record SOAP notes for another hospital.",
                 )
+        elif user.is_doctor:
+            if user.user_id != appt.get("doctor_id"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Forbidden: Cannot record SOAP notes for another doctor's consultation.",
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Only clinicians or hospital administrators may record SOAP notes.",
+            )
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    existing_cons = catalyst_store.find_one("consultations", appointment_id=req.appointment_id)
+    if existing_cons:
+        cons_id = existing_cons["id"]
+        catalyst_store.update_by_rowid(
+            "consultations",
+            str(existing_cons["ROWID"]),
+            {
+                "status": "completed",
+                "clinical_summary": req.assessment,
+                "updated_at": now_iso,
+            },
+        )
+    else:
         cons_id = f"cons-{secrets.token_hex(6)}"
-
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO consultations (
-                id, appointment_id, patient_id, doctor_id, status, clinical_summary, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                cons_id, req.appointment_id, appt["patient_id"], appt["doctor_id"],
-                "completed", req.assessment, now_iso, now_iso
-            )
+        catalyst_store.insert(
+            "consultations",
+            {
+                "id": cons_id,
+                "appointment_id": req.appointment_id,
+                "patient_id": appt.get("patient_id") or "guest",
+                "doctor_id": appt["doctor_id"],
+                "status": "completed",
+                "clinical_summary": req.assessment,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            },
         )
 
-        # Save notes
-        for stype, content in [
-            ("subjective", req.subjective),
-            ("objective", req.objective),
-            ("assessment", req.assessment),
-            ("plan", req.plan)
-        ]:
-            note_id = f"note-{secrets.token_hex(6)}"
-            conn.execute(
-                """
-                INSERT INTO consultation_notes (id, consultation_id, soap_type, note_content, is_private_to_clinicians, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (note_id, cons_id, stype, content, 0, now_iso)
-            )
-
-        # Mark appointment completed
-        conn.execute(
-            "UPDATE appointments SET status = 'completed', updated_at = ? WHERE id = ?",
-            (now_iso, req.appointment_id)
+    # Save SOAP notes
+    for stype, content in [
+        ("subjective", req.subjective),
+        ("objective", req.objective),
+        ("assessment", req.assessment),
+        ("plan", req.plan),
+    ]:
+        note_id = f"note-{secrets.token_hex(6)}"
+        catalyst_store.insert(
+            "consultation_notes",
+            {
+                "id": note_id,
+                "consultation_id": cons_id,
+                "soap_type": stype,
+                "note_content": content,
+                "is_private_to_clinicians": False,
+                "created_at": now_iso,
+            },
         )
 
-        return {"success": True, "consultation_id": cons_id}
+    # Mark appointment completed
+    catalyst_store.update_by_rowid(
+        "appointments",
+        str(appt["ROWID"]),
+        {"status": "completed", "updated_at": now_iso},
+    )
+
+    return {"success": True, "consultation_id": cons_id}

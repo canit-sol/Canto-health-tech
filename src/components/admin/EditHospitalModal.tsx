@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Hospital } from '../../types/database';
-import { cantoDB } from '../../lib/supabaseClient';
 import { Modal } from '../common/Modal';
 import { Button } from '../common/Button';
 import { ImageFileUpload } from '../common/ImageFileUpload';
@@ -150,15 +149,6 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
         admin_name: adminName.trim(),
         admin_email: adminEmail.trim(),
       };
-
-      // Sync local mock cache if this ID exists there
-      try {
-        if (cantoDB.getHospitals().some((h) => h.id === hospital.id)) {
-          cantoDB.updateHospital(hospital.id, savedHospital);
-        }
-      } catch {
-        // ignore if SQLite-only hospital
-      }
 
       showToast({
         type: 'success',

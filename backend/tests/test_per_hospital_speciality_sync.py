@@ -13,150 +13,240 @@ Covers all 7 server-side rules + cross-tenant isolation + Catalyst schema/servic
 
 import os
 import sys
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from fastapi.testclient import TestClient
+
+os.environ["CANTO_TEST_MODE"] = "1"
+os.environ.setdefault("CANTO_MASTER_KEY", "spec-sync-test-master-key-min-32-chars!!")
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+for _p in (str(BACKEND_DIR), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from backend.database import init_db, get_db
-from backend.auth import create_user_session, hash_password
-from backend.catalyst_schema import TABLES_TOPOLOGICAL_ORDER, CATALYST_TABLE_SCHEMAS
-from backend.main import app
+from fastapi.testclient import TestClient
+
+from auth import create_user_session, hash_password, reset_rate_limit_stores
+from catalyst_schema import TABLES_TOPOLOGICAL_ORDER, CATALYST_TABLE_SCHEMAS
+from catalyst_store import catalyst_store
+from catalyst_stratus import catalyst_stratus
+from main import app
+from routers.patient_flow import reset_booking_rate_limits
 
 
 class TestPerHospitalSpecialitySync(unittest.TestCase):
     def setUp(self):
-        self._tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self._tmp.close()
-        self.db_path = self._tmp.name
-        self._prev_db_env = os.environ.get("CANTO_DB_PATH")
-        os.environ["CANTO_DB_PATH"] = self.db_path
+        os.environ["CANTO_TEST_MODE"] = "1"
+        os.environ.pop("CATALYST_SIMULATE_OUTAGE", None)
+        catalyst_store.reset_test_store()
+        catalyst_stratus.reset_test_stratus()
+        reset_rate_limit_stores()
+        reset_booking_rate_limits()
 
-        init_db()
         now_iso = datetime.now(timezone.utc).isoformat()
         pw_hash = hash_password("SpecSyncPass@2026", email="admin@sync.test")
 
-        with get_db(immediate=True) as conn:
-            # Hospital A (two branches) & Hospital B (one branch) — brand new, 0 hospital_specialities!
-            for hid, name, slug, lic in (
-                ("hosp-sync-a", "Alpha Hospital", "alpha-sync", "LIC-SYNC-A"),
-                ("hosp-sync-b", "Beta Hospital", "beta-sync", "LIC-SYNC-B"),
-            ):
-                conn.execute(
-                    """
-                    INSERT INTO hospitals (
-                        id, name, legal_name, license_number, slug, quote, about,
-                        contact_email, contact_phone, city, state, postal_code, timezone,
-                        is_published, is_active, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Bengaluru', 'KA', '560001', 'Asia/Kolkata', 1, 1, ?, ?)
-                    """,
-                    (hid, name, f"{name} Pvt Ltd", lic, slug, f"Quality care at {name}", f"About {name}", f"admin@{slug}.test", "+91 80 4000 1000", now_iso, now_iso),
-                )
+        for rid, desc in (
+            ("super_admin", "Platform Super Administrator"),
+            ("hospital_admin", "Hospital Administrator"),
+            ("branch_admin", "Branch Administrator"),
+            ("doctor", "Medical Doctor"),
+            ("patient", "Patient"),
+        ):
+            catalyst_store.insert("roles", {"id": rid, "role_name": rid.replace("_", " ").title(), "description": desc})
 
-            # Branches
-            for bid, hid, bname, bcode, bslug in (
-                ("br-sync-a1", "hosp-sync-a", "Alpha Central", "ALP-C", "alpha-central"),
-                ("br-sync-a2", "hosp-sync-a", "Alpha East", "ALP-E", "alpha-east"),
-                ("br-sync-b1", "hosp-sync-b", "Beta Main", "BET-M", "beta-main"),
-            ):
-                conn.execute(
-                    """
-                    INSERT INTO branches (
-                        id, hospital_id, name, slug, code, address_line1, city, state,
-                        postal_code, timezone, phone, email, is_active, created_at
-                    ) VALUES (?, ?, ?, ?, ?, '10 Main Rd', 'Bengaluru', 'KA', '560001', 'Asia/Kolkata', '+91 80 4000 1001', 'br@sync.test', 1, ?)
-                    """,
-                    (bid, hid, bname, bslug, bcode, now_iso),
-                )
-                dept_id = f"dept-{bid}"
-                conn.execute(
-                    "INSERT INTO departments (id, hospital_id, name, code, is_active) VALUES (?, ?, ?, ?, 1)",
-                    (dept_id, hid, f"{bname} OPD", f"OPD-{bcode}"),
-                )
-                conn.execute(
-                    "INSERT INTO branch_departments (id, branch_id, department_id, is_active) VALUES (?, ?, ?, 1)",
-                    (f"bd-{bid}", bid, dept_id),
-                )
+        # Unconfigured global catalog speciality (never added to Hospital A's hospital_specialities)
+        catalyst_store.insert(
+            "specialities",
+            {
+                "id": "spec-6",
+                "name": "Mental Health",
+                "slug": "mental-health",
+                "description": "Global catalog speciality",
+                "icon_name": "Brain",
+                "is_active": True,
+            },
+        )
 
-            # Profiles & Roles: Super Admin, Hospital A Admin, Hospital B Admin, Doctor A1, Doctor A2, Doctor B1
-            users = [
-                ("usr-sa", "sa@sync.test", "Super", "Admin", "super_admin", None, None),
-                ("usr-ha-a", "admin.a@sync.test", "Alpha", "Admin", "hospital_admin", "hosp-sync-a", None),
-                ("usr-ha-b", "admin.b@sync.test", "Beta", "Admin", "hospital_admin", "hosp-sync-b", None),
-                ("doc-sync-a1", "dr.a1@sync.test", "Asha", "Menon", "doctor", "hosp-sync-a", "br-sync-a1"),
-                ("doc-sync-a2", "dr.a2@sync.test", "Vikram", "Rao", "doctor", "hosp-sync-a", "br-sync-a1"),
-                ("doc-sync-b1", "dr.b1@sync.test", "Neha", "Kulkarni", "doctor", "hosp-sync-b", "br-sync-b1"),
-            ]
-            for uid, email, fn, ln, role, hid, bid in users:
-                conn.execute(
-                    """
-                    INSERT INTO profiles (id, email, first_name, last_name, phone, password_hash, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, '+91 98000 00001', ?, ?, ?)
-                    """,
-                    (uid, email, fn, ln, pw_hash, now_iso, now_iso),
-                )
-                conn.execute(
-                    "INSERT INTO user_roles (id, user_id, role_id, hospital_id, branch_id, granted_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (f"ur-{uid}", uid, role, hid, bid, now_iso),
-                )
+        # Hospital A (two branches) & Hospital B (one branch) — brand new, 0 hospital_specialities!
+        for hid, name, slug, lic in (
+            ("hosp-sync-a", "Alpha Hospital", "alpha-sync", "LIC-SYNC-A"),
+            ("hosp-sync-b", "Beta Hospital", "beta-sync", "LIC-SYNC-B"),
+        ):
+            catalyst_store.insert(
+                "hospitals",
+                {
+                    "id": hid,
+                    "name": name,
+                    "legal_name": f"{name} Pvt Ltd",
+                    "license_number": lic,
+                    "slug": slug,
+                    "quote": f"Quality care at {name}",
+                    "about": f"About {name}",
+                    "contact_email": f"admin@{slug}.test",
+                    "contact_phone": "+91 80 4000 1000",
+                    "city": "Bengaluru",
+                    "state": "KA",
+                    "postal_code": "560001",
+                    "timezone": "Asia/Kolkata",
+                    "is_published": True,
+                    "is_active": True,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
 
-            # Doctors, slugs, assignments (with NULL speciality_id initially) & schedule rules
-            for did, hid, bid, lic, slug in (
-                ("doc-sync-a1", "hosp-sync-a", "br-sync-a1", "KMC-SYNC-A1", "dr-asha-menon"),
-                ("doc-sync-a2", "hosp-sync-a", "br-sync-a1", "KMC-SYNC-A2", "dr-vikram-rao"),
-                ("doc-sync-b1", "hosp-sync-b", "br-sync-b1", "KMC-SYNC-B1", "dr-neha-kulkarni"),
-            ):
-                conn.execute(
-                    """
-                    INSERT INTO doctors (id, medical_license_number, qualification, experience_years, bio, consultation_fee, is_verified, created_at, hospital_id)
-                    VALUES (?, ?, 'MBBS, MD', 10, 'Clinical specialist', 800, 1, ?, ?)
-                    """,
-                    (did, lic, now_iso, hid),
+        # Branches
+        for bid, hid, bname, bcode, bslug in (
+            ("br-sync-a1", "hosp-sync-a", "Alpha Central", "ALP-C", "alpha-central"),
+            ("br-sync-a2", "hosp-sync-a", "Alpha East", "ALP-E", "alpha-east"),
+            ("br-sync-b1", "hosp-sync-b", "Beta Main", "BET-M", "beta-main"),
+        ):
+            catalyst_store.insert(
+                "branches",
+                {
+                    "id": bid,
+                    "hospital_id": hid,
+                    "name": bname,
+                    "slug": bslug,
+                    "code": bcode,
+                    "address_line1": "10 Main Rd",
+                    "city": "Bengaluru",
+                    "state": "KA",
+                    "postal_code": "560001",
+                    "timezone": "Asia/Kolkata",
+                    "phone": "+91 80 4000 1001",
+                    "email": "br@sync.test",
+                    "is_active": True,
+                    "created_at": now_iso,
+                },
+            )
+            dept_id = f"dept-{bid}"
+            catalyst_store.insert(
+                "departments",
+                {
+                    "id": dept_id,
+                    "hospital_id": hid,
+                    "name": f"{bname} OPD",
+                    "code": f"OPD-{bcode}",
+                    "is_active": True,
+                },
+            )
+            catalyst_store.insert(
+                "branch_departments",
+                {
+                    "id": f"bd-{bid}",
+                    "branch_id": bid,
+                    "department_id": dept_id,
+                    "is_active": True,
+                },
+            )
+
+        # Users & Roles: Super Admin, Hospital A Admin, Hospital B Admin, Doctor A1, Doctor A2, Doctor B1
+        users = [
+            ("usr-sa", "sa@sync.test", "Super", "Admin", "super_admin", None, None),
+            ("usr-ha-a", "admin.a@sync.test", "Alpha", "Admin", "hospital_admin", "hosp-sync-a", None),
+            ("usr-ha-b", "admin.b@sync.test", "Beta", "Admin", "hospital_admin", "hosp-sync-b", None),
+            ("doc-sync-a1", "dr.a1@sync.test", "Asha", "Menon", "doctor", "hosp-sync-a", "br-sync-a1"),
+            ("doc-sync-a2", "dr.a2@sync.test", "Vikram", "Rao", "doctor", "hosp-sync-a", "br-sync-a1"),
+            ("doc-sync-b1", "dr.b1@sync.test", "Neha", "Kulkarni", "doctor", "hosp-sync-b", "br-sync-b1"),
+        ]
+        for uid, email, fn, ln, role, hid, bid in users:
+            catalyst_store.insert(
+                "users",
+                {
+                    "id": uid,
+                    "role_id": role,
+                    "email": email,
+                    "first_name": fn,
+                    "last_name": ln,
+                    "phone": "+91 98000 00001",
+                    "password_hash": pw_hash,
+                    "is_active": True,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                },
+            )
+            catalyst_store.insert(
+                "user_roles",
+                {
+                    "id": f"ur-{uid}",
+                    "user_id": uid,
+                    "role_id": role,
+                    "hospital_id": hid,
+                    "branch_id": bid,
+                    "granted_at": now_iso,
+                },
+            )
+
+        # Doctors, slugs, assignments (with NULL speciality_id initially) & schedule rules
+        for did, hid, bid, lic, slug in (
+            ("doc-sync-a1", "hosp-sync-a", "br-sync-a1", "KMC-SYNC-A1", "dr-asha-menon"),
+            ("doc-sync-a2", "hosp-sync-a", "br-sync-a1", "KMC-SYNC-A2", "dr-vikram-rao"),
+            ("doc-sync-b1", "hosp-sync-b", "br-sync-b1", "KMC-SYNC-B1", "dr-neha-kulkarni"),
+        ):
+            catalyst_store.insert(
+                "doctors",
+                {
+                    "id": did,
+                    "user_id": did,
+                    "medical_license_number": lic,
+                    "qualification": "MBBS, MD",
+                    "experience_years": 10,
+                    "bio": "Clinical specialist",
+                    "consultation_fee": 800.0,
+                    "is_verified": True,
+                    "created_at": now_iso,
+                    "hospital_id": hid,
+                },
+            )
+            catalyst_store.insert(
+                "hospital_doctor_slugs",
+                {
+                    "id": f"hds-{did}",
+                    "hospital_id": hid,
+                    "doctor_id": did,
+                    "slug": slug,
+                    "created_at": now_iso,
+                },
+            )
+            da_id = f"da-{did}"
+            catalyst_store.insert(
+                "doctor_assignments",
+                {
+                    "id": da_id,
+                    "doctor_id": did,
+                    "branch_department_id": f"bd-{bid}",
+                    "speciality_id": None,
+                    "consultation_fee": 800.0,
+                    "consultation_mode": "in_person",
+                    "start_date": "2026-01-01",
+                    "is_active": True,
+                    "created_at": now_iso,
+                },
+            )
+            for dow in range(7):
+                catalyst_store.insert(
+                    "schedule_rules",
+                    {
+                        "id": f"sr-{did}-{dow}",
+                        "doctor_assignment_id": da_id,
+                        "day_of_week": dow,
+                        "session_type": "morning",
+                        "start_time": "09:00",
+                        "end_time": "17:00",
+                        "slot_duration_minutes": 20,
+                        "is_active": True,
+                    },
                 )
-                conn.execute(
-                    "INSERT INTO hospital_doctor_slugs (id, hospital_id, doctor_id, slug, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (f"hds-{did}", hid, did, slug, now_iso),
-                )
-                da_id = f"da-{did}"
-                conn.execute(
-                    """
-                    INSERT INTO doctor_assignments (id, doctor_id, branch_department_id, speciality_id, consultation_fee, consultation_mode, start_date, is_active, created_at)
-                    VALUES (?, ?, ?, NULL, 800, 'in_person', '2026-01-01', 1, ?)
-                    """,
-                    (da_id, did, f"bd-{bid}", now_iso),
-                )
-                for dow in range(7):
-                    conn.execute(
-                        """
-                        INSERT INTO schedule_rules (id, doctor_assignment_id, day_of_week, session_type, start_time, end_time, slot_duration_minutes, is_active)
-                        VALUES (?, ?, ?, 'morning', '09:00', '17:00', 20, 1)
-                        """,
-                        (f"sr-{did}-{dow}", da_id, dow),
-                    )
 
         self.sa_headers = {"Authorization": f"Bearer {create_user_session('usr-sa')}"}
         self.ha_a_headers = {"Authorization": f"Bearer {create_user_session('usr-ha-a')}"}
         self.ha_b_headers = {"Authorization": f"Bearer {create_user_session('usr-ha-b')}"}
         self.doc_a1_headers = {"Authorization": f"Bearer {create_user_session('doc-sync-a1')}"}
         self.client = TestClient(app)
-
-    def tearDown(self):
-        if self._prev_db_env is None:
-            os.environ.pop("CANTO_DB_PATH", None)
-        else:
-            os.environ["CANTO_DB_PATH"] = self._prev_db_env
-        try:
-            os.unlink(self.db_path)
-        except OSError:
-            pass
 
     def _add_spec(self, headers, hospital_id: str, name: str, doctor_ids=None):
         payload = {"name": name, "description": f"{name} services", "icon_name": "Heart", "is_active": True}
@@ -526,11 +616,11 @@ class TestPerHospitalSpecialitySync(unittest.TestCase):
 
         # 3. Move that ENT appointment to a completed past date -> now ENT is additional-only with NO future bookings
         past_date = (datetime.now(timezone.utc).date() - timedelta(days=10)).isoformat()
-        with get_db(immediate=True) as conn:
-            conn.execute(
-                "UPDATE appointments SET appointment_date = ?, status = 'completed' WHERE id = ?",
-                (past_date, ent_appt_id),
-            )
+        catalyst_store.update_by_id(
+            "appointments",
+            ent_appt_id,
+            {"appointment_date": past_date, "status": "completed"},
+        )
 
         # Without remove_from_additional -> 409 offering removal from doc-sync-a1
         r_offer = self.client.put(
@@ -653,7 +743,7 @@ class TestPerHospitalSpecialitySync(unittest.TestCase):
         self.assertEqual(neuro_item2["assigned_doctor_ids"], ["doc-sync-a1"])
 
     def test_08_catalyst_schema_mirror_and_topological_order(self):
-        """Verify catalyst_schema.py mirrors hospital_specialities and appointments.speciality_id properly."""
+        """Verify catalyst_schema.py mirrors hospital_specialities (max 2 unique cols) and appointments.speciality_id."""
         self.assertIn("hospital_specialities", TABLES_TOPOLOGICAL_ORDER)
         self.assertIn("hospital_specialities", CATALYST_TABLE_SCHEMAS)
 
@@ -669,8 +759,11 @@ class TestPerHospitalSpecialitySync(unittest.TestCase):
         hs_cols = {c["name"]: c for c in CATALYST_TABLE_SCHEMAS["hospital_specialities"]["columns"]}
         for required_col in ("id", "hospital_id", "speciality_id", "name", "slug", "is_active", "composite_key", "name_key", "slug_key"):
             self.assertIn(required_col, hs_cols)
-        self.assertTrue(hs_cols["name_key"]["is_unique"])
+        # Catalyst allows at most 2 unique columns per table: composite_key and name_key
+        unique_cols = {name for name, col in hs_cols.items() if col.get("is_unique")}
+        self.assertEqual(unique_cols, {"composite_key", "name_key"})
         self.assertTrue(hs_cols["composite_key"]["is_unique"])
+        self.assertTrue(hs_cols["name_key"]["is_unique"])
 
         appt_cols = {c["name"] for c in CATALYST_TABLE_SCHEMAS["appointments"]["columns"]}
         self.assertIn("speciality_id", appt_cols)

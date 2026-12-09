@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Calendar, Clock, MapPin, Video, AlertCircle, XCircle, FileText, CheckCircle2 } from 'lucide-react';
 import { Appointment } from '../../types/database';
-import { cantoDB } from '../../lib/supabaseClient';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
@@ -26,18 +26,29 @@ export const AppointmentHistory: React.FC<AppointmentHistoryProps> = ({
     if (!selectedApptForCancel) return;
     try {
       setIsCancelling(true);
-      const res = await cantoDB.cancelAppointment(selectedApptForCancel.id, cancelReason);
+      const res = await fetch(
+        apiUrl(`/api/appointments/${encodeURIComponent(selectedApptForCancel.id)}/cancel`),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: cancelReason.trim() }),
+        }
+      );
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to cancel appointment.');
+      }
+      const data = await res.json().catch(() => ({}));
       showToast({
         type: 'success',
         title: 'Appointment Cancelled',
-        message: res.slotFreed 
+        message: data.slot_freed
           ? 'Appointment cancelled and the consultation slot has been released back to available.'
-          : 'Appointment marked as cancelled in history.'
+          : 'Appointment marked as cancelled in history.',
       });
       setSelectedApptForCancel(null);
       setCancelReason('');
     } catch (err: any) {
-      showToast({ type: 'error', title: 'Cancellation Failed', message: err.message });
+      showToast({ type: 'error', title: 'Cancellation Failed', message: err.message || 'Unable to cancel appointment.' });
     } finally {
       setIsCancelling(false);
     }

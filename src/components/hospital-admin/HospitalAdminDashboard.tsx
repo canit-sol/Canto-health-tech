@@ -13,7 +13,7 @@ import { useToast } from '../common/Toast';
 import { Modal } from '../common/Modal';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { HospitalAdminSession } from '../../types/database';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { resolveDoctorBookingUrl } from '../../lib/slugUtils';
 import { DoctorProfileEditor, EditorTab } from '../doctor/DoctorProfileEditor';
 import { HospitalProfileForm } from './HospitalProfileForm';
@@ -195,8 +195,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             return;
           }
 
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || 'Failed to load hospital dashboard data.');
+          throw await extractApiError(res, 'Failed to load hospital dashboard data.');
         }
 
         const data = await res.json();
@@ -204,7 +203,7 @@ export const HospitalAdminDashboard: React.FC = () => {
         return;
       }
 
-      // SQLite session path (e.g. /login -> hosp-a, hosp-b)
+      // Authenticated hospital admin session path
       const headers = { Authorization: `Bearer ${session.token}` };
       const [hospRes, apptRes, profRes] = await Promise.all([
         fetch(apiUrl(`/api/hospitals/${encodeURIComponent(String(hospId))}`), { headers }),
@@ -220,8 +219,13 @@ export const HospitalAdminDashboard: React.FC = () => {
       }
 
       if (!hospRes.ok) {
-        const errData = await hospRes.json().catch(() => ({}));
-        throw new Error(errData.detail || 'Failed to load hospital dashboard data.');
+        throw await extractApiError(hospRes, 'Failed to load hospital dashboard data.');
+      }
+      if (!apptRes.ok && apptRes.status >= 500) {
+        throw await extractApiError(apptRes, 'Failed to load hospital appointments.');
+      }
+      if (!profRes.ok && profRes.status >= 500) {
+        throw await extractApiError(profRes, 'Failed to load hospital profile.');
       }
 
       const hospPayload = await hospRes.json();
@@ -718,7 +722,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             first_name: firstName,
             last_name: lastName,
             email: newDocEmail.trim(),
-            phone: newDocPhone.trim() || '+91 98000 00000',
+            phone: newDocPhone.trim(),
             avatar_url: newDocAvatar || undefined,
             medical_license_number: licenseNo,
             qualification: newDocQual.trim(),
@@ -798,7 +802,7 @@ export const HospitalAdminDashboard: React.FC = () => {
         body: JSON.stringify({
           name: newDocName,
           email: newDocEmail,
-          phone: newDocPhone || '+91 98000 00000',
+          phone: newDocPhone.trim(),
           speciality_id: Number(newDocDept),
           qualification: newDocQual,
           designation: newDocDesignation,
@@ -2259,7 +2263,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                         const token = idx + 1;
                         const ref = a.booking_reference || `APT-${a.ROWID || a.id}`;
                         const pName = a.patient?.name || a.patient_name || 'Patient';
-                        const pPhone = a.patient?.phone || a.patient_phone || '+91 98000 00000';
+                        const pPhone = a.patient?.phone || a.patient_phone || '—';
                         const docName = a.doctor?.name || 'Dr. Consultant';
                         const dept = a.speciality_name || a.doctor?.speciality || '—';
                         const branch = a.branch?.name || a.branch_name || '—';
@@ -2756,11 +2760,11 @@ export const HospitalAdminDashboard: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {branches.map((b: any) => {
                   const bName = b.branch_name || b.name || 'Branch';
-                  const category = b.category || 'Multi-Speciality & Critical Care';
-                  const address = b.address || b.address_line1 || '108 Healthcare Blvd, Central City';
-                  const hours = b.operating_hours || (b.emergency24x7 ? '24x7 Emergency & Inpatient Care' : '08:00 AM - 08:00 PM');
-                  const phone = b.phone || '+91 80 4000 1111';
-                  const emergency = b.emergency_phone || '044 28334455';
+                  const category = b.category || '';
+                  const address = b.address || b.address_line1 || '';
+                  const hours = b.operating_hours || (b.emergency24x7 ? '24x7 Emergency & Inpatient Care' : '');
+                  const phone = b.phone || '';
+                  const emergency = b.emergency_phone || '';
                   const img = b.image_url || '';
                   const mapUrl = b.map_url || '';
 
@@ -2783,11 +2787,13 @@ export const HospitalAdminDashboard: React.FC = () => {
                             <span className="text-xs font-medium text-ink-muted">No branch photo uploaded</span>
                           </div>
                         )}
-                        <div className="absolute top-3 left-3">
-                          <span className="inline-flex items-center px-3 py-1 bg-accent-soft text-accent border border-accent-border text-xs font-semibold rounded-full shadow-subtle">
-                            {category}
-                          </span>
-                        </div>
+                        {category && (
+                          <div className="absolute top-3 left-3">
+                            <span className="inline-flex items-center px-3 py-1 bg-accent-soft text-accent border border-accent-border text-xs font-semibold rounded-full shadow-subtle">
+                              {category}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Content Body */}
@@ -2796,15 +2802,19 @@ export const HospitalAdminDashboard: React.FC = () => {
                           <h3 className="text-[20px] font-semibold text-ink leading-[1.25] tracking-[-0.015em]">
                             {bName}
                           </h3>
-                          <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
-                            {b.description || 'Our healthcare branch featuring modern diagnostic suites and round-the-clock emergency care.'}
-                          </p>
+                          {b.description && (
+                            <p className="text-sm text-ink-muted line-clamp-2 leading-relaxed">
+                              {b.description}
+                            </p>
+                          )}
 
                           <div className="pt-2 space-y-2 text-sm text-ink-body">
-                            <p className="flex items-start gap-2.5">
-                              <MapPin className="w-4 h-4 text-ink-icon shrink-0 mt-0.5" />
-                              <span className="line-clamp-2">{address}</span>
-                            </p>
+                            {address && (
+                              <p className="flex items-start gap-2.5">
+                                <MapPin className="w-4 h-4 text-ink-icon shrink-0 mt-0.5" />
+                                <span className="line-clamp-2">{address}</span>
+                              </p>
+                            )}
                             {mapUrl && (
                               <a
                                 href={mapUrl}
@@ -2816,22 +2826,28 @@ export const HospitalAdminDashboard: React.FC = () => {
                                 <span>View Location on Map</span>
                               </a>
                             )}
-                            <p className="flex items-center gap-2.5">
-                              <Clock className="w-4 h-4 text-ink-icon shrink-0" />
-                              <span>{hours}</span>
-                            </p>
-                            <p className="flex items-center gap-2.5">
-                              <Phone className="w-4 h-4 text-ink-icon shrink-0" />
-                              <span>{phone}</span>
-                            </p>
+                            {hours && (
+                              <p className="flex items-center gap-2.5">
+                                <Clock className="w-4 h-4 text-ink-icon shrink-0" />
+                                <span>{hours}</span>
+                              </p>
+                            )}
+                            {phone && (
+                              <p className="flex items-center gap-2.5">
+                                <Phone className="w-4 h-4 text-ink-icon shrink-0" />
+                                <span>{phone}</span>
+                              </p>
+                            )}
                           </div>
                         </div>
 
                         {/* Emergency Alert Pill */}
-                        <div className="px-3 py-2.5 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-center gap-2 text-xs text-status-dangerInk">
-                          <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                          <span className="font-semibold">Emergency: {emergency}</span>
-                        </div>
+                        {emergency && (
+                          <div className="px-3 py-2.5 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-center gap-2 text-xs text-status-dangerInk">
+                            <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                            <span className="font-semibold">Emergency: {emergency}</span>
+                          </div>
+                        )}
 
                         {/* Edit Button */}
                         <button
@@ -3995,7 +4011,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 required
                 value={branchFormEmergency}
                 onChange={(e) => setBranchFormEmergency(e.target.value)}
-                placeholder="044 28334455"
+                placeholder="e.g. +91 80 4000 0911"
                 className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
               />
             </div>

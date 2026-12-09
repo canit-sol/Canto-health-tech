@@ -2,12 +2,9 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
 import {
-  getAllHospitals,
-  getAllClinics,
-  getAllDirectoryDoctors,
-  getCitiesList,
-  getSpecialitiesList,
-  getDirectoryCounts,
+  fetchAllHospitals,
+  fetchAllDirectoryDoctors,
+  fetchSpecialitiesList,
 } from '../../data/directoryService';
 import { DirectoryHospital, DirectoryDoctor } from '../../types/directory';
 import { updatePageMeta } from '../../lib/seo';
@@ -26,6 +23,36 @@ export const DirectoryPage: React.FC = () => {
   const [selectedSpeciality, setSelectedSpeciality] = useState(queryParams.get('speciality') || '');
   const [page, setPage] = useState(1);
   const pageSize = 12;
+
+  const [allHospitals, setAllHospitals] = useState<DirectoryHospital[]>([]);
+  const [allDoctors, setAllDoctors] = useState<DirectoryDoctor[]>([]);
+  const [specialities, setSpecialities] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError('');
+    Promise.all([
+      fetchAllHospitals(),
+      fetchAllDirectoryDoctors(),
+      fetchSpecialitiesList(),
+    ])
+      .then(([hospitals, doctors, specs]) => {
+        if (!cancelled) {
+          setAllHospitals(hospitals);
+          setAllDoctors(doctors);
+          setSpecialities(specs);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setLoadError(err?.message || 'Unable to load directory data.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync title and Open Graph tags
   useEffect(() => {
@@ -48,9 +75,18 @@ export const DirectoryPage: React.FC = () => {
     setSelectedSpeciality(queryParams.get('speciality') || '');
   }, [queryParams]);
 
-  const counts = useMemo(() => getDirectoryCounts(), []);
-  const cities = useMemo(() => getCitiesList(), []);
-  const specialities = useMemo(() => getSpecialitiesList(), []);
+  const counts = useMemo(
+    () => ({
+      hospitalsCount: allHospitals.length,
+      clinicsCount: 0,
+      doctorsCount: allDoctors.length,
+    }),
+    [allHospitals.length, allDoctors.length]
+  );
+  const cities = useMemo(
+    () => Array.from(new Set(allHospitals.map((h) => h.city).filter(Boolean))).sort(),
+    [allHospitals]
+  );
 
   const handleTabChange = (newTab: 'hospitals' | 'clinics' | 'doctors') => {
     setPage(1);
@@ -89,7 +125,7 @@ export const DirectoryPage: React.FC = () => {
   // Filtering logic
   // -------------------------------------------------------------------------
   const filteredHospitals = useMemo(() => {
-    const list = activeTab === 'clinics' ? getAllClinics() : getAllHospitals();
+    const list = activeTab === 'clinics' ? [] : allHospitals;
     return list.filter((item) => {
       // City filter
       if (selectedCity && item.city !== selectedCity) return false;
@@ -130,11 +166,11 @@ export const DirectoryPage: React.FC = () => {
 
       return true;
     });
-  }, [activeTab, selectedCity, selectedSpeciality, searchQuery]);
+  }, [activeTab, allHospitals, selectedCity, selectedSpeciality, searchQuery]);
 
   const filteredDoctors = useMemo(() => {
     if (activeTab !== 'doctors') return [];
-    return getAllDirectoryDoctors().filter((doc) => {
+    return allDoctors.filter((doc) => {
       if (selectedSpeciality && doc.speciality !== selectedSpeciality) return false;
 
       // Search query
@@ -154,7 +190,7 @@ export const DirectoryPage: React.FC = () => {
 
       return true;
     });
-  }, [activeTab, selectedSpeciality, searchQuery]);
+  }, [activeTab, allDoctors, selectedSpeciality, searchQuery]);
 
   const totalResultsCount =
     activeTab === 'doctors' ? filteredDoctors.length : filteredHospitals.length;
@@ -185,6 +221,11 @@ export const DirectoryPage: React.FC = () => {
           <p className="text-sm text-ink-muted mt-2">
             Explore accredited hospitals, neighborhood clinics, and certified specialists.
           </p>
+          {loadError && (
+            <div role="alert" className="mt-4 p-3 rounded-xl bg-status-dangerBg border border-status-dangerBorder text-sm text-status-dangerInk">
+              {loadError}
+            </div>
+          )}
 
           {/* Underline Tabs */}
           <div className="flex items-center gap-8 mt-8 border-b border-ink-divider">

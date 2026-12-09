@@ -1,8 +1,7 @@
 """
-CANTO Health Tech — Per-Hospital Speciality Sync & Invariant Engine (SQLite + Application Layer)
+CANTO Health Tech — Per-Hospital Speciality Sync & Invariant Engine (100% Zoho Catalyst Data Store)
 
-Enforces all 7 server-side speciality rules purely in application code (portable to Zoho Catalyst,
-which has no foreign key enforcement or database triggers):
+Enforces all 7 server-side speciality rules purely in application code against Catalyst Data Store:
 1. Per-hospital existence in `hospital_specialities`; names unique per hospital (trimmed, case-insensitive).
    Relations use IDs everywhere, never name strings, so renames propagate automatically.
 2. Doctor primary & additional specialities must all belong to the doctor's own hospital (403/422);
@@ -25,131 +24,124 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 from fastapi import HTTPException, status
 
+from catalyst_store import catalyst_store
 
-ACTIVE_FUTURE_BOOKING_STATUSES = ("requested", "booked", "in_consultation")
+ACTIVE_FUTURE_BOOKING_STATUSES = {"requested", "booked", "in_consultation"}
 
 
 def normalize_speciality_name(raw: Optional[str]) -> str:
     clean = (raw or "").strip()
     if not clean:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Speciality name is required.",
         )
     if len(clean) > 100:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Speciality name must be 100 characters or fewer.",
         )
     return clean
 
 
 def generate_hospital_speciality_slug(
-    conn,
+    _conn: Any,
     hospital_id: str,
     name: str,
     exclude_spec_id: Optional[str] = None,
 ) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or f"spec-{secrets.token_hex(3)}"
+    existing = catalyst_store.select("hospital_specialities", where={"hospital_id": hospital_id})
+    taken_slugs = {
+        (r.get("slug") or "").strip().lower()
+        for r in existing
+        if not exclude_spec_id or r.get("speciality_id") != exclude_spec_id
+    }
     cand = base
     idx = 1
-    while True:
-        if exclude_spec_id:
-            clash = conn.execute(
-                """
-                SELECT 1 FROM hospital_specialities
-                WHERE hospital_id = ? AND lower(trim(slug)) = lower(?) AND speciality_id != ?
-                """,
-                (hospital_id, cand, exclude_spec_id),
-            ).fetchone()
-        else:
-            clash = conn.execute(
-                """
-                SELECT 1 FROM hospital_specialities
-                WHERE hospital_id = ? AND lower(trim(slug)) = lower(?)
-                """,
-                (hospital_id, cand),
-            ).fetchone()
-        if not clash:
-            return cand
+    while cand.lower() in taken_slugs:
         cand = f"{base}-{idx}"
         idx += 1
+    return cand
 
 
-def _get_hospital_doctor_ids(conn, hospital_id: str) -> Set[str]:
-    rows = conn.execute(
-        """
-        SELECT DISTINCT d.id
-        FROM doctors d
-        LEFT JOIN doctor_assignments da ON da.doctor_id = d.id AND da.is_active = 1
-        LEFT JOIN branch_departments bd ON da.branch_department_id = bd.id
-        LEFT JOIN branches b ON bd.branch_id = b.id
-        LEFT JOIN user_roles ur ON ur.user_id = d.id AND ur.role_id = 'doctor'
-        WHERE d.hospital_id = ? OR b.hospital_id = ? OR ur.hospital_id = ?
-        """,
-        (hospital_id, hospital_id, hospital_id),
-    ).fetchall()
-    return {r["id"] for r in rows if r["id"]}
+def _get_hospital_doctor_ids(_conn: Any, hospital_id: str) -> Set[str]:
+    doc_ids: Set[str] = set()
+    for d in catalyst_store.select("doctors", where={"hospital_id": hospital_id}):
+        if d.get("id"):
+            doc_ids.add(d["id"])
+    for ur in catalyst_store.select("user_roles", where={"role_id": "doctor", "hospital_id": hospital_id}):
+        if ur.get("user_id"):
+            doc_ids.add(ur["user_id"])
+    hosp_branches = {b["id"] for b in catalyst_store.select("branches", where={"hospital_id": hospital_id})}
+    if hosp_branches:
+        hosp_bds = {
+            bd["id"]
+            for bd in catalyst_store.list_all("branch_departments")
+            if bd.get("branch_id") in hosp_branches
+        }
+        for da in catalyst_store.select("doctor_assignments", where={"is_active": True}):
+            if da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds:
+                if da.get("doctor_id"):
+                    doc_ids.add(da["doctor_id"])
+    return doc_ids
+
+
+def _get_hospital_branch_department_ids(hospital_id: str) -> Tuple[Set[str], Set[str]]:
+    hosp_branches = {b["id"] for b in catalyst_store.select("branches", where={"hospital_id": hospital_id})}
+    hosp_bds = (
+        {bd["id"] for bd in catalyst_store.list_all("branch_departments") if bd.get("branch_id") in hosp_branches}
+        if hosp_branches
+        else set()
+    )
+    return hosp_branches, hosp_bds
 
 
 def resolve_hospital_speciality(
-    conn,
+    _conn: Any,
     hospital_id: str,
     identifier: str,
     *,
     require_active: bool = False,
-    not_found_status: int = status.HTTP_422_UNPROCESSABLE_ENTITY,
+    not_found_status: int = status.HTTP_422_UNPROCESSABLE_CONTENT,
 ) -> Dict[str, Any]:
     """
     Resolves a speciality strictly inside `hospital_specialities` for `hospital_id`.
     Accepts either `hospital_specialities.speciality_id` or `hospital_specialities.id`.
-    - Raises 403 if the identifier belongs to ANOTHER hospital.
-    - Raises `not_found_status` (422 or 404) if it does not exist in this hospital.
-    - Raises 422 if `require_active=True` and the speciality is inactive in this hospital.
     """
     ident = str(identifier or "").strip()
     if not ident:
         raise HTTPException(status_code=not_found_status, detail="Speciality ID is required.")
 
-    row = conn.execute(
-        """
-        SELECT
-            hs.id AS hospital_speciality_id,
-            hs.hospital_id,
-            hs.speciality_id,
-            COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-            COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-            COALESCE(hs.description, s.description) AS description,
-            COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name,
-            hs.is_active
-        FROM hospital_specialities hs
-        JOIN specialities s ON s.id = hs.speciality_id
-        WHERE hs.hospital_id = ? AND (hs.speciality_id = ? OR hs.id = ?)
-        LIMIT 1
-        """,
-        (hospital_id, ident, ident),
-    ).fetchone()
+    all_hs = catalyst_store.list_all("hospital_specialities")
+    match = next(
+        (
+            r
+            for r in all_hs
+            if r.get("hospital_id") == hospital_id
+            and (r.get("speciality_id") == ident or r.get("id") == ident)
+        ),
+        None,
+    )
 
-    if not row:
+    if not match:
         # Distinguish cross-hospital ownership (403) from missing/unadded global catalog item (422/404)
-        other_hs = conn.execute(
-            """
-            SELECT hospital_id FROM hospital_specialities
-            WHERE (id = ? OR speciality_id = ?) AND hospital_id != ?
-            LIMIT 1
-            """,
-            (ident, ident, hospital_id),
-        ).fetchone()
+        other_hs = next(
+            (
+                r
+                for r in all_hs
+                if r.get("hospital_id") != hospital_id
+                and (r.get("id") == ident or r.get("speciality_id") == ident)
+            ),
+            None,
+        )
         if other_hs:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forbidden: Speciality belongs to another hospital and cannot be used here.",
             )
-        other_spec = conn.execute(
-            "SELECT hospital_id FROM specialities WHERE id = ? AND hospital_id IS NOT NULL AND hospital_id != ?",
-            (ident, hospital_id),
-        ).fetchone()
-        if other_spec:
+        other_spec = catalyst_store.find_one("specialities", id=ident)
+        if other_spec and other_spec.get("hospital_id") and other_spec.get("hospital_id") != hospital_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forbidden: Speciality belongs to another hospital and cannot be used here.",
@@ -159,68 +151,70 @@ def resolve_hospital_speciality(
             detail=f"Speciality '{ident}' does not exist in this hospital. Add it under Specialities first.",
         )
 
-    if require_active and not bool(row["is_active"]):
+    sp = catalyst_store.find_one("specialities", id=match["speciality_id"]) or {}
+    name = (match.get("name") or "").strip() or sp.get("name") or ""
+    slug = (match.get("slug") or "").strip() or sp.get("slug") or ""
+
+    if require_active and not bool(match.get("is_active", True)):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Speciality '{row['name']}' is inactive in this hospital.",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Speciality '{name}' is inactive in this hospital.",
         )
 
     return {
-        "id": row["speciality_id"],
-        "speciality_id": row["speciality_id"],
-        "hospital_speciality_id": row["hospital_speciality_id"],
-        "hospital_id": row["hospital_id"],
-        "name": row["name"],
-        "slug": row["slug"],
-        "description": row["description"],
-        "icon_name": row["icon_name"],
-        "is_active": bool(row["is_active"]),
+        "id": match["speciality_id"],
+        "speciality_id": match["speciality_id"],
+        "hospital_speciality_id": match["id"],
+        "ROWID": match.get("ROWID"),
+        "hospital_id": match["hospital_id"],
+        "name": name,
+        "slug": slug,
+        "description": match.get("description") if match.get("description") is not None else sp.get("description"),
+        "icon_name": match.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+        "is_active": bool(match.get("is_active", True)),
     }
 
 
 def validate_doctor_specialities_for_hospital(
-    conn,
+    _conn: Any,
     hospital_id: str,
     speciality_ids: Optional[List[str]],
     primary_speciality_id: Optional[str] = None,
     *,
     allow_empty: bool = False,
 ) -> Tuple[List[str], Optional[str]]:
-    """
-    Rule 2 enforcement across all doctor create/edit/self-edit endpoints:
-    - Every selected & primary speciality must belong to `hospital_id` in `hospital_specialities` (active).
-    - Cross-hospital IDs -> 403; non-hospital/global/inactive/invalid IDs -> 422.
-    - If both `speciality_ids` and `primary_speciality_id` are supplied, `primary_speciality_id`
-      MUST be one of the selected `speciality_ids` (422 otherwise).
-    Returns (canonical_speciality_ids, canonical_primary_speciality_id).
-    """
+    """Rule 2 enforcement across all doctor create/edit/self-edit endpoints."""
     raw_ids = [str(s).strip() for s in (speciality_ids or []) if str(s).strip()]
-    raw_primary = str(primary_speciality_id).strip() if primary_speciality_id is not None and str(primary_speciality_id).strip() else None
+    raw_primary = (
+        str(primary_speciality_id).strip()
+        if primary_speciality_id is not None and str(primary_speciality_id).strip()
+        else None
+    )
 
     if speciality_ids is not None and len(raw_ids) == 0:
         if allow_empty and not raw_primary:
             return [], None
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one speciality must be selected.",
         )
 
     resolved_ids: List[str] = []
     seen: Set[str] = set()
     for sid in raw_ids:
-        sp = resolve_hospital_speciality(conn, hospital_id, sid, require_active=True)
+        sp = resolve_hospital_speciality(None, hospital_id, sid, require_active=True)
         if sp["speciality_id"] not in seen:
             seen.add(sp["speciality_id"])
             resolved_ids.append(sp["speciality_id"])
 
     resolved_primary: Optional[str] = None
     if raw_primary:
-        prim_sp = resolve_hospital_speciality(conn, hospital_id, raw_primary, require_active=True)
+        prim_sp = resolve_hospital_speciality(None, hospital_id, raw_primary, require_active=True)
         resolved_primary = prim_sp["speciality_id"]
         if speciality_ids is not None:
             if resolved_primary not in seen:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                     detail="Primary speciality must be one of the doctor's selected specialities.",
                 )
         else:
@@ -234,7 +228,7 @@ def validate_doctor_specialities_for_hospital(
         if allow_empty:
             return [], None
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="At least one speciality must be selected.",
         )
 
@@ -242,74 +236,65 @@ def validate_doctor_specialities_for_hospital(
 
 
 def sync_doctor_specialities_from_doctor(
-    conn,
+    _conn: Any,
     doctor_id: str,
     hospital_id: str,
     spec_ids: List[str],
     primary_spec_id: str,
 ) -> None:
     """Writes `doctor_specialities` rows and updates `doctor_assignments.speciality_id` in `hospital_id`."""
-    # Remove/deactivate any omitted rows in this hospital scope
-    conn.execute(
-        """
-        DELETE FROM doctor_specialities
-        WHERE doctor_id = ?
-          AND (hospital_id = ? OR hospital_id IS NULL)
-          AND speciality_id NOT IN ({})
-        """.format(",".join("?" for _ in spec_ids)),
-        [doctor_id, hospital_id, *spec_ids],
-    )
+    spec_set = set(spec_ids)
+    existing_ds = catalyst_store.select("doctor_specialities", where={"doctor_id": doctor_id})
 
+    # Delete omitted rows in this hospital scope
+    for ds in existing_ds:
+        if (ds.get("hospital_id") in (hospital_id, None, "")) and ds.get("speciality_id") not in spec_set:
+            catalyst_store.delete_by_rowid("doctor_specialities", str(ds["ROWID"]))
+
+    existing_by_sid = {ds.get("speciality_id"): ds for ds in existing_ds if ds.get("speciality_id") in spec_set}
     for sid in spec_ids:
-        is_prim = 1 if sid == primary_spec_id else 0
-        ex = conn.execute(
-            "SELECT id FROM doctor_specialities WHERE doctor_id = ? AND speciality_id = ?",
-            (doctor_id, sid),
-        ).fetchone()
+        is_prim = sid == primary_spec_id
+        ex = existing_by_sid.get(sid)
         if ex:
-            conn.execute(
-                """
-                UPDATE doctor_specialities
-                SET hospital_id = ?, is_primary = ?, is_active = 1
-                WHERE id = ?
-                """,
-                (hospital_id, is_prim, ex["id"]),
+            catalyst_store.update_by_rowid(
+                "doctor_specialities",
+                str(ex["ROWID"]),
+                {"hospital_id": hospital_id, "is_primary": is_prim, "is_active": True},
             )
         else:
-            conn.execute(
-                """
-                INSERT INTO doctor_specialities (id, doctor_id, speciality_id, hospital_id, is_primary, is_active)
-                VALUES (?, ?, ?, ?, ?, 1)
-                """,
-                (f"ds-{secrets.token_hex(5)}", doctor_id, sid, hospital_id, is_prim),
+            catalyst_store.insert(
+                "doctor_specialities",
+                {
+                    "id": f"ds-{secrets.token_hex(5)}",
+                    "doctor_id": doctor_id,
+                    "speciality_id": sid,
+                    "hospital_id": hospital_id,
+                    "is_primary": is_prim,
+                    "is_active": True,
+                    "composite_key": f"{doctor_id}_{sid}",
+                },
             )
 
-    conn.execute(
-        """
-        UPDATE doctor_assignments
-        SET speciality_id = ?
-        WHERE doctor_id = ? AND branch_department_id IN (
-            SELECT bd.id FROM branch_departments bd
-            JOIN branches b ON bd.branch_id = b.id
-            WHERE b.hospital_id = ?
-        )
-        """,
-        (primary_spec_id, doctor_id, hospital_id),
-    )
+    # Also keep doctors.speciality_id aligned with primary_spec_id
+    doc_row = catalyst_store.find_one("doctors", id=doctor_id)
+    if doc_row:
+        catalyst_store.update_by_rowid("doctors", str(doc_row["ROWID"]), {"speciality_id": primary_spec_id})
+
+    # Update doctor_assignments.speciality_id for assignments in this hospital
+    hosp_branches, hosp_bds = _get_hospital_branch_department_ids(hospital_id)
+    for da in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id}):
+        if da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds:
+            catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), {"speciality_id": primary_spec_id})
 
 
 def sync_speciality_doctors_two_way(
-    conn,
+    _conn: Any,
     hospital_id: str,
     spec_id: str,
     doctor_ids: List[str],
 ) -> None:
-    """
-    Rule 7 two-way sync from the Specialities page:
-    Writes the exact same `doctor_specialities` + `doctor_assignments.speciality_id` rows
-    as Doctor Edit, enforcing hospital doctor ownership (403 on foreign doctor).
-    """
-    allowed_doc_ids = _get_hospital_doctor_ids(conn, hospital_id)
+    """Rule 7 two-way sync from the Specialities page."""
+    allowed_doc_ids = _get_hospital_doctor_ids(None, hospital_id)
     cleaned_ids: List[str] = []
     seen: Set[str] = set()
     for did in doctor_ids:
@@ -324,96 +309,82 @@ def sync_speciality_doctors_two_way(
         seen.add(did_s)
         cleaned_ids.append(did_s)
 
+    hosp_branches, hosp_bds = _get_hospital_branch_department_ids(hospital_id)
+    all_ds = catalyst_store.list_all("doctor_specialities")
+    all_da = catalyst_store.list_all("doctor_assignments")
+
     # Unassign doctors of this hospital removed from this speciality
-    existing_rows = conn.execute(
-        """
-        SELECT ds.id, ds.doctor_id, ds.is_primary
-        FROM doctor_specialities ds
-        WHERE ds.speciality_id = ?
-          AND (ds.hospital_id = ? OR ds.hospital_id IS NULL)
-        """,
-        (spec_id, hospital_id),
-    ).fetchall()
-
-    for row in existing_rows:
-        doc_id = row["doctor_id"]
+    for row in all_ds:
+        if row.get("speciality_id") != spec_id:
+            continue
+        if row.get("hospital_id") not in (hospital_id, None, ""):
+            continue
+        doc_id = row.get("doctor_id")
         if doc_id in allowed_doc_ids and doc_id not in seen:
-            conn.execute("DELETE FROM doctor_specialities WHERE id = ?", (row["id"],))
-            # If this was primary, promote another active speciality of this doctor (if any) to primary
-            fallback = conn.execute(
-                """
-                SELECT id, speciality_id
-                FROM doctor_specialities
-                WHERE doctor_id = ? AND is_active = 1
-                  AND (hospital_id = ? OR hospital_id IS NULL)
-                ORDER BY is_primary DESC, id ASC
-                LIMIT 1
-                """,
-                (doc_id, hospital_id),
-            ).fetchone()
-            if row["is_primary"] and fallback:
-                conn.execute("UPDATE doctor_specialities SET is_primary = 1 WHERE id = ?", (fallback["id"],))
-            conn.execute(
-                """
-                UPDATE doctor_assignments
-                SET speciality_id = ?
-                WHERE doctor_id = ? AND speciality_id = ?
-                  AND branch_department_id IN (
-                      SELECT bd.id FROM branch_departments bd
-                      JOIN branches b ON bd.branch_id = b.id
-                      WHERE b.hospital_id = ?
-                  )
-                """,
-                (fallback["speciality_id"] if fallback else None, doc_id, spec_id, hospital_id),
-            )
+            catalyst_store.delete_by_rowid("doctor_specialities", str(row["ROWID"]))
+            remaining = [
+                r
+                for r in all_ds
+                if r.get("doctor_id") == doc_id
+                and r.get("ROWID") != row.get("ROWID")
+                and bool(r.get("is_active", True))
+                and r.get("hospital_id") in (hospital_id, None, "")
+            ]
+            remaining.sort(key=lambda r: (0 if r.get("is_primary") else 1, str(r.get("id") or "")))
+            fallback = remaining[0] if remaining else None
+            if row.get("is_primary") and fallback:
+                catalyst_store.update_by_rowid("doctor_specialities", str(fallback["ROWID"]), {"is_primary": True})
+            new_sid = fallback["speciality_id"] if fallback else None
+            for da in all_da:
+                if (
+                    da.get("doctor_id") == doc_id
+                    and da.get("speciality_id") == spec_id
+                    and (da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds)
+                ):
+                    catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), {"speciality_id": new_sid})
 
-    # Assign newly selected doctors
+    # Re-read current doctor_specialities after removals
+    current_ds = catalyst_store.list_all("doctor_specialities")
     for did_s in cleaned_ids:
-        ex = conn.execute(
-            "SELECT id, is_primary FROM doctor_specialities WHERE doctor_id = ? AND speciality_id = ?",
-            (did_s, spec_id),
-        ).fetchone()
-        has_primary = conn.execute(
-            """
-            SELECT 1 FROM doctor_specialities
-            WHERE doctor_id = ? AND is_primary = 1 AND is_active = 1
-              AND (hospital_id = ? OR hospital_id IS NULL)
-            """,
-            (did_s, hospital_id),
-        ).fetchone()
+        doc_rows = [
+            r
+            for r in current_ds
+            if r.get("doctor_id") == did_s and r.get("hospital_id") in (hospital_id, None, "")
+        ]
+        ex = next((r for r in doc_rows if r.get("speciality_id") == spec_id), None)
+        has_primary = any(bool(r.get("is_primary")) and bool(r.get("is_active", True)) for r in doc_rows)
         if ex:
-            new_primary = 1 if (ex["is_primary"] or not has_primary) else 0
-            conn.execute(
-                "UPDATE doctor_specialities SET is_active = 1, hospital_id = ?, is_primary = ? WHERE id = ?",
-                (hospital_id, new_primary, ex["id"]),
+            new_primary = bool(ex.get("is_primary")) or (not has_primary)
+            catalyst_store.update_by_rowid(
+                "doctor_specialities",
+                str(ex["ROWID"]),
+                {"is_active": True, "hospital_id": hospital_id, "is_primary": new_primary},
             )
         else:
-            conn.execute(
-                """
-                INSERT INTO doctor_specialities (id, doctor_id, speciality_id, hospital_id, is_primary, is_active)
-                VALUES (?, ?, ?, ?, ?, 1)
-                """,
-                (f"ds-{secrets.token_hex(5)}", did_s, spec_id, hospital_id, 0 if has_primary else 1),
+            catalyst_store.insert(
+                "doctor_specialities",
+                {
+                    "id": f"ds-{secrets.token_hex(5)}",
+                    "doctor_id": did_s,
+                    "speciality_id": spec_id,
+                    "hospital_id": hospital_id,
+                    "is_primary": not has_primary,
+                    "is_active": True,
+                    "composite_key": f"{did_s}_{spec_id}",
+                },
             )
 
-        # Ensure active assignments with NULL speciality_id pick up this speciality
-        conn.execute(
-            """
-            UPDATE doctor_assignments
-            SET speciality_id = ?
-            WHERE doctor_id = ? AND speciality_id IS NULL
-              AND branch_department_id IN (
-                  SELECT bd.id FROM branch_departments bd
-                  JOIN branches b ON bd.branch_id = b.id
-                  WHERE b.hospital_id = ?
-              )
-            """,
-            (spec_id, did_s, hospital_id),
-        )
+        for da in all_da:
+            if (
+                da.get("doctor_id") == did_s
+                and not da.get("speciality_id")
+                and (da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds)
+            ):
+                catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), {"speciality_id": spec_id})
 
 
 def check_speciality_deactivate_or_delete_guards(
-    conn,
+    _conn: Any,
     hospital_id: str,
     spec_id: str,
     spec_name: str,
@@ -421,34 +392,38 @@ def check_speciality_deactivate_or_delete_guards(
     action: str = "deactivate",
     remove_from_additional: bool = False,
 ) -> Dict[str, Any]:
-    """
-    Rule 6 safeguards for deactivating or deleting a hospital speciality:
-    1. Block (409) if ANY doctor in this hospital has it as their primary speciality.
-    2. Block (409) if ANY future booked appointment in this hospital uses it.
-    3. For hard delete only: block (409) if historical/past appointments reference it
-       (recommend deactivating instead so past appointments keep the speciality name).
-    4. If only used as an additional speciality (with no future bookings):
-       - Without `remove_from_additional=True`: raise 409 offering removal with affected doctors list.
-       - With `remove_from_additional=True`: remove those additional doctor_specialities rows and allow!
-    """
+    """Rule 6 safeguards for deactivating or deleting a hospital speciality."""
     verb = "delete" if action == "delete" else "deactivate"
 
-    # 1. Doctors having this speciality as PRIMARY
-    primary_docs = conn.execute(
-        """
-        SELECT DISTINCT d.id, p.first_name, p.last_name
-        FROM doctor_specialities ds
-        JOIN doctors d ON ds.doctor_id = d.id
-        JOIN profiles p ON d.id = p.id
-        WHERE ds.speciality_id = ?
-          AND ds.is_active = 1
-          AND ds.is_primary = 1
-          AND (ds.hospital_id = ? OR d.hospital_id = ?)
-        """,
-        (spec_id, hospital_id, hospital_id),
-    ).fetchall()
+    docs_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors")}
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users")}
+    ds_rows = catalyst_store.select("doctor_specialities", where={"speciality_id": spec_id, "is_active": True})
+
+    primary_docs = []
+    additional_docs = []
+    seen_prim: Set[str] = set()
+    seen_add: Set[str] = set()
+    for ds in ds_rows:
+        did = ds.get("doctor_id")
+        doc = docs_by_id.get(did)
+        if not doc:
+            continue
+        if ds.get("hospital_id") != hospital_id and doc.get("hospital_id") != hospital_id:
+            continue
+        u = users_by_id.get(did) or {}
+        d_name = f"Dr. {u.get('first_name') or ''} {u.get('last_name') or ''}".strip()
+        if bool(ds.get("is_primary")):
+            if did not in seen_prim:
+                seen_prim.add(did)
+                primary_docs.append({"id": did, "name": d_name})
+        else:
+            if did not in seen_add:
+                seen_add.add(did)
+                additional_docs.append({"id": did, "name": d_name, "ds_rowid": str(ds["ROWID"])})
+
+    # 1. Primary speciality guard
     if primary_docs:
-        doc_names = [f"Dr. {r['first_name']} {r['last_name']}".strip() for r in primary_docs]
+        doc_names = [d["name"] for d in primary_docs]
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
@@ -458,32 +433,31 @@ def check_speciality_deactivate_or_delete_guards(
                     f"{len(primary_docs)} doctor(s) ({', '.join(doc_names[:3])}). "
                     f"Reassign their primary speciality first."
                 ),
-                "affected_doctors": [
-                    {"id": r["id"], "name": f"Dr. {r['first_name']} {r['last_name']}".strip()}
-                    for r in primary_docs
-                ],
+                "affected_doctors": primary_docs,
             },
         )
 
-    # 2. Future booked appointments using this speciality
+    # 2. Future booked appointments guard
     today_iso = datetime.now(timezone.utc).date().isoformat()
-    placeholders = ",".join("?" for _ in ACTIVE_FUTURE_BOOKING_STATUSES)
-    future_appts = conn.execute(
-        f"""
-        SELECT COUNT(*) AS cnt
-        FROM appointments a
-        LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
-        WHERE a.hospital_id = ?
-          AND a.appointment_date >= ?
-          AND a.status IN ({placeholders})
-          AND (
-              a.speciality_id = ?
-              OR (a.speciality_id IS NULL AND da.speciality_id = ?)
-          )
-        """,
-        (hospital_id, today_iso, *ACTIVE_FUTURE_BOOKING_STATUSES, spec_id, spec_id),
-    ).fetchone()
-    future_cnt = int(future_appts["cnt"]) if future_appts else 0
+    appts = catalyst_store.select("appointments", where={"hospital_id": hospital_id})
+    da_by_id = {da["id"]: da for da in catalyst_store.list_all("doctor_assignments")}
+
+    def _appt_uses_spec(a: dict) -> bool:
+        if a.get("speciality_id") == spec_id:
+            return True
+        if not a.get("speciality_id"):
+            da = da_by_id.get(a.get("doctor_assignment_id") or "")
+            if da and da.get("speciality_id") == spec_id:
+                return True
+        return False
+
+    future_cnt = sum(
+        1
+        for a in appts
+        if str(a.get("appointment_date") or "") >= today_iso
+        and (a.get("status") or "").lower() in ACTIVE_FUTURE_BOOKING_STATUSES
+        and _appt_uses_spec(a)
+    )
     if future_cnt > 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -497,22 +471,9 @@ def check_speciality_deactivate_or_delete_guards(
             },
         )
 
-    # 3. For hard delete: protect historical appointments so past records never lose their speciality
+    # 3. Historical appointments guard on hard delete
     if action == "delete":
-        past_appts = conn.execute(
-            """
-            SELECT COUNT(*) AS cnt
-            FROM appointments a
-            LEFT JOIN doctor_assignments da ON a.doctor_assignment_id = da.id
-            WHERE a.hospital_id = ?
-              AND (
-                  a.speciality_id = ?
-                  OR (a.speciality_id IS NULL AND da.speciality_id = ?)
-              )
-            """,
-            (hospital_id, spec_id, spec_id),
-        ).fetchone()
-        past_cnt = int(past_appts["cnt"]) if past_appts else 0
+        past_cnt = sum(1 for a in appts if _appt_uses_spec(a))
         if past_cnt > 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -526,27 +487,10 @@ def check_speciality_deactivate_or_delete_guards(
                 },
             )
 
-    # 4. Doctors having this speciality ONLY as an additional speciality
-    additional_docs = conn.execute(
-        """
-        SELECT DISTINCT d.id, p.first_name, p.last_name
-        FROM doctor_specialities ds
-        JOIN doctors d ON ds.doctor_id = d.id
-        JOIN profiles p ON d.id = p.id
-        WHERE ds.speciality_id = ?
-          AND ds.is_active = 1
-          AND ds.is_primary = 0
-          AND (ds.hospital_id = ? OR d.hospital_id = ?)
-        """,
-        (spec_id, hospital_id, hospital_id),
-    ).fetchall()
-
+    # 4. Additional-only speciality offer / removal
     removed_doctors: List[Dict[str, str]] = []
     if additional_docs:
-        affected = [
-            {"id": r["id"], "name": f"Dr. {r['first_name']} {r['last_name']}".strip()}
-            for r in additional_docs
-        ]
+        affected = [{"id": d["id"], "name": d["name"]} for d in additional_docs]
         if not remove_from_additional:
             names = [a["name"] for a in affected]
             raise HTTPException(
@@ -561,156 +505,146 @@ def check_speciality_deactivate_or_delete_guards(
                     "affected_doctors": affected,
                 },
             )
-        # Confirmed: remove from those doctors' additional specialities
-        for a in affected:
-            conn.execute(
-                """
-                DELETE FROM doctor_specialities
-                WHERE doctor_id = ? AND speciality_id = ? AND is_primary = 0
-                  AND (hospital_id = ? OR hospital_id IS NULL)
-                """,
-                (a["id"], spec_id, hospital_id),
-            )
-            removed_doctors.append(a)
+        for d in additional_docs:
+            catalyst_store.delete_by_rowid("doctor_specialities", d["ds_rowid"])
+            removed_doctors.append({"id": d["id"], "name": d["name"]})
 
     return {"removed_from_additional_doctors": removed_doctors}
 
 
 def list_hospital_specialities_with_doctors(
-    conn,
+    _conn: Any,
     hospital_id: str,
     *,
     include_inactive: bool = True,
 ) -> List[Dict[str, Any]]:
-    """
-    Returns ONLY specialities configured in `hospital_specialities` for `hospital_id`,
-    with live assigned doctors derived from `doctor_specialities`.
-    """
-    active_filter = "" if include_inactive else "AND hs.is_active = 1"
-    spec_rows = conn.execute(
-        f"""
-        SELECT
-            hs.id AS hospital_speciality_id,
-            hs.speciality_id AS id,
-            COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-            COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-            COALESCE(hs.description, s.description) AS description,
-            COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name,
-            hs.is_active
-        FROM hospital_specialities hs
-        JOIN specialities s ON s.id = hs.speciality_id
-        WHERE hs.hospital_id = ? {active_filter}
-        ORDER BY lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-        """,
-        (hospital_id,),
-    ).fetchall()
-
-    # Fetch all active doctor_specialities for doctors belonging to this hospital
-    doc_links = conn.execute(
-        """
-        SELECT
-            ds.speciality_id,
-            ds.is_primary,
-            d.id AS doctor_id,
-            d.qualification,
-            p.first_name,
-            p.last_name,
-            p.avatar_url
-        FROM doctor_specialities ds
-        JOIN doctors d ON ds.doctor_id = d.id
-        JOIN profiles p ON d.id = p.id
-        WHERE ds.is_active = 1
-          AND (ds.hospital_id = ? OR d.hospital_id = ?)
-        ORDER BY p.first_name ASC, p.last_name ASC
-        """,
-        (hospital_id, hospital_id),
-    ).fetchall()
+    """Returns ONLY specialities configured in `hospital_specialities` for `hospital_id`."""
+    where: Dict[str, Any] = {"hospital_id": hospital_id}
+    if not include_inactive:
+        where["is_active"] = True
+    hs_rows = catalyst_store.select("hospital_specialities", where=where)
+    spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
+    docs_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors")}
+    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users")}
+    ds_rows = catalyst_store.select("doctor_specialities", where={"is_active": True})
 
     by_spec: Dict[str, List[Dict[str, Any]]] = {}
     primary_by_spec: Dict[str, List[str]] = {}
     additional_by_spec: Dict[str, List[str]] = {}
     seen_pair: Set[Tuple[str, str]] = set()
-    for r in doc_links:
-        sid = r["speciality_id"]
-        did = r["doctor_id"]
+
+    for ds in ds_rows:
+        did = ds.get("doctor_id")
+        sid = ds.get("speciality_id")
+        doc = docs_by_id.get(did)
+        if not doc or not sid:
+            continue
+        if ds.get("hospital_id") != hospital_id and doc.get("hospital_id") != hospital_id:
+            continue
         if (sid, did) in seen_pair:
             continue
         seen_pair.add((sid, did))
-        by_spec.setdefault(sid, []).append({
-            "id": did,
-            "name": f"{r['first_name']} {r['last_name']}".strip(),
-            "avatar_url": r["avatar_url"],
-            "qualification": r["qualification"],
-            "is_primary": bool(r["is_primary"]),
-        })
-        if r["is_primary"]:
+        u = users_by_id.get(did) or {}
+        by_spec.setdefault(sid, []).append(
+            {
+                "id": did,
+                "name": f"{u.get('first_name') or ''} {u.get('last_name') or ''}".strip(),
+                "avatar_url": u.get("avatar_url") or doc.get("avatar_url"),
+                "qualification": doc.get("qualification") or "",
+                "is_primary": bool(ds.get("is_primary")),
+            }
+        )
+        if bool(ds.get("is_primary")):
             primary_by_spec.setdefault(sid, []).append(did)
         else:
             additional_by_spec.setdefault(sid, []).append(did)
 
+    for lst in by_spec.values():
+        lst.sort(key=lambda x: x["name"].lower())
+
     result: List[Dict[str, Any]] = []
-    for s in spec_rows:
-        sid = s["id"]
+    for hs in hs_rows:
+        sid = hs["speciality_id"]
+        sp = spec_by_id.get(sid) or {}
+        name = (hs.get("name") or "").strip() or sp.get("name") or ""
+        slug = (hs.get("slug") or "").strip() or sp.get("slug") or ""
         assigned = by_spec.get(sid, [])
-        result.append({
-            "id": sid,
-            "hospital_speciality_id": s["hospital_speciality_id"],
-            "hospital_id": hospital_id,
-            "name": s["name"],
-            "slug": s["slug"],
-            "description": s["description"],
-            "icon_name": s["icon_name"] or "Stethoscope",
-            "is_active": bool(s["is_active"]),
-            "assigned_doctors": assigned,
-            "assigned_doctor_ids": [d["id"] for d in assigned],
-            "primary_doctor_ids": primary_by_spec.get(sid, []),
-            "additional_doctor_ids": additional_by_spec.get(sid, []),
-            "specialists_count": len(assigned),
-        })
+        result.append(
+            {
+                "id": sid,
+                "hospital_speciality_id": hs["id"],
+                "hospital_id": hospital_id,
+                "name": name,
+                "slug": slug,
+                "description": hs.get("description") if hs.get("description") is not None else sp.get("description"),
+                "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+                "is_active": bool(hs.get("is_active", True)),
+                "assigned_doctors": assigned,
+                "assigned_doctor_ids": [d["id"] for d in assigned],
+                "primary_doctor_ids": primary_by_spec.get(sid, []),
+                "additional_doctor_ids": additional_by_spec.get(sid, []),
+                "specialists_count": len(assigned),
+            }
+        )
+    result.sort(key=lambda x: x["name"].lower())
     return result
 
 
 def get_branch_active_specialities(
-    conn,
+    _conn: Any,
     hospital_id: str,
     branch_id: str,
 ) -> List[Dict[str, Any]]:
     """
     Rule 4: Returns ONLY active `hospital_specialities` for `hospital_id`
     that have at least one active doctor assigned to `branch_id`.
-    Never pulls from the global catalog and never includes deactivated specialities.
     """
-    rows = conn.execute(
-        """
-        SELECT
-            hs.speciality_id AS id,
-            hs.id AS hospital_speciality_id,
-            COALESCE(NULLIF(trim(hs.name), ''), s.name) AS name,
-            COALESCE(NULLIF(trim(hs.slug), ''), s.slug) AS slug,
-            COALESCE(hs.description, s.description) AS description,
-            COALESCE(hs.icon_name, s.icon_name, 'Stethoscope') AS icon_name,
-            COUNT(DISTINCT da.doctor_id) AS doctor_count
-        FROM hospital_specialities hs
-        JOIN specialities s ON s.id = hs.speciality_id
-        JOIN doctor_assignments da ON da.is_active = 1 AND (
-            da.speciality_id = hs.speciality_id
-            OR EXISTS (
-                SELECT 1 FROM doctor_specialities ds
-                WHERE ds.doctor_id = da.doctor_id
-                  AND ds.speciality_id = hs.speciality_id
-                  AND ds.is_active = 1
-                  AND (ds.hospital_id = ? OR ds.hospital_id IS NULL)
-            )
+    hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hospital_id, "is_active": True})
+    if not hs_rows:
+        return []
+
+    spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
+    active_bds = {
+        bd["id"]
+        for bd in catalyst_store.select("branch_departments", where={"branch_id": branch_id, "is_active": True})
+    }
+    branch_assignments = [
+        da
+        for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
+        if da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds
+    ]
+    if not branch_assignments:
+        return []
+
+    active_ds = catalyst_store.select("doctor_specialities", where={"is_active": True})
+    doc_specs: Dict[str, Set[str]] = {}
+    for ds in active_ds:
+        if ds.get("hospital_id") in (hospital_id, None, "") and ds.get("doctor_id") and ds.get("speciality_id"):
+            doc_specs.setdefault(ds["doctor_id"], set()).add(ds["speciality_id"])
+
+    out: List[Dict[str, Any]] = []
+    for hs in hs_rows:
+        sid = hs["speciality_id"]
+        matched_doctors: Set[str] = set()
+        for da in branch_assignments:
+            did = da.get("doctor_id")
+            if not did:
+                continue
+            if da.get("speciality_id") == sid or sid in doc_specs.get(did, set()):
+                matched_doctors.add(did)
+        if not matched_doctors:
+            continue
+        sp = spec_by_id.get(sid) or {}
+        out.append(
+            {
+                "id": sid,
+                "hospital_speciality_id": hs["id"],
+                "name": (hs.get("name") or "").strip() or sp.get("name") or "",
+                "slug": (hs.get("slug") or "").strip() or sp.get("slug") or "",
+                "description": hs.get("description") if hs.get("description") is not None else sp.get("description"),
+                "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+                "doctor_count": len(matched_doctors),
+            }
         )
-        JOIN branch_departments bd ON da.branch_department_id = bd.id
-        WHERE hs.hospital_id = ?
-          AND hs.is_active = 1
-          AND bd.branch_id = ?
-          AND bd.is_active = 1
-        GROUP BY hs.speciality_id
-        HAVING doctor_count > 0
-        ORDER BY lower(COALESCE(NULLIF(trim(hs.name), ''), s.name)) ASC
-        """,
-        (hospital_id, hospital_id, branch_id),
-    ).fetchall()
-    return [dict(r) for r in rows]
+    out.sort(key=lambda x: x["name"].lower())
+    return out

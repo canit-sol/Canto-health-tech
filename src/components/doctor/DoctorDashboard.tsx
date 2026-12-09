@@ -4,14 +4,14 @@ import {
   FileText, Play, Check, X, AlertCircle, Sparkles, Plus, Settings,
   ExternalLink, Globe, Share2, ShieldCheck, Building2, ChevronRight, RefreshCw
 } from 'lucide-react';
-import { Doctor, Appointment, Consultation, DoctorSocialLinks } from '../../types/database';
-import { cantoDB, generateDoctorSlug } from '../../lib/supabaseClient';
+import { Doctor, Appointment } from '../../types/database';
+import { generateDoctorSlug } from '../../lib/supabaseClient';
 import { useRouter } from '../../lib/router';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
 import { Modal } from '../common/Modal';
 import { useToast } from '../common/Toast';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DoctorProfileEditor } from './DoctorProfileEditor';
 import { DSEmptyState, DSSkeletonCard } from '../design-system';
 
@@ -21,6 +21,7 @@ interface DoctorDashboardProps {
   activeSubTab?: 'queue' | 'schedule' | 'calendar' | 'profile';
   allDoctors?: Doctor[];
   onSwitchDoctor?: (doctorId: string) => void;
+  onAppointmentsUpdated?: () => void;
 }
 
 interface CatalystBranch {
@@ -45,10 +46,15 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   activeSubTab = 'queue',
   allDoctors = [],
   onSwitchDoctor,
+  onAppointmentsUpdated,
 }) => {
   const { navigate } = useRouter();
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<'queue' | 'schedule' | 'calendar' | 'profile'>(activeSubTab);
+
+  useEffect(() => {
+    setSubTab(activeSubTab);
+  }, [activeSubTab]);
 
   // SOAP modal state
   const [soapAppt, setSoapAppt] = useState<Appointment | null>(null);
@@ -56,10 +62,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const [objective, setObjective] = useState('');
   const [assessment, setAssessment] = useState('');
   const [plan, setPlan] = useState('');
+  const [isSavingSoap, setIsSavingSoap] = useState(false);
 
   // 1. Authoritative Branch & Practice State from Backend
   const [branches, setBranches] = useState<CatalystBranch[]>([]);
   const [isLoadingBranches, setIsLoadingBranches] = useState(true);
+  const [branchesError, setBranchesError] = useState<string>('');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
 
   // Branch Schedule Form State
@@ -84,6 +92,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       return;
     }
     setIsLoadingBranches(true);
+    setBranchesError('');
     try {
       const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
       const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
@@ -96,31 +105,30 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
             let workingDays: string[] = [];
             let scheduleRows: any[] = [];
             let slotDuration = 20;
-            try {
-              const sRes = await fetch(apiUrl(`/api/schedules/assignments/${encodeURIComponent(assign.id)}`), {
-                headers: { Authorization: `Bearer ${docToken}` },
-              });
-              if (sRes.ok) {
-                const sData = await sRes.json();
-                const rules: any[] = sData.rules || [];
-                const activeDayIndices = Array.from(new Set(rules.map((r: any) => Number(r.day_of_week))));
-                workingDays = activeDayIndices.map((idx) => dayNames[idx]).filter(Boolean);
-                if (rules[0]?.slot_duration_minutes) {
-                  slotDuration = Number(rules[0].slot_duration_minutes);
-                }
-                const morningRule = rules.find((r: any) => r.session_type === 'morning') || rules[0];
-                const afternoonRule = rules.find((r: any) => r.session_type === 'afternoon');
-                const eveningRule = rules.find((r: any) => r.session_type === 'evening');
-                scheduleRows = rules.map((r: any) => ({
-                  day: dayNames[Number(r.day_of_week)] || 'Mon',
-                  morning: morningRule ? `${morningRule.start_time} to ${morningRule.end_time}` : undefined,
-                  afternoon: afternoonRule ? `${afternoonRule.start_time} to ${afternoonRule.end_time}` : undefined,
-                  evening: eveningRule ? `${eveningRule.start_time} to ${eveningRule.end_time}` : undefined,
-                  isOff: false,
-                }));
+            const sRes = await fetch(apiUrl(`/api/schedules/assignments/${encodeURIComponent(assign.id)}`), {
+              headers: { Authorization: `Bearer ${docToken}` },
+            });
+            if (!sRes.ok && sRes.status !== 404) {
+              throw await extractApiError(sRes, 'Unable to load schedule rules for assigned branch.');
+            }
+            if (sRes.ok) {
+              const sData = await sRes.json();
+              const rules: any[] = sData.rules || [];
+              const activeDayIndices = Array.from(new Set(rules.map((r: any) => Number(r.day_of_week))));
+              workingDays = activeDayIndices.map((idx) => dayNames[idx]).filter(Boolean);
+              if (rules[0]?.slot_duration_minutes) {
+                slotDuration = Number(rules[0].slot_duration_minutes);
               }
-            } catch {
-              // Ignore per-assignment schedule fetch failure; branch metadata still shows
+              const morningRule = rules.find((r: any) => r.session_type === 'morning') || rules[0];
+              const afternoonRule = rules.find((r: any) => r.session_type === 'afternoon');
+              const eveningRule = rules.find((r: any) => r.session_type === 'evening');
+              scheduleRows = rules.map((r: any) => ({
+                day: dayNames[Number(r.day_of_week)] || 'Mon',
+                morning: morningRule ? `${morningRule.start_time} to ${morningRule.end_time}` : undefined,
+                afternoon: afternoonRule ? `${afternoonRule.start_time} to ${afternoonRule.end_time}` : undefined,
+                evening: eveningRule ? `${eveningRule.start_time} to ${eveningRule.end_time}` : undefined,
+                isOff: false,
+              }));
             }
             return {
               id: assign.branch_id || assign.id,
@@ -146,18 +154,24 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
       const slugOrId = generateDoctorSlug(doctor) || doctor.id;
       const res = await fetch(apiUrl(`/api/catalyst/public/doctors/${slugOrId}`));
-      if (res.ok) {
-        const data = await res.json();
-        const bList: CatalystBranch[] = data.doctor?.branches || [];
-        setBranches(bList);
-        if (bList.length > 0) {
-          const initialBranch = bList[0];
-          setSelectedBranchId(initialBranch.id);
-          applyBranchScheduleToForm(initialBranch);
+      if (!res.ok) {
+        if (res.status === 404) {
+          setBranches([]);
+          return;
         }
+        throw await extractApiError(res, 'Unable to load assigned branch schedules.');
       }
-    } catch (err) {
-      console.warn('Failed to fetch live doctor branches', err);
+      const data = await res.json();
+      const bList: CatalystBranch[] = data.doctor?.branches || [];
+      setBranches(bList);
+      if (bList.length > 0) {
+        const initialBranch = bList[0];
+        setSelectedBranchId(initialBranch.id);
+        applyBranchScheduleToForm(initialBranch);
+      }
+    } catch (err: any) {
+      setBranchesError(err?.message || 'Unable to load branch schedules right now.');
+      setBranches([]);
     } finally {
       setIsLoadingBranches(false);
     }
@@ -213,22 +227,6 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
   const currentBranch = branches.find(b => b.id === selectedBranchId) || branches[0] || null;
 
-  // Social media state for My Profile
-  const [showSocialPublic, setShowSocialPublic] = useState<boolean>(doctor?.show_social_public ?? true);
-  const [socialLinks, setSocialLinks] = useState<DoctorSocialLinks>({
-    instagram: doctor?.social_links?.instagram || '',
-    instagram_post: doctor?.social_links?.instagram_post || '',
-    youtube: doctor?.social_links?.youtube || '',
-    youtube_video: doctor?.social_links?.youtube_video || '',
-    linkedin: doctor?.social_links?.linkedin || '',
-    linkedin_embed: doctor?.social_links?.linkedin_embed || '',
-    facebook: doctor?.social_links?.facebook || '',
-    x: doctor?.social_links?.x || '',
-    website: doctor?.social_links?.website || '',
-  });
-  const [socialErrors, setSocialErrors] = useState<Record<string, string>>({});
-  const [isSavingSocial, setIsSavingSocial] = useState(false);
-
   // Today filter
   const todayStr = new Date().toISOString().split('T')[0];
   const todayAppointments = appointments.filter(a => a.appointment_date === todayStr);
@@ -237,133 +235,81 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   const inQueueCount = todayAppointments.filter(a => ['requested', 'booked'].includes(a.status)).length;
   const inConsultationCount = todayAppointments.filter(a => a.status === 'in_consultation').length;
 
-  const handleStartConsultation = (appt: Appointment) => {
-    cantoDB.updateAppointmentStatus(appt.id, 'in_consultation');
-    showToast({
-      type: 'info',
-      title: 'Consultation In-Progress',
-      message: `Patient ${appt.patient?.profile.first_name || 'Patient'} is now in the examination room.`
-    });
+  const getDoctorAuthHeaders = (): Record<string, string> => {
+    const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
+    const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
+    return {
+      'Content-Type': 'application/json',
+      ...(docToken ? { Authorization: `Bearer ${docToken}` } : {}),
+    };
+  };
+
+  const handleStartConsultation = async (appt: Appointment) => {
+    try {
+      const res = await fetch(apiUrl(`/api/appointments/${encodeURIComponent(appt.id)}/status`), {
+        method: 'POST',
+        headers: getDoctorAuthHeaders(),
+        body: JSON.stringify({ status: 'in_consultation' }),
+      });
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to start consultation.');
+      }
+      showToast({
+        type: 'info',
+        title: 'Consultation In-Progress',
+        message: `Patient ${appt.patient?.profile.first_name || 'Patient'} is now in the examination room.`,
+      });
+      onAppointmentsUpdated?.();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Status Update Failed',
+        message: err?.message || 'Unable to update appointment status.',
+      });
+    }
   };
 
   const handleOpenSOAP = (appt: Appointment) => {
     setSoapAppt(appt);
     setSubjective(appt.symptoms || appt.chief_complaint || '');
-    setObjective('Vitals stable. BP: 120/80 mmHg, HR: 72 bpm. Physical exam unremarkable.');
-    setAssessment(`Confirmed diagnosis for ${appt.chief_complaint}`);
-    setPlan('Prescribed standard therapeutic protocol and follow-up in 14 days.');
+    setObjective('');
+    setAssessment('');
+    setPlan('');
   };
 
-  const handleSaveSOAP = () => {
+  const handleSaveSOAP = async () => {
     if (!soapAppt) return;
-    cantoDB.saveConsultationSOAP(soapAppt.id, {
-      subjective,
-      objective,
-      assessment,
-      plan
-    });
-    showToast({
-      type: 'success',
-      title: 'Consultation Finalized',
-      message: 'SOAP notes saved and appointment marked completed in central EHR.'
-    });
-    setSoapAppt(null);
-  };
-
-  // Validate social media inputs for Doctor Dashboard > My Profile
-  const validateSocialInputs = (): boolean => {
-    const errors: Record<string, string> = {};
-
-    const checkHttps = (val: string | undefined, fieldName: string, domain?: string): string | null => {
-      if (!val || !val.trim()) return null;
-      const t = val.trim();
-      if (!t.startsWith('https://')) {
-        return `${fieldName} must start with https://`;
-      }
-      try {
-        const u = new URL(t);
-        if (domain && !u.hostname.toLowerCase().includes(domain)) {
-          return `${fieldName} must belong to ${domain}`;
-        }
-      } catch {
-        return `Invalid URL format for ${fieldName}`;
-      }
-      return null;
-    };
-
-    if (socialLinks.instagram_post?.trim()) {
-      const err = checkHttps(socialLinks.instagram_post, 'Instagram post', 'instagram.com');
-      if (err) errors.instagram_post = err;
-      else if (!/(?:p|reel|tv)\/([a-zA-Z0-9_-]+)/.test(socialLinks.instagram_post)) {
-        errors.instagram_post = 'Must be a link to a single Instagram post or reel (e.g. /p/code/ or /reel/code/)';
-      }
-    }
-
-    if (socialLinks.youtube_video?.trim()) {
-      const val = socialLinks.youtube_video.trim();
-      if (!val.startsWith('https://')) {
-        errors.youtube_video = 'YouTube video link must start with https://';
-      } else if (!val.includes('youtube.com') && !val.includes('youtu.be')) {
-        errors.youtube_video = 'YouTube video link must belong to youtube.com or youtu.be';
-      } else if (!/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/.test(val)) {
-        errors.youtube_video = 'Must contain a valid YouTube video ID (e.g. watch?v=... or youtu.be/...)';
-      }
-    }
-
-    setSocialErrors(errors);
-    return Object.keys(errors).length === 0;
-  };
-
-  const handleSaveSocial = async () => {
-    if (!doctor?.id) return;
-    if (!validateSocialInputs()) {
-      showToast({
-        type: 'error',
-        title: 'Validation Error',
-        message: 'Please resolve invalid social media links before saving.'
-      });
-      return;
-    }
-
-    setIsSavingSocial(true);
+    setIsSavingSoap(true);
     try {
-      const rawSession = typeof window !== 'undefined' ? sessionStorage.getItem('canto_doctor_session') : null;
-      const docToken = rawSession ? JSON.parse(rawSession)?.token : null;
-      const res = await fetch(apiUrl(`/api/doctors/${doctor.id}/social`), {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(docToken ? { Authorization: `Bearer ${docToken}` } : {}),
-        },
+      const res = await fetch(apiUrl('/api/consultations/soap'), {
+        method: 'POST',
+        headers: getDoctorAuthHeaders(),
         body: JSON.stringify({
-          show_social_public: showSocialPublic,
-          instagram: socialLinks.instagram?.trim() || null,
-          instagram_post: socialLinks.instagram_post?.trim() || null,
-          youtube: socialLinks.youtube?.trim() || null,
-          youtube_video: socialLinks.youtube_video?.trim() || null,
-          linkedin: socialLinks.linkedin?.trim() || null,
-          linkedin_embed: socialLinks.linkedin_embed?.trim() || null,
-          facebook: socialLinks.facebook?.trim() || null,
-          x: socialLinks.x?.trim() || null,
-          website: socialLinks.website?.trim() || null,
+          appointment_id: soapAppt.id,
+          subjective,
+          objective,
+          assessment,
+          plan,
         }),
       });
-
-      cantoDB.updateDoctorSocialLinks(doctor.id, socialLinks, showSocialPublic);
+      if (!res.ok) {
+        throw await extractApiError(res, 'Unable to save clinical SOAP notes.');
+      }
       showToast({
         type: 'success',
-        title: 'Profile Updated',
-        message: 'Social media settings updated successfully.'
+        title: 'Consultation Finalized',
+        message: 'SOAP notes saved and appointment marked completed.',
       });
-    } catch {
-      cantoDB.updateDoctorSocialLinks(doctor.id, socialLinks, showSocialPublic);
+      setSoapAppt(null);
+      onAppointmentsUpdated?.();
+    } catch (err: any) {
       showToast({
-        type: 'success',
-        title: 'Profile Saved',
-        message: 'Social media settings updated.'
+        type: 'error',
+        title: 'Failed to Save SOAP Notes',
+        message: err?.message || 'Unable to save clinical documentation.',
       });
     } finally {
-      setIsSavingSocial(false);
+      setIsSavingSoap(false);
     }
   };
 
@@ -762,19 +708,29 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
                 Configure independent working days, shifts, and consultation fees per branch. Changes save to Catalyst Data Store and reflect live on the patient booking page.
               </p>
             </div>
-            <a
-              href={`/${currentBranch.hospitalSlug || 'apollo-bangalore'}/${doctorSlug}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-ink-border bg-white text-xs font-semibold text-accent hover:bg-accent-soft transition-colors"
-            >
-              <span>Preview on Patient Page</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+            {currentBranch?.hospitalSlug && (
+              <a
+                href={`/${currentBranch.hospitalSlug}/${doctorSlug}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-ink-border bg-white text-xs font-semibold text-accent hover:bg-accent-soft transition-colors"
+              >
+                <span>Preview on Patient Page</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
           </div>
 
           {isLoadingBranches ? (
             <DSSkeletonCard lines={3} />
+          ) : branchesError ? (
+            <DSEmptyState
+              icon={<AlertCircle className="w-8 h-8" />}
+              title="Unable to load branch schedules"
+              description={branchesError}
+              actionLabel="Retry"
+              onAction={fetchDoctorBranches}
+            />
           ) : !currentBranch ? (
             <DSEmptyState
               icon={<Building2 className="w-8 h-8" />}
@@ -1144,7 +1100,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
             <div className="flex justify-end gap-2 pt-2 border-t border-ink-divider">
               <Button variant="secondary" size="sm" onClick={() => setSoapAppt(null)}>Cancel</Button>
-              <Button variant="primary" size="sm" onClick={handleSaveSOAP}>Finalize &amp; Sign EHR</Button>
+              <Button variant="primary" size="sm" onClick={handleSaveSOAP} isLoading={isSavingSoap}>Finalize &amp; Sign EHR</Button>
             </div>
           </div>
         </Modal>

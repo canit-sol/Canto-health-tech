@@ -1,173 +1,101 @@
-import { cantoDB } from '../lib/supabaseClient';
-import { 
-  DirectoryHospital, 
-  DirectoryBranch, 
-  DirectoryDoctor, 
-  demoHospitals, 
-  demoClinics, 
-  soloDoctors 
-} from './demo-directory';
+import { apiUrl, extractApiError } from '../lib/apiConfig';
+import type {
+  DirectoryHospital,
+  DirectoryBranch,
+  DirectoryDoctor,
+} from '../types/directory';
 
-// ---------------------------------------------------------------------------
-// Real CANTO hospital representation dynamically built from database layer
-// ---------------------------------------------------------------------------
-export function getRealCantoHospital(): DirectoryHospital {
-  const dbHosp = cantoDB.getHospitals()[0] || {
-    id: 'hosp-1',
-    name: 'CANTO Central Health',
-    contact_email: 'care@cantohealth.io',
-    contact_phone: '+91 80 4912 0000',
-  };
-  const dbBranches = cantoDB.getBranches();
-  const dbDoctors = cantoDB.getDoctors();
+/**
+ * Maps an authoritative backend hospital payload to DirectoryHospital without
+ * injecting fabricated or hardcoded fallback records.
+ */
+export function convertApiHospitalToDirectory(
+  hosp: any,
+  rawBranches: any[] = [],
+  rawDoctors: any[] = []
+): DirectoryHospital {
+  const branches: DirectoryBranch[] = rawBranches.map((b) => ({
+    id: String(b.id || b.ROWID || ''),
+    name: b.name || b.branch_name || '',
+    slug:
+      b.slug ||
+      (b.name || b.branch_name || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, ''),
+    address: b.address_line1 || b.address || '',
+    city: b.city || hosp.city || '',
+    phone: b.phone || hosp.contact_phone || '',
+    emergency24x7: Boolean(b.emergency24x7),
+    specialities: Array.isArray(b.specialities)
+      ? b.specialities.map((s: any) => (typeof s === 'string' ? s : s?.name)).filter(Boolean)
+      : [],
+  }));
 
-  const branchSpecialityMap: Record<string, string[]> = {
-    'branch-1': ['Cardiology', 'Dermatology & Aesthetic', 'Internal Medicine'],
-    'branch-2': ['Pediatrics & Adolescent', 'Orthopedics & Spine', 'Neurology & Cognition'],
-    'branch-3': ['Mental Health & Mind', 'ENT & Head-Neck', 'Dermatology & Aesthetic'],
-  };
-
-  const branches: DirectoryBranch[] = dbBranches.map((b) => {
-    const slug = b.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    return {
-      id: b.id,
-      name: b.name,
-      slug,
-      address: b.address_line1,
-      city: b.city,
-      phone: b.phone,
-      emergency24x7: b.id === 'branch-1',
-      specialities: branchSpecialityMap[b.id] || ['General Practice'],
-    };
-  });
-
-  const doctorBranchMap: Record<string, { names: string[]; slugs: string[] }> = {
-    'doc-1': { names: ['Indiranagar Care Hub'], slugs: ['indiranagar-care-hub'] },
-    'doc-2': { names: ['Indiranagar Care Hub', 'Koramangala Wellness Center'], slugs: ['indiranagar-care-hub', 'koramangala-wellness-center'] },
-    'doc-3': { names: ['HSR Innovation Clinic'], slugs: ['hsr-innovation-clinic'] },
-    'doc-4': { names: ['Koramangala Wellness Center'], slugs: ['koramangala-wellness-center'] },
-  };
-
-  const doctorLanguageMap: Record<string, string[]> = {
-    'doc-1': ['English', 'Hindi', 'Kannada'],
-    'doc-2': ['English', 'Malayalam', 'Hindi'],
-    'doc-3': ['English', 'Urdu', 'Hindi'],
-    'doc-4': ['English', 'Kannada', 'Marathi'],
-  };
-
-  const doctorBranchFeeMap: Record<string, Record<string, number>> = {
-    'doc-1': { 'Indiranagar Care Hub': 900 },
-    'doc-2': { 'Indiranagar Care Hub': 1200, 'Koramangala Wellness Center': 1500 },
-    'doc-3': { 'HSR Innovation Clinic': 1400 },
-    'doc-4': { 'Koramangala Wellness Center': 1000 },
-  };
-
-  const doctorScheduleMap: Record<string, Record<string, { day: string; morning?: string; evening?: string; isOff?: boolean }[]>> = {
-    'doc-1': {
-      'Indiranagar Care Hub': [
-        { day: 'Mon', morning: '9:30 AM to 1:00 PM', evening: '4:00 PM to 7:00 PM' },
-        { day: 'Tue', morning: '9:30 AM to 1:00 PM' },
-        { day: 'Wed', morning: '9:30 AM to 1:00 PM', evening: '4:00 PM to 7:00 PM' },
-        { day: 'Thu', morning: '9:30 AM to 1:00 PM' },
-        { day: 'Fri', morning: '9:30 AM to 1:00 PM', evening: '4:00 PM to 7:00 PM' },
-        { day: 'Sat', morning: '10:00 AM to 1:00 PM' },
-        { day: 'Sun', isOff: true },
-      ]
-    },
-    'doc-2': {
-      'Indiranagar Care Hub': [
-        { day: 'Mon', morning: '9:30 AM to 1:30 PM' },
-        { day: 'Tue', isOff: true },
-        { day: 'Wed', morning: '9:30 AM to 1:30 PM' },
-        { day: 'Thu', isOff: true },
-        { day: 'Fri', isOff: true },
-        { day: 'Sat', isOff: true },
-        { day: 'Sun', isOff: true },
-      ],
-      'Koramangala Wellness Center': [
-        { day: 'Mon', isOff: true },
-        { day: 'Tue', morning: '9:30 AM to 1:30 PM' },
-        { day: 'Wed', isOff: true },
-        { day: 'Thu', morning: '9:30 AM to 1:30 PM' },
-        { day: 'Fri', isOff: true },
-        { day: 'Sat', isOff: true },
-        { day: 'Sun', isOff: true },
-      ]
-    },
-    'doc-3': {
-      'HSR Innovation Clinic': [
-        { day: 'Mon', evening: '2:30 PM to 6:30 PM' },
-        { day: 'Tue', isOff: true },
-        { day: 'Wed', evening: '2:30 PM to 6:30 PM' },
-        { day: 'Thu', isOff: true },
-        { day: 'Fri', evening: '2:30 PM to 6:30 PM' },
-        { day: 'Sat', isOff: true },
-        { day: 'Sun', isOff: true },
-      ]
-    },
-    'doc-4': {
-      'Koramangala Wellness Center': [
-        { day: 'Mon', evening: '2:00 PM to 6:00 PM' },
-        { day: 'Tue', isOff: true },
-        { day: 'Wed', isOff: true },
-        { day: 'Thu', isOff: true },
-        { day: 'Fri', evening: '2:00 PM to 6:00 PM' },
-        { day: 'Sat', isOff: true },
-        { day: 'Sun', isOff: true },
-      ]
-    }
-  };
-
-  const doctors: DirectoryDoctor[] = dbDoctors.map((doc) => {
-    const fullName = `${doc.profile.first_name} ${doc.profile.last_name}`;
-    const slug = fullName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    const primarySpec = doc.specialities?.[0]?.name || 'General Medicine';
-    const brInfo = doctorBranchMap[doc.id] || { names: [branches[0]?.name || 'Main'], slugs: [branches[0]?.slug || 'main'] };
+  const doctors: DirectoryDoctor[] = rawDoctors.map((doc) => {
+    const firstName = doc.profile?.first_name || doc.first_name || '';
+    const lastName = doc.profile?.last_name || doc.last_name || '';
+    const fullName = doc.name || `${firstName} ${lastName}`.trim();
+    const slug =
+      doc.doctor_slug ||
+      doc.slug ||
+      fullName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const primarySpec =
+      doc.speciality_name ||
+      doc.speciality ||
+      (Array.isArray(doc.specialities) && doc.specialities[0]?.name) ||
+      '';
+    const docBranches: any[] = Array.isArray(doc.branches) ? doc.branches : [];
+    const brNames = docBranches.map((b) => b.name || b.branch_name).filter(Boolean);
+    const brSlugs = docBranches
+      .map((b) => b.slug || b.branch_slug)
+      .filter(Boolean);
 
     return {
-      id: doc.id,
+      id: String(doc.id || doc.ROWID || ''),
       name: fullName,
       slug,
-      designation: doc.experience_years >= 15 ? 'Lead Consultant' : doc.experience_years >= 10 ? 'Senior Consultant' : 'Consultant',
-      qualification: doc.qualification,
+      designation: doc.designation || '',
+      qualification: doc.qualification || '',
       speciality: primarySpec,
-      experience: doc.experience_years,
-      fee: doc.consultation_fee,
-      languages: doctorLanguageMap[doc.id] || ['English', 'Hindi'],
-      hospitalName: 'CANTO Central Health',
-      hospitalSlug: 'canto-central',
-      branchNames: brInfo.names,
-      branchSlugs: brInfo.slugs,
-      branchFees: doctorBranchFeeMap[doc.id] || { [brInfo.names[0] || 'Main']: doc.consultation_fee },
-      demo: false, // REAL DOCTOR from database!
-      realDoctorId: doc.id,
-      avatar_url: doc.profile.avatar_url,
+      experience: Number(doc.experience_years ?? doc.experience ?? 0),
+      fee: Number(doc.consultation_fee ?? doc.fee ?? 0),
+      languages: Array.isArray(doc.languages) ? doc.languages : [],
+      hospitalName: hosp.name || '',
+      hospitalSlug: hosp.slug || '',
+      branchNames: brNames,
+      branchSlugs: brSlugs,
+      demo: false,
+      realDoctorId: String(doc.id || doc.ROWID || ''),
+      avatar_url: doc.profile?.avatar_url || doc.avatar_url,
       bio: doc.bio,
-      registration_number: doc.registration_number,
+      registration_number: doc.registration_number || doc.medical_license_number,
       registration_council: doc.registration_council,
       registration_year: doc.registration_year,
-      registration_verified: doc.registration_verified,
-      qualifications_detail: doc.qualifications_detail,
-      awards: doc.awards,
-      memberships: doc.memberships,
+      registration_verified: Boolean(doc.registration_verified ?? doc.is_verified),
+      qualifications_detail: Array.isArray(doc.qualifications_detail) ? doc.qualifications_detail : [],
+      awards: Array.isArray(doc.awards) ? doc.awards : [],
+      memberships: Array.isArray(doc.memberships) ? doc.memberships : [],
       social_links: doc.social_links,
       show_social_public: doc.show_social_public,
-      time_off_until: doc.id === 'doc-3' ? '26 Nov 2026' : null,
-      weekly_schedule_override: doctorScheduleMap[doc.id],
     };
   });
 
+  const slug =
+    hosp.slug ||
+    (hosp.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+
   return {
-    id: dbHosp.id,
-    name: dbHosp.name,
-    slug: 'canto-central',
+    id: String(hosp.id || hosp.ROWID || ''),
+    name: hosp.name || '',
+    slug,
     type: 'hospital',
-    city: 'Bengaluru',
-    shortAbout: 'Premier healthcare network providing multi-specialty clinical care, advanced diagnostics, and integrated outpatient consultations.',
+    city: hosp.city || '',
+    shortAbout: hosp.description || hosp.about || '',
     contact: {
-      phone: dbHosp.contact_phone || '+91 80 4912 0000',
-      email: dbHosp.contact_email || 'care@cantohealth.io',
-      website: 'https://cantohealth.io',
+      phone: hosp.contact_phone || '',
+      email: hosp.contact_email || '',
+      website: hosp.social_links?.website || '',
     },
     branches,
     doctors,
@@ -175,80 +103,101 @@ export function getRealCantoHospital(): DirectoryHospital {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Query Services
-// ---------------------------------------------------------------------------
-
-export function getAllHospitals(): DirectoryHospital[] {
-  return [getRealCantoHospital(), ...demoHospitals];
+/**
+ * Fetches all hospitals from the backend API. Propagates errors (including HTTP 503
+ * CATALYST_UNAVAILABLE) rather than returning mock or fallback data.
+ */
+export async function fetchAllHospitals(): Promise<DirectoryHospital[]> {
+  const res = await fetch(apiUrl('/api/hospitals'));
+  if (!res.ok) {
+    throw await extractApiError(res, 'Unable to load hospitals.');
+  }
+  const rows = await res.json();
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return rows.map((h) => convertApiHospitalToDirectory(h, h.branches || [], h.doctors || []));
 }
 
-export function getAllClinics(): DirectoryHospital[] {
-  return [...demoClinics];
+/**
+ * Fetches a single hospital (with branches & doctors) by slug from the backend API.
+ * Returns null strictly on HTTP 404; throws ApiError on 5xx / 503 / network failures.
+ */
+export async function fetchHospitalBySlug(slug: string): Promise<DirectoryHospital | null> {
+  const res = await fetch(apiUrl(`/api/hospitals/${encodeURIComponent(slug)}`));
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    throw await extractApiError(res, 'Unable to load hospital details.');
+  }
+  const data = await res.json();
+  const hosp = data.hospital || data;
+  if (!hosp || !hosp.id) {
+    return null;
+  }
+  return convertApiHospitalToDirectory(hosp, data.branches || [], data.doctors || []);
 }
 
-export function getAllDirectoryDoctors(): DirectoryDoctor[] {
-  const hospitals = getAllHospitals();
-  const clinics = getAllClinics();
-  const all: DirectoryDoctor[] = [];
-
-  hospitals.forEach(h => all.push(...h.doctors));
-  clinics.forEach(c => all.push(...c.doctors));
-  all.push(...soloDoctors);
-
-  return all;
-}
-
-export function getHospitalOrClinicBySlug(slug: string): DirectoryHospital | undefined {
-  const all = [...getAllHospitals(), ...getAllClinics()];
-  return all.find(e => e.slug === slug);
-}
-
-export function getDoctorBySlug(slug: string): DirectoryDoctor | undefined {
-  const all = getAllDirectoryDoctors();
-  // 1. Exact slug match
-  const exact = all.find((d) => d.slug.toLowerCase() === slug.toLowerCase());
-  if (exact) return exact;
-
-  // 2. Slug without dr- prefix
-  const normalized = slug.toLowerCase().replace(/^dr-/, '');
-  const prefixMatch = all.find((d) => d.slug.toLowerCase().replace(/^dr-/, '') === normalized);
-  if (prefixMatch) return prefixMatch;
-
-  // 3. Fallback to ID match
-  return all.find((d) => d.id === slug);
-}
-
-export function getCitiesList(): string[] {
-  const hospitals = getAllHospitals();
-  const clinics = getAllClinics();
-  const cities = new Set<string>();
-
-  hospitals.forEach(h => cities.add(h.city));
-  clinics.forEach(c => cities.add(c.city));
-
-  return Array.from(cities).sort();
-}
-
-export function getSpecialitiesList(): string[] {
-  const doctors = getAllDirectoryDoctors();
-  const specs = new Set<string>();
-
-  doctors.forEach(d => {
-    if (d.speciality) specs.add(d.speciality);
+/**
+ * Fetches all doctors from the backend API. Never falls back to mock data.
+ */
+export async function fetchAllDirectoryDoctors(): Promise<DirectoryDoctor[]> {
+  const res = await fetch(apiUrl('/api/doctors'));
+  if (!res.ok) {
+    throw await extractApiError(res, 'Unable to load doctors.');
+  }
+  const rows = await res.json();
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return rows.map((doc: any) => {
+    const firstName = doc.profile?.first_name || doc.first_name || '';
+    const lastName = doc.profile?.last_name || doc.last_name || '';
+    const fullName = doc.name || `${firstName} ${lastName}`.trim();
+    const slug =
+      doc.doctor_slug ||
+      doc.slug ||
+      fullName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    return {
+      id: String(doc.id || ''),
+      name: fullName,
+      slug,
+      designation: doc.designation || '',
+      qualification: doc.qualification || '',
+      speciality: doc.speciality_name || doc.specialities?.[0]?.name || '',
+      experience: Number(doc.experience_years ?? 0),
+      fee: Number(doc.consultation_fee ?? 0),
+      languages: Array.isArray(doc.languages) ? doc.languages : [],
+      hospitalName: doc.hospital_name || '',
+      hospitalSlug: doc.hospital_slug || '',
+      branchNames: Array.isArray(doc.assignments)
+        ? doc.assignments.map((a: any) => a.branch_name).filter(Boolean)
+        : [],
+      branchSlugs: Array.isArray(doc.assignments)
+        ? doc.assignments.map((a: any) => a.branch_slug).filter(Boolean)
+        : [],
+      demo: false,
+      realDoctorId: String(doc.id || ''),
+      avatar_url: doc.profile?.avatar_url || doc.avatar_url,
+      bio: doc.bio,
+    };
   });
-
-  return Array.from(specs).sort();
 }
 
-export function getDirectoryCounts() {
-  const hospitals = getAllHospitals();
-  const clinics = getAllClinics();
-  const doctors = getAllDirectoryDoctors();
-
-  return {
-    hospitalsCount: hospitals.length,
-    clinicsCount: clinics.length,
-    doctorsCount: doctors.length,
-  };
+/**
+ * Fetches specialities from the backend API. Never returns hardcoded fallback lists.
+ */
+export async function fetchSpecialitiesList(): Promise<string[]> {
+  const res = await fetch(apiUrl('/api/specialities'));
+  if (!res.ok) {
+    throw await extractApiError(res, 'Unable to load specialities.');
+  }
+  const rows = await res.json();
+  if (!Array.isArray(rows)) {
+    return [];
+  }
+  return Array.from(
+    new Set(rows.map((s: any) => (typeof s === 'string' ? s : s?.name)).filter(Boolean))
+  ).sort();
 }

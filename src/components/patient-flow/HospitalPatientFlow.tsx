@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from '../../lib/router';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { BranchSelectionStep } from './BranchSelectionStep';
@@ -45,6 +45,8 @@ import {
   Search,
   Award,
   Info,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 interface HospitalPatientFlowProps {
@@ -193,8 +195,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   const { showToast } = useToast();
 
   // Route resolution state
-  const [resolveStatus, setResolveStatus] = useState<'loading' | 'valid' | 'redirect' | 'coming_soon' | '404'>('loading');
+  const [resolveStatus, setResolveStatus] = useState<'loading' | 'valid' | 'redirect' | 'coming_soon' | '404' | 'error'>('loading');
   const [notFoundSlug, setNotFoundSlug] = useState<string>('');
+  const [flowError, setFlowError] = useState<string>('');
+  const [retryCount, setRetryCount] = useState<number>(0);
 
   // Core Data loaded dynamically from DB
   const [hospital, setHospital] = useState<HospitalData | null>(null);
@@ -213,20 +217,24 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   // Step 2: Specialities for selected branch
   const [specialities, setSpecialities] = useState<SpecialityItem[]>([]);
   const [isLoadingSpecialities, setIsLoadingSpecialities] = useState(false);
+  const [specialitiesError, setSpecialitiesError] = useState<string>('');
 
   // Step 3: Doctors for selected branch & speciality
   const [doctors, setDoctors] = useState<DoctorItem[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState(false);
+  const [doctorsError, setDoctorsError] = useState<string>('');
 
   // Step 4: Active Doctor Details & Booking Data
   const [directDoctorData, setDirectDoctorData] = useState<any>(null);
   const [isLoadingDoctorProfile, setIsLoadingDoctorProfile] = useState(false);
+  const [doctorProfileError, setDoctorProfileError] = useState<string>('');
 
   // Booking Form State
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [slots, setSlots] = useState<SlotItem[]>([]);
   const [slotTimezone, setSlotTimezone] = useState<string>('');
   const [slotEmptyReason, setSlotEmptyReason] = useState<string>('');
+  const [slotsError, setSlotsError] = useState<string>('');
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<SlotItem | null>(null);
   const [dateWeekPage, setDateWeekPage] = useState<0 | 1>(0);
@@ -264,14 +272,30 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   useEffect(() => {
     let isCancelled = false;
     setResolveStatus('loading');
+    setFlowError('');
 
     const resolvePath = directDoctorSlug
       ? (directBookMode ? `${hospitalSlug}/${directDoctorSlug}/book` : `${hospitalSlug}/${directDoctorSlug}`)
       : `${hospitalSlug}/book`;
 
     fetch(apiUrl(`/api/catalyst/public/flow/resolve/${resolvePath}`))
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (res.status === 404) {
+          setResolveStatus('404');
+          setNotFoundSlug(resolvePath);
+          return;
+        }
+        if (!res.ok) {
+          const apiErr = await extractApiError(
+            res,
+            'Unable to connect to the booking service right now. Please try again.'
+          );
+          setFlowError(apiErr.message);
+          setResolveStatus('error');
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
 
         if (data.type === 'redirect') {
@@ -299,15 +323,15 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       })
       .catch(() => {
         if (!isCancelled) {
-          setResolveStatus('404');
-          setNotFoundSlug(resolvePath);
+          setFlowError('Unable to reach the booking service. Please check your connection and try again.');
+          setResolveStatus('error');
         }
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, directDoctorSlug, directBookMode, navigate]);
+  }, [hospitalSlug, directDoctorSlug, directBookMode, navigate, retryCount]);
 
   // ============================================================================
   // 2. FETCH HOSPITAL BRANDING & PHYSICAL BRANCHES
@@ -317,10 +341,28 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
     let isCancelled = false;
     setIsLoadingHospital(true);
+    setFlowError('');
 
     fetch(apiUrl(`/api/catalyst/public/flow/${hospitalSlug}`))
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (res.status === 404) {
+          setIsLoadingHospital(false);
+          setResolveStatus('404');
+          setNotFoundSlug(hospitalSlug);
+          return;
+        }
+        if (!res.ok) {
+          const apiErr = await extractApiError(
+            res,
+            'Unable to load hospital details right now. Please try again.'
+          );
+          setFlowError(apiErr.message);
+          setIsLoadingHospital(false);
+          setResolveStatus('error');
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
         if (data.redirect) {
           navigate(data.redirect_to, { replace: true });
@@ -338,15 +380,16 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       })
       .catch(() => {
         if (!isCancelled) {
+          setFlowError('Unable to reach the booking service. Please check your connection and try again.');
           setIsLoadingHospital(false);
-          setResolveStatus('404');
+          setResolveStatus('error');
         }
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, resolveStatus, navigate]);
+  }, [hospitalSlug, resolveStatus, navigate, retryCount]);
 
   // ============================================================================
   // 3. FETCH SPECIALITIES FOR BRANCH (Only specialities with active doctors)
@@ -354,27 +397,41 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   useEffect(() => {
     if (!selectedBranchSlug || resolveStatus !== 'valid') {
       setSpecialities([]);
+      setSpecialitiesError('');
       return;
     }
 
     let isCancelled = false;
     setIsLoadingSpecialities(true);
+    setSpecialitiesError('');
 
     fetch(apiUrl(`/api/catalyst/public/flow/${hospitalSlug}/branches/${selectedBranchSlug}/specialities`))
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (!res.ok) {
+          const apiErr = await extractApiError(res, 'Unable to load specialities for this branch.');
+          setSpecialities([]);
+          setSpecialitiesError(apiErr.message);
+          setIsLoadingSpecialities(false);
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
         setSpecialities(data.specialities || []);
         setIsLoadingSpecialities(false);
       })
       .catch(() => {
-        if (!isCancelled) setIsLoadingSpecialities(false);
+        if (!isCancelled) {
+          setSpecialities([]);
+          setSpecialitiesError('Unable to reach the booking service to load specialities.');
+          setIsLoadingSpecialities(false);
+        }
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, selectedBranchSlug, resolveStatus]);
+  }, [hospitalSlug, selectedBranchSlug, resolveStatus, retryCount]);
 
   // ============================================================================
   // 4. FETCH DOCTORS FOR BRANCH & SPECIALITY
@@ -382,27 +439,41 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   useEffect(() => {
     if (!selectedBranchSlug || !selectedSpecSlug || resolveStatus !== 'valid') {
       setDoctors([]);
+      setDoctorsError('');
       return;
     }
 
     let isCancelled = false;
     setIsLoadingDoctors(true);
+    setDoctorsError('');
 
     fetch(apiUrl(`/api/catalyst/public/flow/${hospitalSlug}/branches/${selectedBranchSlug}/specialities/${selectedSpecSlug}/doctors`))
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (!res.ok) {
+          const apiErr = await extractApiError(res, 'Unable to load doctors for this speciality.');
+          setDoctors([]);
+          setDoctorsError(apiErr.message);
+          setIsLoadingDoctors(false);
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
         setDoctors(data.doctors || []);
         setIsLoadingDoctors(false);
       })
       .catch(() => {
-        if (!isCancelled) setIsLoadingDoctors(false);
+        if (!isCancelled) {
+          setDoctors([]);
+          setDoctorsError('Unable to reach the booking service to load doctors.');
+          setIsLoadingDoctors(false);
+        }
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, selectedBranchSlug, selectedSpecSlug, resolveStatus]);
+  }, [hospitalSlug, selectedBranchSlug, selectedSpecSlug, resolveStatus, retryCount]);
 
   // ============================================================================
   // 5. FETCH DIRECT DOCTOR PROFILE (Slug 2 or selected in flow)
@@ -410,15 +481,30 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   useEffect(() => {
     if (!selectedDoctorSlug || resolveStatus !== 'valid') {
       setDirectDoctorData(null);
+      setDoctorProfileError('');
       return;
     }
 
     let isCancelled = false;
     setIsLoadingDoctorProfile(true);
+    setDoctorProfileError('');
 
     fetch(apiUrl(`/api/catalyst/public/flow/${hospitalSlug}/doctors/${selectedDoctorSlug}`))
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (res.status === 404) {
+          setIsLoadingDoctorProfile(false);
+          setResolveStatus('404');
+          setNotFoundSlug(`${hospitalSlug}/${selectedDoctorSlug}`);
+          return;
+        }
+        if (!res.ok) {
+          const apiErr = await extractApiError(res, 'Unable to load clinician profile.');
+          setDoctorProfileError(apiErr.message);
+          setIsLoadingDoctorProfile(false);
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
         if (data.redirect) {
           navigate(data.redirect_to, { replace: true });
@@ -441,13 +527,16 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         }
       })
       .catch(() => {
-        if (!isCancelled) setIsLoadingDoctorProfile(false);
+        if (!isCancelled) {
+          setDoctorProfileError('Unable to reach the booking service to load this clinician profile.');
+          setIsLoadingDoctorProfile(false);
+        }
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, selectedDoctorSlug, resolveStatus, selectedBranchSlug, navigate]);
+  }, [hospitalSlug, selectedDoctorSlug, resolveStatus, selectedBranchSlug, directBookMode, navigate, retryCount]);
 
   // Active chosen doctor details
   const activeDoctor: DoctorItem | null = useMemo(() => {
@@ -608,6 +697,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     if (!selectedDoctorSlug || !selectedBranchSlug || !selectedDate || resolveStatus !== 'valid') {
       setSlots([]);
       setSlotEmptyReason('');
+      setSlotsError('');
       return;
     }
 
@@ -616,14 +706,23 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     setSelectedSlot(null);
     setExpandedSlotGroups({});
     setSlotEmptyReason('');
+    setSlotsError('');
 
     fetch(
       apiUrl(
         `/api/catalyst/public/flow/${hospitalSlug}/doctors/${selectedDoctorSlug}/slots?branch_slug=${selectedBranchSlug}&date=${selectedDate}`
       )
     )
-      .then((res) => res.json())
-      .then((data) => {
+      .then(async (res) => {
+        if (isCancelled) return;
+        if (!res.ok) {
+          const apiErr = await extractApiError(res, 'Unable to load available time slots.');
+          setSlots([]);
+          setSlotsError(apiErr.message);
+          setIsLoadingSlots(false);
+          return;
+        }
+        const data = await res.json();
         if (isCancelled) return;
         setSlots(data.slots || []);
         setSlotTimezone(data.branch_timezone || '');
@@ -634,6 +733,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         if (!isCancelled) {
           setSlots([]);
           setSlotEmptyReason('');
+          setSlotsError('Unable to connect to the scheduling service. Please try again.');
           setIsLoadingSlots(false);
         }
       });
@@ -641,7 +741,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, selectedDoctorSlug, selectedBranchSlug, selectedDate, resolveStatus]);
+  }, [hospitalSlug, selectedDoctorSlug, selectedBranchSlug, selectedDate, resolveStatus, retryCount]);
 
   const doctorRouteBase = `/${hospitalSlug}/${selectedDoctorSlug}${directBookMode ? '/book' : ''}`;
 
@@ -807,7 +907,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       const payload = {
         hospital_slug: hospitalSlug,
         branch_slug: selectedBranchSlug,
-        speciality_slug: selectedSpecSlug || (activeDoctor?.speciality_id ? 'general' : 'cardiology'),
+        speciality_slug: selectedSpecSlug || activeBranchSchedule?.speciality?.slug || '',
         doctor_slug: selectedDoctorSlug,
         appointment_date: effectiveDate,
         start_time: effectiveSlot.start_time,
@@ -832,9 +932,8 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         body: JSON.stringify(payload),
       });
 
-      const data = await res.json();
-
       if (res.status === 409) {
+        const data = await res.json().catch(() => ({}));
         showToast({
           type: 'error',
           title: 'Slot Unavailable',
@@ -849,16 +948,20 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
             `/api/catalyst/public/flow/${hospitalSlug}/doctors/${selectedDoctorSlug}/slots?branch_slug=${selectedBranchSlug}&date=${selectedDate}`
           )
         );
-        const freshSlots = await slotsRes.json();
-        setSlots(freshSlots.slots || []);
+        if (slotsRes.ok) {
+          const freshSlots = await slotsRes.json();
+          setSlots(freshSlots.slots || []);
+        }
         setIsLoadingSlots(false);
         setIsSubmittingBooking(false);
         return;
       }
 
       if (!res.ok) {
-        throw new Error(data.detail || 'Unable to complete appointment booking.');
+        throw await extractApiError(res, 'Unable to complete appointment booking.');
       }
+
+      const data = await res.json();
 
       setConfirmedReceipt(data);
       showToast({ type: 'success', title: 'Appointment Booked', message: 'Appointment booked successfully!' });
@@ -949,6 +1052,41 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         contactPhone={hospital?.contact_phone}
         contactEmail={hospital?.contact_email}
       />
+    );
+  }
+
+  if (resolveStatus === 'error') {
+    return (
+      <div className="min-h-screen bg-canvas flex items-center justify-center px-4 py-12 font-sans text-ink">
+        <main className="max-w-[480px] w-full">
+          <DSCard surface="white" padding="lg" className="text-center">
+            <div
+              className="w-12 h-12 bg-status-dangerBg border border-status-dangerBorder rounded-xl flex items-center justify-center mx-auto mb-4 text-status-dangerInk"
+              aria-hidden="true"
+            >
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="mb-3">
+              <DSBadge variant="danger" size="sm">Service Unavailable</DSBadge>
+            </div>
+            <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] mb-2 break-words">
+              Unable to Load Booking Page
+            </h1>
+            <p className="text-sm text-ink-muted leading-relaxed mb-5 break-words">
+              {flowError || 'The booking service is temporarily unavailable. Please try again.'}
+            </p>
+            <DSButton
+              variant="primary"
+              size="md"
+              fullWidth
+              icon={<RefreshCw className="w-4 h-4" />}
+              onClick={() => setRetryCount((c) => c + 1)}
+            >
+              Try Again
+            </DSButton>
+          </DSCard>
+        </main>
+      </div>
     );
   }
 
@@ -1300,6 +1438,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   <DSSkeletonCard key={n} lines={2} />
                 ))}
               </div>
+            ) : specialitiesError ? (
+              <DSEmptyState
+                icon={<AlertCircle className="w-8 h-8" />}
+                title="Unable to Load Specialities"
+                description={specialitiesError}
+                actionLabel="Try Again"
+                onAction={() => setRetryCount((c) => c + 1)}
+              />
             ) : specialities.length === 0 ? (
               <DSEmptyState
                 icon={<Stethoscope className="w-8 h-8" />}
@@ -1393,6 +1539,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   <DSSkeletonCard key={n} lines={3} />
                 ))}
               </div>
+            ) : doctorsError ? (
+              <DSEmptyState
+                icon={<AlertCircle className="w-7 h-7" />}
+                title="Unable to Load Doctors"
+                description={doctorsError}
+                actionLabel="Try Again"
+                onAction={() => setRetryCount((c) => c + 1)}
+              />
             ) : doctors.length === 0 ? (
               <DSEmptyState
                 icon={<User className="w-7 h-7" />}
@@ -1565,6 +1719,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
             {/* HERO DOCTOR PROFILE CARD (Doctor Profile & Slot Step) */}
             {!isDetailsStep && (isLoadingDoctorProfile && !activeDoctor ? (
               <DSSkeletonCard lines={4} />
+            ) : doctorProfileError && !activeDoctor ? (
+              <DSEmptyState
+                icon={<AlertCircle className="w-8 h-8" />}
+                title="Unable to Load Clinician Profile"
+                description={doctorProfileError}
+                actionLabel="Try Again"
+                onAction={() => setRetryCount((c) => c + 1)}
+              />
             ) : (
               <DSCard surface="white" padding="md" className="space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-5">
@@ -1936,6 +2098,27 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
                           {isLoadingSlots ? (
                             <DSSkeletonSlotGrid count={12} />
+                          ) : slotsError ? (
+                            <div className="rounded-[20px] bg-status-dangerBg border border-status-dangerBorder px-4 py-4 text-center max-w-md mx-auto space-y-2.5">
+                              <div className="w-8 h-8 rounded-full bg-white border border-status-dangerBorder text-status-dangerInk flex items-center justify-center mx-auto">
+                                <AlertCircle className="w-4 h-4" aria-hidden="true" />
+                              </div>
+                              <p className="font-sans text-sm font-semibold text-status-dangerInk">
+                                Unable to Load Time Slots
+                              </p>
+                              <p className="text-[13px] text-status-dangerInk leading-relaxed">
+                                {slotsError}
+                              </p>
+                              <DSButton
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                icon={<RefreshCw className="w-3.5 h-3.5" />}
+                                onClick={() => setRetryCount((c) => c + 1)}
+                              >
+                                Retry
+                              </DSButton>
+                            </div>
                           ) : groupedSlots.length === 0 ? (
                             <div className="rounded-[20px] bg-white border border-ink-divider/80 px-4 py-4 text-center max-w-md mx-auto">
                               <div className="w-8 h-8 rounded-full bg-white border border-ink-divider text-ink-muted flex items-center justify-center mx-auto mb-2">

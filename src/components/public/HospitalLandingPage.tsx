@@ -1,16 +1,16 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from '../../lib/router';
-import { cantoDB, generateDoctorSlug } from '../../lib/supabaseClient';
 import { updatePageMeta } from '../../lib/seo';
 import { useToast } from '../common/Toast';
 import { 
-  Building2, MapPin, Phone, Mail, Clock, ShieldCheck, 
-  Copy, ExternalLink, Calendar, ArrowRight, UserCheck, Stethoscope, ChevronRight,
-  Filter, Heart
+  Building2, MapPin, Phone, Mail, Clock, 
+  Copy, ExternalLink, Calendar, ArrowRight, Stethoscope, ChevronRight,
+  Filter, Heart, AlertCircle
 } from 'lucide-react';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
+import { Hospital, Branch, Doctor } from '../../types/database';
 
 interface HospitalLandingPageProps {
   slug: string;
@@ -20,44 +20,76 @@ export const HospitalLandingPage: React.FC<HospitalLandingPageProps> = ({ slug }
   const { navigate } = useRouter();
   const { showToast } = useToast();
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const [hospital, setHospital] = useState<Hospital | null>(null);
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [doctorsList, setDoctorsList] = useState<
+    { doctor: Doctor; fee: number; booking_url: string; branchNames: string[] }[]
+  >([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [catalystSpecialities, setCatalystSpecialities] = useState<any[]>([]);
   const [selectedSpecialitySlug, setSelectedSpecialitySlug] = useState<string>('all');
-  const [isLoadingSpecialities, setIsLoadingSpecialities] = useState(false);
 
-  // Load hospital directly from Canto database engine
-  const hospital = useMemo(() => {
-    return cantoDB.getHospitalBySlug(slug) || cantoDB.getHospitals()[0];
-  }, [slug]);
-
-  // Load hospital branches
-  const branches = useMemo(() => {
-    if (!hospital) return [];
-    const bList = cantoDB.getBranches().filter(b => b.hospital_id === hospital.id);
-    if (bList.length > 0) return bList;
-    // Fallback if initial hospital
-    return cantoDB.getBranches();
-  }, [hospital]);
-
-  // Load hospital doctors with hospital-specific fees and booking URLs
-  const doctorsList = useMemo(() => {
-    if (!hospital) return [];
-    return cantoDB.getHospitalDoctors(hospital.id);
-  }, [hospital]);
-
-  // Fetch active specialities with eligible doctor assignments from Catalyst backend
   useEffect(() => {
-    if (slug) {
-      setIsLoadingSpecialities(true);
-      fetch(apiUrl(`/api/catalyst/public/hospitals/${slug}/specialities`))
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data && data.success && Array.isArray(data.specialities)) {
-            setCatalystSpecialities(data.specialities);
-          }
-        })
-        .catch(() => {})
-        .finally(() => setIsLoadingSpecialities(false));
+    if (!slug) {
+      setIsLoading(false);
+      return;
     }
+    let cancelled = false;
+    setIsLoading(true);
+    setLoadError('');
+
+    Promise.all([
+      fetch(apiUrl(`/api/hospitals/${encodeURIComponent(slug)}`)),
+      fetch(apiUrl(`/api/catalyst/public/hospitals/${encodeURIComponent(slug)}/specialities`)).catch(() => null),
+    ])
+      .then(async ([hospRes, specRes]) => {
+        if (cancelled) return;
+        if (hospRes.status === 404) {
+          setHospital(null);
+          setBranches([]);
+          setDoctorsList([]);
+          setIsLoading(false);
+          return;
+        }
+        if (!hospRes.ok) {
+          throw await extractApiError(hospRes, 'Unable to load hospital details.');
+        }
+        const data = await hospRes.json();
+        const hospObj = data.hospital || data;
+        const brList: Branch[] = Array.isArray(data.branches) ? data.branches : [];
+        const rawDocs: any[] = Array.isArray(data.doctors) ? data.doctors : [];
+        const mappedDocs = rawDocs.map((d: any) => ({
+          doctor: d as Doctor,
+          fee: Number(d.consultation_fee || 0),
+          booking_url: `/${hospObj.slug}/${d.doctor_slug || d.slug || d.id}`,
+          branchNames: Array.isArray(d.assignments)
+            ? d.assignments.map((a: any) => a.branch_name).filter(Boolean)
+            : brList.map((b) => b.name),
+        }));
+        setHospital(hospObj);
+        setBranches(brList);
+        setDoctorsList(mappedDocs);
+
+        if (specRes && specRes.ok) {
+          const specData = await specRes.json().catch(() => null);
+          if (specData && specData.success && Array.isArray(specData.specialities)) {
+            setCatalystSpecialities(specData.specialities);
+          }
+        }
+        setIsLoading(false);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setLoadError(err?.message || 'Unable to load hospital details.');
+          setHospital(null);
+          setIsLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
 
   // Filter doctors based on selected speciality
@@ -96,7 +128,8 @@ export const HospitalLandingPage: React.FC<HospitalLandingPageProps> = ({ slug }
   }, [hospital]);
 
   const handleCopyHospitalUrl = () => {
-    const fullUrl = `${window.location.origin}/hospital/${hospital.slug}`;
+    if (!hospital) return;
+    const fullUrl = `${window.location.origin}/${hospital.slug}`;
     navigator.clipboard.writeText(fullUrl);
     setCopiedUrl(true);
     showToast({
@@ -116,6 +149,26 @@ export const HospitalLandingPage: React.FC<HospitalLandingPageProps> = ({ slug }
       message: `${fullUrl} copied to clipboard.`
     });
   };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center py-20 px-4 text-sm text-ink-muted">
+        Loading hospital details...
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="min-h-screen bg-white flex items-center justify-center py-20 px-4">
+        <div className="max-w-md w-full text-center space-y-4">
+          <AlertCircle className="w-12 h-12 text-status-dangerInk mx-auto" />
+          <h1 className="text-2xl font-bold text-ink">Unable to Load Hospital</h1>
+          <p className="text-sm text-status-dangerInk">{loadError}</p>
+        </div>
+      </div>
+    );
+  }
 
   if (!hospital) {
     return (

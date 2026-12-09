@@ -10,7 +10,7 @@ import {
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
 import { HospitalAdminSession, HospitalInviteDetails } from '../../types/database';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DSButton, DSInput, DSCard } from '../design-system';
 
 export const HospitalAdminSetupPassword: React.FC = () => {
@@ -41,11 +41,10 @@ export const HospitalAdminSetupPassword: React.FC = () => {
     const verifyToken = async () => {
       try {
         const res = await fetch(apiUrl(`/api/catalyst/hospital-admin/invite/${encodeURIComponent(token)}`));
-        const data = await res.json();
-
         if (!res.ok) {
-          throw new Error(data.detail || 'Invitation token is invalid, expired, or already used.');
+          throw await extractApiError(res, 'Invitation token is invalid, expired, or already used.');
         }
+        const data = await res.json();
 
         setInviteDetails(data);
       } catch (err: any) {
@@ -92,11 +91,11 @@ export const HospitalAdminSetupPassword: React.FC = () => {
         }),
       });
 
-      const data = await res.json();
-
       if (!res.ok) {
-        throw new Error(data.detail || 'Account activation failed.');
+        throw await extractApiError(res, 'Account activation failed.');
       }
+
+      const data = await res.json();
 
       const sessionData: HospitalAdminSession = {
         token: data.token,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Eye, EyeOff, AlertCircle, Mail, Lock } from 'lucide-react';
 import { useRouter } from '../../lib/router';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DSButton, DSInput, DSCard } from '../design-system';
 
 interface DeveloperSignInProps {
@@ -95,13 +95,20 @@ export const DeveloperSignIn: React.FC<DeveloperSignInProps> = ({
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok || !data.success || !data.user) {
+      if (!response.ok) {
+        const apiErr = await extractApiError(response, 'Incorrect credentials. Please try again.');
         setPassword('');
         passwordInputRef.current?.focus();
-        const detailMsg = data.detail || 'Incorrect credentials. Please try again.';
-        setErrorMessage(detailMsg);
+        setErrorMessage(apiErr.message);
+        return;
+      }
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!data.success || !data.user) {
+        setPassword('');
+        passwordInputRef.current?.focus();
+        setErrorMessage(data.detail || 'Incorrect credentials. Please try again.');
         return;
       }
 

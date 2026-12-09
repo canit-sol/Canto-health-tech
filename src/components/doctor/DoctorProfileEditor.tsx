@@ -9,7 +9,7 @@ import {
   Layers, CalendarCheck, ArrowLeft, Globe, Share2, 
   AlertTriangle, Save, Upload, Info
 } from 'lucide-react';
-import { apiUrl } from '../../lib/apiConfig';
+import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
 import { Modal } from '../common/Modal';
 import { ImageFileUpload } from '../common/ImageFileUpload';
@@ -224,7 +224,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
       const res = await fetch(apiUrl(`/api/catalyst/doctor-editor/${doctorId}`), { headers });
       if (!res.ok) {
-        throw new Error(`Failed to load doctor profile (HTTP ${res.status})`);
+        throw await extractApiError(res, `Failed to load doctor profile (HTTP ${res.status})`);
       }
       const data = await res.json();
 
