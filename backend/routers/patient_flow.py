@@ -638,29 +638,42 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
     if not s:
         raise HTTPException(status_code=404, detail="Speciality not found")
 
+    batch = catalyst_store.fetch_parallel(
+        [
+            "branch_departments",
+            "doctors",
+            "users",
+            "hospital_doctor_slugs",
+            "doctor_specialities",
+            "doctor_assignments",
+            "schedule_rules",
+            "schedule_exceptions",
+            "appointments",
+        ]
+    )
     branch_bd_ids = {
         bd["id"]
-        for bd in catalyst_store.select("branch_departments", where={"branch_id": b["id"]})
-        if bd.get("id")
+        for bd in batch["branch_departments"]
+        if bd.get("id") and bd.get("branch_id") == b["id"]
     }
-    doctors_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
-    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
+    doctors_by_id = {d["id"]: d for d in batch["doctors"] if d.get("id")}
+    users_by_id = {u["id"]: u for u in batch["users"] if u.get("id")}
     hds_by_doc = {
         row["doctor_id"]: row
-        for row in catalyst_store.select("hospital_doctor_slugs", where={"hospital_id": h["id"]})
-        if row.get("doctor_id")
+        for row in batch["hospital_doctor_slugs"]
+        if row.get("doctor_id") and row.get("hospital_id") == h["id"]
     }
     docs_with_spec = {
         ds["doctor_id"]
-        for ds in catalyst_store.select(
-            "doctor_specialities",
-            where={"speciality_id": s["id"], "is_active": True},
-        )
-        if ds.get("doctor_id") and ds.get("hospital_id") in (h["id"], None, "")
+        for ds in batch["doctor_specialities"]
+        if ds.get("doctor_id")
+        and ds.get("speciality_id") == s["id"]
+        and ds.get("is_active")
+        and ds.get("hospital_id") in (h["id"], None, "")
     }
 
     matched_rows: List[Dict[str, Any]] = []
-    for da in catalyst_store.select("doctor_assignments", where={"is_active": True}):
+    for da in [x for x in batch["doctor_assignments"] if x.get("is_active")]:
         if da.get("branch_department_id") not in branch_bd_ids and da.get("branch_id") != b["id"]:
             continue
         doc_id = da.get("doctor_id")
@@ -692,10 +705,10 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
 
     matched_rows.sort(key=lambda r: (r["first_name"] or "").lower())
 
-    # Preload schedule data once for this request so slot lookup stays fast & live
-    all_active_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
-    all_exceptions = catalyst_store.list_all("schedule_exceptions")
-    all_appts = catalyst_store.list_all("appointments")
+    # Preload schedule data once from parallel batch so slot lookup stays fast & live
+    all_active_rules = [r for r in batch["schedule_rules"] if r.get("is_active")]
+    all_exceptions = batch["schedule_exceptions"]
+    all_appts = batch["appointments"]
 
     addr_line1 = _branch_address_line1(b)
     branch_address = ", ".join(

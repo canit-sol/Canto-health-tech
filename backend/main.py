@@ -6,13 +6,14 @@ Zero SQLite, zero local database files, zero local upload directories, zero sile
 
 import os
 import sys
+import threading
 from pathlib import Path
 
 # Ensure vendored dependencies (for AppSail Linux runtime) are loaded before third-party packages
 _curr_dir = Path(__file__).resolve().parent
 _vendor_dir = _curr_dir / "vendor"
 if _vendor_dir.is_dir():
-    if sys.platform.startswith("linux") or os.environ.get("USE_VENDOR_FIRST", "").lower() == "true":
+    if sys.platform.startswith("linux") or (os.environ.get("CANTO_USE_VENDOR_FIRST") or os.environ.get("USE_VENDOR_FIRST", "")).lower() == "true":
         if str(_vendor_dir) not in sys.path:
             sys.path.insert(0, str(_vendor_dir))
     else:
@@ -42,8 +43,15 @@ from config import (
     CORS_ORIGINS,
     CORS_ORIGIN_REGEX,
     CATALYST_CRON_SECRET,
+    collect_startup_problems,
 )
-from catalyst_store import CatalystDuplicateError, CatalystUnavailableError, catalyst_store
+from catalyst_store import (
+    CatalystDuplicateError,
+    CatalystUnavailableError,
+    catalyst_store,
+    reset_appsail_request_context,
+    set_appsail_request_context,
+)
 from routers import (
     auth,
     hospitals,
@@ -61,18 +69,42 @@ from routers import (
 )
 
 
+STARTUP_PROBLEMS: list = []
+
+
+def _startup_log(message: str) -> None:
+    print(f"[CANTO STARTUP] {message}", file=sys.stderr, flush=True)
+
+
+def _background_catalyst_ping() -> None:
+    """Non-blocking connectivity probe; never delays the HTTP port from opening."""
+    try:
+        info = catalyst_store.health_ping()
+        _startup_log(
+            f"Connected to {info['provider']} ({info['environment']}), "
+            f"public bucket='{STRATUS_MEDIA_BUCKET}', roles={info['roles_count']}."
+        )
+    except Exception as exc:  # noqa: BLE001 - startup probe must never crash the server
+        _startup_log(
+            f"Catalyst connectivity probe skipped/failed (normal inside AppSail before the first request, "
+            f"which carries runtime credentials): {exc}"
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Verify Catalyst connectivity on startup (fail clearly if misconfigured; never fall back to local DB)
     if not IS_TEST_MODE:
-        try:
-            info = catalyst_store.health_ping()
-            print(
-                f"[CATALYST] Connected to {info['provider']} ({info['environment']}), "
-                f"Stratus bucket='{STRATUS_MEDIA_BUCKET}', roles={info['roles_count']}."
-            )
-        except CatalystUnavailableError as exc:
-            print(f"[CATALYST WARNING] Startup connectivity check failed: {exc}")
+        problems = collect_startup_problems()
+        STARTUP_PROBLEMS[:] = problems
+        _startup_log(f"environment={ENVIRONMENT} production={IS_PRODUCTION} port={PORT}")
+        for problem in problems:
+            _startup_log(f"CONFIG ERROR: {problem}")
+        if problems and IS_PRODUCTION:
+            # Production never runs with a missing/weak/test master key.
+            raise RuntimeError("Production startup refused: " + " | ".join(problems))
+        if problems:
+            _startup_log("Running in DEGRADED mode (non-production): login and session issuing will fail until fixed.")
+        threading.Thread(target=_background_catalyst_ping, daemon=True).start()
     yield
 
 
@@ -85,6 +117,21 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def appsail_request_context_middleware(request: Request, call_next):
+    ctx_token = set_appsail_request_context(dict(request.headers))
+    if not IS_TEST_MODE:
+        try:
+            from zcatalyst_sdk._util import parse_headers_from_request
+            parse_headers_from_request(request)
+        except Exception:
+            pass
+    try:
+        return await call_next(request)
+    finally:
+        reset_appsail_request_context(ctx_token)
 
 
 @app.exception_handler(CatalystUnavailableError)
@@ -140,12 +187,16 @@ app.include_router(uploads.router)
 @app.get("/api/health")
 def public_health_check():
     """Minimal public health check endpoint for AppSail container health checks."""
-    return {
-        "status": "healthy",
+    payload = {
+        "status": "degraded" if STARTUP_PROBLEMS else "healthy",
         "service": "canto-backend",
         "storage": "zoho_catalyst",
         "version": "2.0.0",
+        "config_ok": not STARTUP_PROBLEMS,
     }
+    if STARTUP_PROBLEMS and not IS_PRODUCTION:
+        payload["config_problems"] = STARTUP_PROBLEMS  # names/messages only, never values
+    return payload
 
 
 @app.get("/api/health/ready")
@@ -177,6 +228,11 @@ def restricted_readiness_check(
 
 
 if __name__ == "__main__":
-    listen_port = int(os.environ.get("X_ZOHO_CATALYST_LISTEN_PORT", os.environ.get("PORT", PORT)))
+    listen_port = int(
+        os.environ.get("X_ZOHO_CATALYST_LISTEN_PORT")
+        or os.environ.get("CANTO_PORT")
+        or os.environ.get("PORT")
+        or PORT
+    )
     print(f"[SERVER] Starting CANTO Health Flow on {HOST}:{listen_port} (Zoho Catalyst Backend)...")
     uvicorn.run(app, host=HOST, port=listen_port, reload=False)

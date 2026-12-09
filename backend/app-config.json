@@ -1,13 +1,7 @@
 {
   "command": "python3 -u main.py",
-  "stack": "python3.11",
+  "stack": "python_3_11",
   "buildPath": ".",
-  "env_variables": {
-    "PORT": "8000",
-    "USE_LIVE_CATALYST_DATASTORE": "true",
-    "CATALYST_ENVIRONMENT": "Development",
-    "X_ZOHO_CATALYST_CONSOLE_URL": "https://api.catalyst.zoho.in"
-  },
   "memory": 512,
   "health_check": {
     "path": "/api/health",

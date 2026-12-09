@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from catalyst_store import CatalystUnavailableError, catalyst_store
+from catalyst_store import CatalystUnavailableError, catalyst_store, get_appsail_request_context
 from config import (
     CATALYST_ACCOUNTS_URL,
     CATALYST_CONSOLE_URL,
@@ -28,6 +28,8 @@ from config import (
     ENVIRONMENT,
     IS_TEST_MODE,
     STRATUS_MEDIA_BUCKET,
+    STRATUS_PATIENT_BUCKET,
+    STRATUS_PUBLIC_BUCKET,
 )
 
 
@@ -80,18 +82,30 @@ class CatalystStratusClient:
 
     def bucket_name(self) -> str:
         return (
-            os.environ.get("STRATUS_MEDIA_BUCKET", "").strip()
+            os.environ.get("CANTO_STRATUS_PUBLIC_BUCKET", "").strip()
             or os.environ.get("STRATUS_PUBLIC_BUCKET", "").strip()
+            or os.environ.get("STRATUS_MEDIA_BUCKET", "").strip()
+            or STRATUS_PUBLIC_BUCKET
             or STRATUS_MEDIA_BUCKET
         )
 
+    def patient_bucket_name(self) -> str:
+        return (
+            os.environ.get("CANTO_STRATUS_PATIENT_BUCKET", "").strip()
+            or os.environ.get("STRATUS_PATIENT_BUCKET", "").strip()
+            or STRATUS_PATIENT_BUCKET
+        )
+
     def _get_live_bucket(self, bucket: Optional[str] = None):
-        if os.environ.get("CATALYST_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true"):
+        if (
+            os.environ.get("CANTO_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+            or os.environ.get("CATALYST_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+        ):
             raise CatalystUnavailableError("Zoho Catalyst Stratus is currently unreachable (simulated outage).")
 
         bname = bucket or self.bucket_name()
         if not bname:
-            raise CatalystUnavailableError("STRATUS_MEDIA_BUCKET is not configured.")
+            raise CatalystUnavailableError("CANTO_STRATUS_PUBLIC_BUCKET is not configured.")
 
         try:
             import zcatalyst_sdk
@@ -105,6 +119,10 @@ class CatalystStratusClient:
             # 1. Request-context initialization (inside Catalyst AppSail)
             app = None
             try:
+                req_ctx = get_appsail_request_context()
+                if req_ctx and req_ctx.get("headers"):
+                    from zcatalyst_sdk._thread_util import ZCThreadUtil
+                    ZCThreadUtil().put_value("catalyst_headers", req_ctx["headers"])
                 app = zcatalyst_sdk.initialize()
             except Exception:
                 app = None
@@ -115,14 +133,19 @@ class CatalystStratusClient:
                 if self._sdk_app is not None and self._sdk_token == token:
                     app = self._sdk_app
                 else:
-                    pid = os.environ.get("CATALYST_PROJECT_ID", "").strip() or CATALYST_PROJECT_ID
+                    pid = (
+                        os.environ.get("CANTO_PROJECT_ID", "").strip()
+                        or os.environ.get("CATALYST_PROJECT_ID", "").strip()
+                        or CATALYST_PROJECT_ID
+                    )
                     org_id = (
-                        os.environ.get("CATALYST_ORG_ID", "").strip()
+                        os.environ.get("CANTO_ORG_ID", "").strip()
+                        or os.environ.get("CATALYST_ORG_ID", "").strip()
                         or os.environ.get("X_ZOHO_CATALYST_ORG_ID", "").strip()
                         or CATALYST_ORG_ID
                     )
                     if not pid:
-                        raise CatalystUnavailableError("CATALYST_PROJECT_ID is required for Catalyst Stratus.")
+                        raise CatalystUnavailableError("CANTO_PROJECT_ID / CATALYST_PROJECT_ID is required for Catalyst Stratus.")
                     os.environ["X_ZOHO_CATALYST_CONSOLE_URL"] = CATALYST_CONSOLE_URL
                     os.environ["X_ZOHO_CATALYST_ACCOUNTS_URL"] = CATALYST_ACCOUNTS_URL
                     if org_id:
@@ -134,7 +157,11 @@ class CatalystStratusClient:
                             "project_id": pid,
                             "project_key": pid,
                             "project_domain": CATALYST_PROJECT_DOMAIN,
-                            "environment": os.environ.get("CATALYST_ENVIRONMENT", "").strip() or ENVIRONMENT,
+                            "environment": (
+                                os.environ.get("CANTO_ENV", "").strip()
+                                or os.environ.get("CATALYST_ENVIRONMENT", "").strip()
+                                or ENVIRONMENT
+                            ),
                         },
                     )
                     self._sdk_app = app

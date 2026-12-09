@@ -64,7 +64,7 @@ def validate_password_strength(password: str, email: Optional[str] = None) -> No
 
 
 def get_client_ip(request: Request) -> str:
-    trust_proxy = os.environ.get("TRUST_PROXY_HEADERS", "true").lower() in ("true", "1", "yes")
+    trust_proxy = (os.environ.get("CANTO_TRUST_PROXY_HEADERS") or os.environ.get("TRUST_PROXY_HEADERS", "true")).lower() in ("true", "1", "yes")
     if trust_proxy:
         forwarded_for = request.headers.get("x-forwarded-for")
         if forwarded_for:

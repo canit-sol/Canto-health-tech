@@ -13,11 +13,12 @@ from catalyst_schema import TABLES_TOPOLOGICAL_ORDER, CATALYST_TABLE_SCHEMAS
 
 # Enforce official India Data Centre URL defaults before importing zcatalyst_sdk.
 # Project ID and Org ID are supplied dynamically via environment variables (AppSail / .env).
-os.environ.setdefault("X_ZOHO_CATALYST_CONSOLE_URL", "https://api.catalyst.zoho.in")
-os.environ.setdefault("X_ZOHO_CATALYST_ACCOUNTS_URL", "https://accounts.zoho.in")
-os.environ.setdefault("CATALYST_ENVIRONMENT", "Development")
-if os.environ.get("CATALYST_ORG_ID") and not os.environ.get("X_ZOHO_CATALYST_ORG_ID"):
-    os.environ["X_ZOHO_CATALYST_ORG_ID"] = os.environ["CATALYST_ORG_ID"]
+os.environ.setdefault("X_ZOHO_CATALYST_CONSOLE_URL", os.environ.get("CANTO_ZOHO_CONSOLE_URL") or "https://api.catalyst.zoho.in")
+os.environ.setdefault("X_ZOHO_CATALYST_ACCOUNTS_URL", os.environ.get("CANTO_ZOHO_ACCOUNTS_URL") or "https://accounts.zoho.in")
+os.environ.setdefault("CATALYST_ENVIRONMENT", os.environ.get("CANTO_ENV") or "Development")
+_init_org = os.environ.get("CANTO_ORG_ID") or os.environ.get("CATALYST_ORG_ID")
+if _init_org and not os.environ.get("X_ZOHO_CATALYST_ORG_ID"):
+    os.environ["X_ZOHO_CATALYST_ORG_ID"] = _init_org
 
 # Try importing official Catalyst SDK if running in live Catalyst environment
 try:
@@ -286,9 +287,14 @@ class CatalystClient:
             )
 
         if self.is_live:
-            os.environ.setdefault("X_ZOHO_CATALYST_CONSOLE_URL", "https://api.catalyst.zoho.in")
-            os.environ.setdefault("X_ZOHO_CATALYST_ACCOUNTS_URL", "https://accounts.zoho.in")
-            effective_org = os.environ.get("CATALYST_ORG_ID") or os.environ.get("X_ZOHO_CATALYST_ORG_ID") or CATALYST_ORG_ID
+            os.environ.setdefault("X_ZOHO_CATALYST_CONSOLE_URL", os.environ.get("CANTO_ZOHO_CONSOLE_URL") or "https://api.catalyst.zoho.in")
+            os.environ.setdefault("X_ZOHO_CATALYST_ACCOUNTS_URL", os.environ.get("CANTO_ZOHO_ACCOUNTS_URL") or "https://accounts.zoho.in")
+            effective_org = (
+                os.environ.get("CANTO_ORG_ID")
+                or os.environ.get("CATALYST_ORG_ID")
+                or os.environ.get("X_ZOHO_CATALYST_ORG_ID")
+                or CATALYST_ORG_ID
+            )
             if effective_org:
                 os.environ["X_ZOHO_CATALYST_ORG_ID"] = effective_org
 
@@ -300,14 +306,26 @@ class CatalystClient:
                 init_err = e
 
             if not self._app:
-                project_id = (os.environ.get("CATALYST_PROJECT_ID", "").strip() or CATALYST_PROJECT_ID).strip()
+                project_id = (
+                    os.environ.get("CANTO_PROJECT_ID", "").strip()
+                    or os.environ.get("CATALYST_PROJECT_ID", "").strip()
+                    or CATALYST_PROJECT_ID
+                ).strip()
                 if project_id:
                     try:
                         options = {
                             "project_id": project_id,
                             "project_key": project_id,
-                            "project_domain": os.environ.get("CATALYST_PROJECT_DOMAIN", CATALYST_PROJECT_DOMAIN),
-                            "environment": os.environ.get("CATALYST_ENVIRONMENT") or ENVIRONMENT,
+                            "project_domain": (
+                                os.environ.get("CANTO_PROJECT_DOMAIN", "").strip()
+                                or os.environ.get("CATALYST_PROJECT_DOMAIN", "").strip()
+                                or CATALYST_PROJECT_DOMAIN
+                            ),
+                            "environment": (
+                                os.environ.get("CANTO_ENV", "").strip()
+                                or os.environ.get("CATALYST_ENVIRONMENT", "").strip()
+                                or ENVIRONMENT
+                            ),
                         }
                         from catalyst_store import catalyst_store
                         access_token = catalyst_store._live.get_access_token()

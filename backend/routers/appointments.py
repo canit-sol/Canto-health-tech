@@ -550,18 +550,29 @@ def list_appointments(
     if not appts:
         return []
 
-    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
-    doctors_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
-    hospitals_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals") if h.get("id")}
-    branches_by_id = {b["id"]: b for b in catalyst_store.list_all("branches") if b.get("id")}
-    da_by_id = {da["id"]: da for da in catalyst_store.list_all("doctor_assignments") if da.get("id")}
+    batch = catalyst_store.fetch_parallel(
+        [
+            "users",
+            "doctors",
+            "hospitals",
+            "branches",
+            "doctor_assignments",
+            "hospital_specialities",
+            "specialities",
+        ]
+    )
+    users_by_id = {u["id"]: u for u in batch["users"] if u.get("id")}
+    doctors_by_id = {d["id"]: d for d in batch["doctors"] if d.get("id")}
+    hospitals_by_id = {h["id"]: h for h in batch["hospitals"] if h.get("id")}
+    branches_by_id = {b["id"]: b for b in batch["branches"] if b.get("id")}
+    da_by_id = {da["id"]: da for da in batch["doctor_assignments"] if da.get("id")}
     # Join hospital_specialities WITHOUT filtering is_active so renames propagate & deactivated stay visible
     hs_by_key = {
         (hs.get("hospital_id"), hs.get("speciality_id")): hs
-        for hs in catalyst_store.list_all("hospital_specialities")
+        for hs in batch["hospital_specialities"]
         if hs.get("hospital_id") and hs.get("speciality_id")
     }
-    spec_by_id = {sp["id"]: sp for sp in catalyst_store.list_all("specialities") if sp.get("id")}
+    spec_by_id = {sp["id"]: sp for sp in batch["specialities"] if sp.get("id")}
 
     filtered: List[Dict[str, Any]] = []
     for a in appts:

@@ -372,6 +372,7 @@ class TestCatalystFullMigration(unittest.TestCase):
         self.assertEqual(r_img.status_code, 200, r_img.text)
         body = r_img.json()
         self.assertEqual(body["storage_provider"], "zoho_catalyst_stratus")
+        self.assertEqual(body["bucket"], "canto-public-dev")
         self.assertTrue(body["storage_key"].startswith("hospitals/img-"))
 
         # Verify metadata recorded in Catalyst Data Store `media_files`
@@ -397,6 +398,7 @@ class TestCatalystFullMigration(unittest.TestCase):
             },
         )
         self.assertEqual(r_doc.status_code, 200, r_doc.text)
+        self.assertEqual(r_doc.json()["bucket"], "canto-patient-dev")
         self.assertTrue(r_doc.json()["storage_key"].startswith("patients/pat-001/"))
         self.assertIsNotNone(catalyst_store.find_one("patient_documents", id=r_doc.json()["document_id"]))
 
@@ -432,6 +434,130 @@ class TestCatalystFullMigration(unittest.TestCase):
                 2,
                 f"Table '{t}' has {len(uniques)} unique columns ({uniques}), exceeding Catalyst's limit of 2!",
             )
+
+    def test_06_production_refuses_missing_short_or_test_master_key(self):
+        """Production startup refuses missing, short, or known test/placeholder CANTO_MASTER_KEY."""
+        import config
+
+        orig_env = os.environ.get("CANTO_MASTER_KEY")
+        orig_mod = config.CANTO_MASTER_KEY
+        try:
+            # 1. Missing key
+            os.environ["CANTO_MASTER_KEY"] = ""
+            config.CANTO_MASTER_KEY = ""
+            with self.assertRaises(RuntimeError):
+                config.validate_master_key_for_startup(is_production=True)
+
+            # 2. Too short (< 32 chars in production)
+            os.environ["CANTO_MASTER_KEY"] = "short-prod-key-24-chars!"
+            with self.assertRaises(RuntimeError):
+                config.validate_master_key_for_startup(is_production=True)
+
+            # 3. Known test/placeholder keys
+            for bad_key in (
+                "canto-isolated-test-master-key-min-32-chars!",
+                "replace_with_32_byte_random_hex",
+                "my-custom-test-master-key-0123456789abcdef",
+            ):
+                os.environ["CANTO_MASTER_KEY"] = bad_key
+                with self.assertRaises(RuntimeError):
+                    config.validate_master_key_for_startup(is_production=True)
+
+            # 4. Valid 32+ char production key succeeds
+            valid_key = "prod_9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d"
+            os.environ["CANTO_MASTER_KEY"] = valid_key
+            self.assertEqual(config.validate_master_key_for_startup(is_production=True), valid_key)
+        finally:
+            if orig_env is None:
+                os.environ.pop("CANTO_MASTER_KEY", None)
+            else:
+                os.environ["CANTO_MASTER_KEY"] = orig_env
+            config.CANTO_MASTER_KEY = orig_mod
+
+    def test_07_reference_cache_and_parallel_fetch(self):
+        """Reference tables cache for short TTL, invalidate on write, and fetch_parallel returns all tables."""
+        catalyst_store.invalidate_ref_cache()
+        roles_first = catalyst_store.list_all("roles")
+        self.assertGreaterEqual(len(roles_first), 1)
+        self.assertIn("roles", catalyst_store._ref_cache)
+
+        # Mutating returned dict does not corrupt cached copy
+        roles_first[0]["code"] = "MUTATED"
+        roles_second = catalyst_store.list_all("roles")
+        self.assertNotEqual(roles_second[0].get("code"), "MUTATED")
+
+        # Writing to a cached reference table invalidates its cache entry
+        catalyst_store.insert(
+            "specialities",
+            {"id": "spec-cache-test", "name": "Cache Test Spec", "slug": "cache-test-spec", "is_active": True},
+        )
+        self.assertNotIn("specialities", catalyst_store._ref_cache)
+        specs = catalyst_store.list_all("specialities")
+        self.assertTrue(any(s["id"] == "spec-cache-test" for s in specs))
+        self.assertIn("specialities", catalyst_store._ref_cache)
+
+        # fetch_parallel retrieves multiple tables in one call
+        batch = catalyst_store.fetch_parallel(["roles", "specialities", "hospitals"])
+        self.assertEqual(set(batch.keys()), {"roles", "specialities", "hospitals"})
+        self.assertGreaterEqual(len(batch["roles"]), 1)
+
+    def test_08_canto_prefixed_env_vars_and_catalyst_options_fallback(self):
+        """CANTO_* env vars take precedence over legacy names, and CATALYST_OPTIONS is parsed."""
+        import config
+        from catalyst_stratus import catalyst_stratus
+
+        orig_pub = os.environ.get("CANTO_STRATUS_PUBLIC_BUCKET")
+        orig_pat = os.environ.get("CANTO_STRATUS_PATIENT_BUCKET")
+        orig_opts = os.environ.get("CATALYST_OPTIONS")
+        try:
+            os.environ["CANTO_STRATUS_PUBLIC_BUCKET"] = "canto-public-override"
+            os.environ["CANTO_STRATUS_PATIENT_BUCKET"] = "canto-patient-override"
+            self.assertEqual(catalyst_stratus.bucket_name(), "canto-public-override")
+            self.assertEqual(catalyst_stratus.patient_bucket_name(), "canto-patient-override")
+
+            os.environ["CATALYST_OPTIONS"] = (
+                '{"project_id":"10290800000021001","project_domain":"api.catalyst.zoho.in","environment":"Development"}'
+            )
+            pid, pdom, env = config._read_catalyst_options_from_env()
+            self.assertEqual(pid, "10290800000021001")
+            self.assertEqual(pdom, "api.catalyst.zoho.in")
+            self.assertEqual(env, "Development")
+        finally:
+            if orig_pub is None:
+                os.environ.pop("CANTO_STRATUS_PUBLIC_BUCKET", None)
+            else:
+                os.environ["CANTO_STRATUS_PUBLIC_BUCKET"] = orig_pub
+            if orig_pat is None:
+                os.environ.pop("CANTO_STRATUS_PATIENT_BUCKET", None)
+            else:
+                os.environ["CANTO_STRATUS_PATIENT_BUCKET"] = orig_pat
+            if orig_opts is None:
+                os.environ.pop("CATALYST_OPTIONS", None)
+            else:
+                os.environ["CATALYST_OPTIONS"] = orig_opts
+
+    def test_09_appsail_runtime_gateway_headers_authenticate_without_refresh_token(self):
+        """Inside AppSail, gateway-injected X-ZC-Admin-Cred-Token authenticates without a refresh token."""
+        from catalyst_store import reset_appsail_request_context, set_appsail_request_context
+
+        tok = set_appsail_request_context(
+            {
+                "X-ZC-Admin-Cred-Token": "runtime_injected_gateway_token_abc123",
+                "X-ZC-ProjectId": "10290800000021001",
+                "X-ZC-Environment": "Development",
+            }
+        )
+        try:
+            self.assertEqual(
+                catalyst_store._live.get_access_token(),
+                "runtime_injected_gateway_token_abc123",
+            )
+            self.assertEqual(catalyst_store._live._project_id(), "10290800000021001")
+            self.assertEqual(catalyst_store._live._env_name(), "Development")
+        finally:
+            reset_appsail_request_context(tok)
+
+
 
 
 if __name__ == "__main__":

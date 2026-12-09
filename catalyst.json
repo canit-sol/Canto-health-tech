@@ -5,7 +5,7 @@
   "appsail": [
     {
       "name": "canto-backend",
-      "source": "backend"
+      "source": "build/appsail"
     }
   ]
 }

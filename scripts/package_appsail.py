@@ -45,6 +45,12 @@ EXCLUDED_PATTERNS = {
     "verify_phase2.py",
     ".pytest_cache",
     ".DS_Store",
+    # Never package local data, uploads, backups, dev scripts, migrations or tests
+    "backups",
+    "uploads",
+    "tests",
+    "scripts",
+    "migrations",
     "vendor"  # Don't walk local backend/vendor if present; we package VENDOR_CACHE_DIR
 }
 

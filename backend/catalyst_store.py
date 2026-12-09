@@ -13,6 +13,7 @@ Guarantees:
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -527,6 +529,39 @@ class InMemoryCatalystTransport:
 # ---------------------------------------------------------------------------
 # Live Zoho Catalyst Data Store REST Transport (Development & Production)
 # ---------------------------------------------------------------------------
+# Per-request AppSail runtime credential context (injected by Catalyst gateway headers)
+_APPSAIL_REQUEST_CTX: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar(
+    "canto_appsail_request_ctx",
+    default=None,
+)
+
+
+def set_appsail_request_context(headers: Dict[str, str]):
+    """Capture Catalyst AppSail gateway-injected request credentials for the current request."""
+    lowered = {str(k).lower(): v for k, v in (headers or {}).items()}
+    admin_tok = (lowered.get("x-zc-admin-cred-token") or "").strip()
+    if not admin_tok:
+        return None
+    ctx_data = {
+        "token": admin_tok,
+        "cred_type": (lowered.get("x-zc-admin-cred-type") or "token").strip(),
+        "project_id": (lowered.get("x-zc-projectid") or "").strip(),
+        "project_domain": (lowered.get("x-zc-project-domain") or "").strip(),
+        "environment": (lowered.get("x-zc-environment") or "").strip(),
+        "headers": dict(headers),
+    }
+    return _APPSAIL_REQUEST_CTX.set(ctx_data)
+
+
+def reset_appsail_request_context(token) -> None:
+    if token is not None:
+        _APPSAIL_REQUEST_CTX.reset(token)
+
+
+def get_appsail_request_context() -> Optional[Dict[str, Any]]:
+    return _APPSAIL_REQUEST_CTX.get()
+
+
 class LiveCatalystTransport:
     """
     Direct Zoho Catalyst Data Store REST v1 client with automatic OAuth token management,
@@ -541,30 +576,55 @@ class LiveCatalystTransport:
         self._session = requests.Session()
 
     def _project_id(self) -> str:
-        pid = os.environ.get("CATALYST_PROJECT_ID", "").strip() or CATALYST_PROJECT_ID
+        req_ctx = get_appsail_request_context() or {}
+        pid = (
+            req_ctx.get("project_id")
+            or os.environ.get("CANTO_PROJECT_ID", "").strip()
+            or os.environ.get("CATALYST_PROJECT_ID", "").strip()
+            or CATALYST_PROJECT_ID
+        )
         if not pid:
             raise CatalystUnavailableError(
-                "Zoho Catalyst is not configured: CATALYST_PROJECT_ID is missing."
+                "Zoho Catalyst is not configured: CANTO_PROJECT_ID / CATALYST_PROJECT_ID is missing."
             )
         return pid
 
     def _org_id(self) -> str:
         return (
-            os.environ.get("CATALYST_ORG_ID", "").strip()
+            os.environ.get("CANTO_ORG_ID", "").strip()
+            or os.environ.get("CATALYST_ORG_ID", "").strip()
             or os.environ.get("X_ZOHO_CATALYST_ORG_ID", "").strip()
             or CATALYST_ORG_ID
         )
 
     def _env_name(self) -> str:
-        return os.environ.get("CATALYST_ENVIRONMENT", "").strip() or ENVIRONMENT
+        req_ctx = get_appsail_request_context() or {}
+        return (
+            req_ctx.get("environment")
+            or os.environ.get("CANTO_ENV", "").strip()
+            or os.environ.get("CATALYST_ENVIRONMENT", "").strip()
+            or ENVIRONMENT
+        )
 
     def _console_url(self) -> str:
-        return (os.environ.get("X_ZOHO_CATALYST_CONSOLE_URL", "").strip() or CATALYST_CONSOLE_URL).rstrip("/")
+        return (
+            os.environ.get("CANTO_ZOHO_CONSOLE_URL", "").strip()
+            or os.environ.get("X_ZOHO_CATALYST_CONSOLE_URL", "").strip()
+            or CATALYST_CONSOLE_URL
+        ).rstrip("/")
 
     def get_access_token(self, force_refresh: bool = False) -> str:
         # Allow explicit outage simulation in tests/verification via env flag
-        if os.environ.get("CATALYST_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true"):
+        if (
+            os.environ.get("CANTO_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+            or os.environ.get("CATALYST_SIMULATE_OUTAGE", "").strip().lower() in ("1", "true")
+        ):
             raise CatalystUnavailableError("Zoho Catalyst Data Store is currently unreachable (simulated outage).")
+
+        # 0. AppSail runtime-injected gateway credential (no Self Client refresh token needed inside AppSail)
+        req_ctx = get_appsail_request_context()
+        if req_ctx and req_ctx.get("token") and not force_refresh:
+            return req_ctx["token"]
 
         with self._lock:
             now = time.time()
@@ -572,16 +632,31 @@ class LiveCatalystTransport:
                 return self._token
 
             # 1. Explicit env token (if not force-refreshing)
-            env_tok = os.environ.get("CATALYST_ACCESS_TOKEN", "").strip()
+            env_tok = (
+                os.environ.get("CANTO_ZOHO_ACCESS_TOKEN", "").strip()
+                or os.environ.get("CATALYST_ACCESS_TOKEN", "").strip()
+            )
             if env_tok and not force_refresh:
                 self._token = env_tok
                 self._token_fetched_at = now
                 return self._token
 
             # 2. OAuth Refresh Token flow (AppSail / headless production credentials)
-            client_id = os.environ.get("CATALYST_CLIENT_ID", "").strip() or CATALYST_CLIENT_ID
-            client_secret = os.environ.get("CATALYST_CLIENT_SECRET", "").strip() or CATALYST_CLIENT_SECRET
-            refresh_token = os.environ.get("CATALYST_REFRESH_TOKEN", "").strip() or CATALYST_REFRESH_TOKEN
+            client_id = (
+                os.environ.get("CANTO_ZOHO_CLIENT_ID", "").strip()
+                or os.environ.get("CATALYST_CLIENT_ID", "").strip()
+                or CATALYST_CLIENT_ID
+            )
+            client_secret = (
+                os.environ.get("CANTO_ZOHO_CLIENT_SECRET", "").strip()
+                or os.environ.get("CATALYST_CLIENT_SECRET", "").strip()
+                or CATALYST_CLIENT_SECRET
+            )
+            refresh_token = (
+                os.environ.get("CANTO_ZOHO_REFRESH_TOKEN", "").strip()
+                or os.environ.get("CATALYST_REFRESH_TOKEN", "").strip()
+                or CATALYST_REFRESH_TOKEN
+            )
             if client_id and client_secret and refresh_token:
                 try:
                     resp = self._session.post(
@@ -804,9 +879,14 @@ class CatalystStore:
     Unified Data Store repository used by ALL FastAPI routers and services.
     """
 
+    REF_CACHE_TABLES = frozenset({"roles", "specialities", "reserved_slugs"})
+    REF_CACHE_TTL_SECONDS = 60.0
+
     def __init__(self):
         self._live = LiveCatalystTransport()
         self._mem = InMemoryCatalystTransport()
+        self._cache_lock = threading.Lock()
+        self._ref_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 
     @property
     def is_test_mode(self) -> bool:
@@ -818,18 +898,50 @@ class CatalystStore:
             raise CatalystUnavailableError("Zoho Catalyst Data Store is currently unreachable (simulated outage).")
         return self._mem if self.is_test_mode else self._live
 
+    def invalidate_ref_cache(self, table_name: Optional[str] = None):
+        with self._cache_lock:
+            if table_name is None:
+                self._ref_cache.clear()
+            else:
+                self._ref_cache.pop(self._canon_table(table_name), None)
+
     def reset_test_store(self):
         if not self.is_test_mode:
             raise RuntimeError("Refusing to reset store outside CANTO_TEST_MODE=1.")
         self._mem.reset()
+        self.invalidate_ref_cache()
 
     def _canon_table(self, table_name: str) -> str:
         return TABLE_ALIASES.get(table_name, table_name)
 
     def list_all(self, table_name: str) -> List[Dict[str, Any]]:
         t = self._canon_table(table_name)
+        if t in self.REF_CACHE_TABLES:
+            now = time.monotonic()
+            with self._cache_lock:
+                cached = self._ref_cache.get(t)
+                if cached is not None and (now - cached[0]) < self.REF_CACHE_TTL_SECONDS:
+                    return [dict(r) for r in cached[1]]
+            raw_rows = self.transport.list_rows(t)
+            normalized = [_normalize_row_from_catalyst(t, r) for r in raw_rows]
+            with self._cache_lock:
+                self._ref_cache[t] = (time.monotonic(), [dict(r) for r in normalized])
+            return normalized
         raw_rows = self.transport.list_rows(t)
         return [_normalize_row_from_catalyst(t, r) for r in raw_rows]
+
+    def fetch_parallel(self, table_names: Iterable[str]) -> Dict[str, List[Dict[str, Any]]]:
+        """Fetch multiple independent Catalyst tables concurrently."""
+        unique_tables = list(dict.fromkeys(table_names))
+        if not unique_tables:
+            return {}
+        if len(unique_tables) == 1:
+            t = unique_tables[0]
+            return {t: self.list_all(t)}
+        max_workers = min(8, len(unique_tables))
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {t: pool.submit(contextvars.copy_context().run, self.list_all, t) for t in unique_tables}
+            return {t: fut.result() for t, fut in futures.items()}
 
     def select(
         self,
@@ -880,6 +992,8 @@ class CatalystStore:
         t = self._canon_table(table_name)
         payload = _prepare_row_for_catalyst(t, data, is_insert=True)
         inserted = self.transport.insert_rows(t, [payload])
+        if t in self.REF_CACHE_TABLES:
+            self.invalidate_ref_cache(t)
         return _normalize_row_from_catalyst(t, inserted[0])
 
     def insert_many(self, table_name: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -888,12 +1002,16 @@ class CatalystStore:
         t = self._canon_table(table_name)
         payloads = [_prepare_row_for_catalyst(t, r, is_insert=True) for r in rows]
         inserted = self.transport.insert_rows(t, payloads)
+        if t in self.REF_CACHE_TABLES:
+            self.invalidate_ref_cache(t)
         return [_normalize_row_from_catalyst(t, r) for r in inserted]
 
     def update_by_rowid(self, table_name: str, rowid: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         t = self._canon_table(table_name)
         payload = _prepare_row_for_catalyst(t, {"ROWID": str(rowid), **updates}, is_insert=False)
         res = self.transport.update_rows(t, [payload])
+        if t in self.REF_CACHE_TABLES:
+            self.invalidate_ref_cache(t)
         return _normalize_row_from_catalyst(t, res[0]) if res else None
 
     def update_by_id(self, table_name: str, row_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -914,11 +1032,16 @@ class CatalystStore:
             for m in matches
         ]
         self.transport.update_rows(t, payloads)
+        if t in self.REF_CACHE_TABLES:
+            self.invalidate_ref_cache(t)
         return len(payloads)
 
     def delete_by_rowid(self, table_name: str, rowid: str) -> bool:
         t = self._canon_table(table_name)
-        return self.transport.delete_row(t, str(rowid))
+        ok = self.transport.delete_row(t, str(rowid))
+        if ok and t in self.REF_CACHE_TABLES:
+            self.invalidate_ref_cache(t)
+        return ok
 
     def delete_by_id(self, table_name: str, row_id: str) -> bool:
         t = self._canon_table(table_name)

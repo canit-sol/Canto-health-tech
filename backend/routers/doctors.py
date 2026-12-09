@@ -367,17 +367,32 @@ def list_doctors(
                     detail="Forbidden: Cannot access doctors of another hospital.",
                 )
 
-    users_by_id = {u["id"]: u for u in catalyst_store.list_all("users")}
-    all_doctors = catalyst_store.list_all("doctors")
-    all_assignments = catalyst_store.select("doctor_assignments", where={"is_active": True})
-    bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
-    dept_by_id = {d["id"]: d for d in catalyst_store.list_all("departments")}
-    branch_by_id = {b["id"]: b for b in catalyst_store.list_all("branches")}
-    hosp_by_id = {h["id"]: h for h in catalyst_store.list_all("hospitals")}
-    all_ds = catalyst_store.select("doctor_specialities", where={"is_active": True})
-    all_hs = catalyst_store.list_all("hospital_specialities")
-    spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
-    all_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
+    batch = catalyst_store.fetch_parallel(
+        [
+            "users",
+            "doctors",
+            "doctor_assignments",
+            "branch_departments",
+            "departments",
+            "branches",
+            "hospitals",
+            "doctor_specialities",
+            "hospital_specialities",
+            "specialities",
+            "schedule_rules",
+        ]
+    )
+    users_by_id = {u["id"]: u for u in batch["users"]}
+    all_doctors = batch["doctors"]
+    all_assignments = [da for da in batch["doctor_assignments"] if da.get("is_active")]
+    bd_by_id = {bd["id"]: bd for bd in batch["branch_departments"]}
+    dept_by_id = {d["id"]: d for d in batch["departments"]}
+    branch_by_id = {b["id"]: b for b in batch["branches"]}
+    hosp_by_id = {h["id"]: h for h in batch["hospitals"]}
+    all_ds = [ds for ds in batch["doctor_specialities"] if ds.get("is_active")]
+    all_hs = batch["hospital_specialities"]
+    spec_by_id = {s["id"]: s for s in batch["specialities"]}
+    all_rules = [r for r in batch["schedule_rules"] if r.get("is_active")]
 
     hs_by_hosp_spec: Dict[tuple, Dict[str, Any]] = {}
     for hs in all_hs:
