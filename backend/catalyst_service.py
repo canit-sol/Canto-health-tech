@@ -659,7 +659,9 @@ class CatalystHealthService:
                     break
 
         assign_id = matching_assign.get("id") if matching_assign else f"assign-{doctor_id}-{branch_id}"
-        consultation_fee = float(matching_assign.get("consultation_fee", 900.0)) if matching_assign else 900.0
+        consultation_fee = matching_assign.get("consultation_fee") if matching_assign else None
+        if consultation_fee is not None:
+            consultation_fee = float(consultation_fee)
 
         # Find or create calendar for this assignment
         cal_query = f"SELECT * FROM calendars WHERE doctor_id = '{doctor_id}' AND branch_id = '{branch_id}' LIMIT 1"

@@ -6,6 +6,7 @@ Zero local filesystem storage — uploaded files survive AppSail restarts cleanl
 
 import base64
 import binascii
+import io
 import re
 import uuid
 from datetime import datetime, timezone
@@ -127,7 +128,7 @@ def _decode_base64_payload(data_str: str, max_bytes: int, allow_pdf: bool = Fals
 
     if len(raw_b64) > (max_bytes * 2):
         raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            status_code=413,
             detail=f"File exceeds the {max_bytes // (1024 * 1024)} MB maximum size.",
         )
 
@@ -140,7 +141,7 @@ def _decode_base64_payload(data_str: str, max_bytes: int, allow_pdf: bool = Fals
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="File is empty.")
     if len(raw_bytes) > max_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            status_code=413,
             detail=f"File exceeds the {max_bytes // (1024 * 1024)} MB maximum size.",
         )
     return raw_bytes
@@ -168,8 +169,31 @@ def upload_image(
         )
 
     canonical_ext, media_type = detected
+    cat_clean = (req.category or "hospitals").strip().lower()
+    if cat_clean in ("hero", "banner"):
+        try:
+            from PIL import Image, ImageOps
+
+            img = Image.open(io.BytesIO(raw_bytes))
+            img = ImageOps.exif_transpose(img)
+            if img.width > 1920:
+                new_height = max(1, int(img.height * (1920.0 / img.width)))
+                img = img.resize((1920, new_height), Image.Resampling.LANCZOS)
+            if img.mode not in ("RGB", "RGBA"):
+                img = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="WEBP", quality=85, method=4)
+            if buf.tell() > MAX_IMAGE_BYTES:
+                buf = io.BytesIO()
+                img.save(buf, format="WEBP", quality=70, method=4)
+            if buf.tell() <= MAX_IMAGE_BYTES:
+                raw_bytes = buf.getvalue()
+                canonical_ext = ".webp"
+                media_type = "image/webp"
+        except ImportError:
+            pass
     stored_name = f"img-{uuid.uuid4().hex[:16]}{canonical_ext}"
-    prefix = ALLOWED_PREFIXES.get((req.category or "hospitals").strip().lower(), "hospitals")
+    prefix = ALLOWED_PREFIXES.get(cat_clean, "hospitals")
     storage_key = f"{prefix}/{stored_name}"
 
     uploader_id = getattr(uploader, "user_id", None) or str(getattr(uploader, "user_rowid", ""))

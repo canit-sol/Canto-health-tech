@@ -114,7 +114,7 @@ export const HospitalAdminSetupPassword: React.FC = () => {
         message: `Welcome, ${data.user.name}. Your hospital administrator account is now active.`,
       });
 
-      navigate('/hospital-admin/dashboard');
+      navigate(data.hospital?.slug ? `/admin/hospital/${encodeURIComponent(data.hospital.slug)}` : '/admin');
     } catch (err: any) {
       setFormError(err.message || 'Activation failed. Please try again.');
     } finally {

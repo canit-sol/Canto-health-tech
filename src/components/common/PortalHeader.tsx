@@ -91,34 +91,7 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
               </>
             )}
 
-            {currentRole === 'doctor' && (
-              <>
-                <button
-                  onClick={() => onTabChange('doctor-queue')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-queue' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  Today's Queue
-                </button>
-                <button
-                  onClick={() => onTabChange('doctor-schedule')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-schedule' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  Schedule Rules
-                </button>
-                <button
-                  onClick={() => onTabChange('doctor-calendar')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                    activeTab === 'doctor-calendar' ? 'text-accent bg-accent-soft' : 'text-ink-muted hover:text-ink'
-                  }`}
-                >
-                  Upcoming Appointments
-                </button>
-              </>
-            )}
+            {currentRole === 'doctor' && null}
 
             {(currentRole === 'hospital_admin' || currentRole === 'super_admin') && (
               <>

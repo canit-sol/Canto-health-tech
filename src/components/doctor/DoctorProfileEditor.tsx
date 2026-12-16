@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
+import { MultiSelectPicker } from '../common/MultiSelectPicker';
+import { SpecialityChipsField } from '../common/SpecialityChipsField';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { SocialLinkPills } from '../ui/SocialLinkPills';
 import { HospitalAdminSession } from '../../types/database';
@@ -49,7 +51,7 @@ interface BranchAffiliation {
   address?: string;
   city?: string;
   phone?: string;
-  consultation_fee: number;
+  consultation_fee: number | null;
   designation: string;
   is_active: boolean;
   working_days: string[];
@@ -124,9 +126,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   const [originalRegNumber, setOriginalRegNumber] = useState('');
 
   // Section C: Specialities
-  const [primarySpecId, setPrimarySpecId] = useState<number | null>(null);
+  const [primarySpecId, setPrimarySpecId] = useState<number | string | null>(null);
   const [primarySpecName, setPrimarySpecName] = useState('');
-  const [additionalSpecs, setAdditionalSpecs] = useState<Array<{ speciality_id: number; name: string }>>([]);
+  const [additionalSpecs, setAdditionalSpecs] = useState<Array<{ speciality_id: any; name: string }>>([]);
+  const [isPickingSpecialities, setIsPickingSpecialities] = useState(false);
 
   // Section D: Clinical Profile
   const [bio, setBio] = useState('');
@@ -156,7 +159,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   const [breakEnd, setBreakEnd] = useState('14:30');
 
   // Section G: Consultation & Follow-up
-  const [baseFee, setBaseFee] = useState(900);
+  const [baseFee, setBaseFee] = useState<number | null>(null);
   const [followUpEligible, setFollowUpEligible] = useState(true);
   const [followUpDays, setFollowUpDays] = useState(14);
   const [followUpFeeType, setFollowUpFeeType] = useState('free');
@@ -195,7 +198,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   const [isAssignBranchModalOpen, setIsAssignBranchModalOpen] = useState(false);
   const [targetHospitalForNewBranch, setTargetHospitalForNewBranch] = useState<number | null>(null);
   const [newBranchToAssignId, setNewBranchToAssignId] = useState<string | number>('');
-  const [newBranchFee, setNewBranchFee] = useState(900);
+  const [newBranchFee, setNewBranchFee] = useState<string>('');
   const [newBranchDesignation, setNewBranchDesignation] = useState('');
   const [newBranchDays, setNewBranchDays] = useState<string[]>(['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
 
@@ -205,22 +208,33 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return raw || `doc-${doctorId}`;
   }, [personalName, doctorId]);
 
+  const getAuthToken = (): string | undefined => {
+    if (adminSession?.token) return adminSession.token;
+    if (typeof window === 'undefined') return undefined;
+    const keys = ['canto_doctor_session', 'canto_hospital_admin_session', 'canto_developer_session'];
+    for (const key of keys) {
+      const stored = sessionStorage.getItem(key) || localStorage.getItem(key);
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          if (parsed?.token) return parsed.token;
+        } catch {
+          // ignore malformed storage
+        }
+      }
+    }
+    return undefined;
+  };
+
   // Load complete doctor profile
   const fetchCompleteProfile = async () => {
     setIsLoading(true);
     setLoadError('');
     try {
       const headers: Record<string, string> = {};
-      if (adminSession?.token) {
-        headers['Authorization'] = `Bearer ${adminSession.token}`;
-      } else {
-        const stored = sessionStorage.getItem('canto_hospital_admin_session') || localStorage.getItem('canto_hospital_admin_session');
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored);
-            if (parsed.token) headers['Authorization'] = `Bearer ${parsed.token}`;
-          } catch (e) {}
-        }
+      const token = getAuthToken();
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
 
       const res = await fetch(apiUrl(`/api/catalyst/doctor-editor/${doctorId}`), { headers });
@@ -289,7 +303,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         if (targetHosp && targetHosp.branches.length > 0) {
           const firstBranch = targetHosp.branches[0];
           setSelectedBranchId(firstBranch.branch_id);
-          setBaseFee(firstBranch.consultation_fee || 900);
+          setBaseFee(firstBranch.consultation_fee ?? null);
           setActiveWorkingDays(firstBranch.working_days || ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']);
           setSlotDuration(firstBranch.slot_duration || 20);
           setBreakStart(firstBranch.break_start_time || '13:30');
@@ -476,7 +490,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       branch_name: branchMeta.name || branchMeta.branch_name || 'Branch',
       code: branchMeta.code || 'BR',
       city: 'Bengaluru',
-      consultation_fee: Number(newBranchFee) || 900,
+      consultation_fee: newBranchFee.trim() === '' ? null : Number(newBranchFee),
       designation: newBranchDesignation || personalDesignation || 'Consultant Specialist',
       is_active: true,
       working_days: newBranchDays,
@@ -513,16 +527,9 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     setIsSaving(true);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (adminSession?.token) {
-        headers['Authorization'] = `Bearer ${adminSession.token}`;
-      } else {
-        const stored = sessionStorage.getItem('canto_hospital_admin_session') || localStorage.getItem('canto_hospital_admin_session');
-        if (stored) {
-          try {
-            const parsed = JSON.parse(stored);
-            if (parsed.token) headers['Authorization'] = `Bearer ${parsed.token}`;
-          } catch (e) {}
-        }
+      const token = getAuthToken();
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
       }
 
       // Sync affiliations directly (per-branch schedules live inside Affiliations)
@@ -890,7 +897,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   setPersonalAvatar(uploadedUrl);
                   markDirty();
                 }}
-                authToken={adminSession?.token}
+                authToken={getAuthToken()}
                 aspect="avatar"
                 placeholderTitle="Upload doctor photo"
                 helperText="Upload a PNG or JPG headshot (max 2 MB, square 400x400px recommended)."
@@ -1252,83 +1259,151 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               </div>
 
               <div className="p-4 bg-canvas border border-ink-border rounded-xl space-y-4">
-                <div>
-                  <label className="block text-xs font-bold text-ink mb-1">Primary Speciality</label>
-                  <select
-                    value={primarySpecId || ''}
-                    onChange={e => {
-                      const sid = Number(e.target.value);
-                      setPrimarySpecId(sid);
-                      const match = availableSpecialities.find(s => s.speciality_id === sid);
-                      if (match) setPrimarySpecName(match.name);
-                      markDirty();
-                    }}
-                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-xs font-semibold text-ink focus:ring-1 focus:ring-accent outline-none"
-                  >
-                    <option value="">Select Primary Speciality...</option>
-                    {availableSpecialities.map(sp => (
-                      <option key={sp.speciality_id} value={sp.speciality_id}>
-                        {sp.name}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-[10px] text-ink-muted mt-1">
-                    The doctor will be primarily listed under this department across patient search filters.
-                  </p>
-                </div>
+                {(() => {
+                  const primaryIdStr = primarySpecId != null && primarySpecId !== '' ? String(primarySpecId) : '';
+                  const assignedSpecIds = Array.from(
+                    new Set([primaryIdStr, ...additionalSpecs.map((s) => String(s.speciality_id))].filter(Boolean))
+                  );
+                  const assignedSet = new Set(assignedSpecIds);
+                  const assignedSpecOptions = availableSpecialities.filter((sp) =>
+                    assignedSet.has(String(sp.speciality_id))
+                  );
 
-                <div>
-                  <label className="block text-xs font-bold text-ink mb-2">Additional Specialities &amp; Cross-Disciplines</label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                    {availableSpecialities
-                      .filter(sp => sp.speciality_id !== primarySpecId)
-                      .map(sp => {
-                        const isSelected = additionalSpecs.some(s => s.speciality_id === sp.speciality_id);
-                        return (
-                          <div
-                            key={sp.speciality_id}
-                            onClick={() => {
-                              if (isSelected) {
-                                setAdditionalSpecs(additionalSpecs.filter(s => s.speciality_id !== sp.speciality_id));
-                              } else {
-                                setAdditionalSpecs([...additionalSpecs, { speciality_id: sp.speciality_id, name: sp.name }]);
+                  if (isPickingSpecialities) {
+                    return (
+                      <MultiSelectPicker
+                        title="Hospital Specialities"
+                        subtitle="Select clinical specialities for this doctor. Primary speciality remains selected."
+                        items={availableSpecialities.map((sp) => {
+                          const sid = String(sp.speciality_id);
+                          return {
+                            id: sid,
+                            label: sp.name,
+                            badge: sid === primaryIdStr ? 'Primary' : undefined,
+                          };
+                        })}
+                        selectedIds={assignedSpecIds}
+                        lockedIds={primaryIdStr ? [primaryIdStr] : []}
+                        searchPlaceholder="Search specialities..."
+                        emptyMessage="No specialities configured for this hospital yet."
+                        onBack={() => setIsPickingSpecialities(false)}
+                        onDone={(nextIds) => {
+                          const nextAdditional = nextIds
+                            .filter((id) => id !== primaryIdStr)
+                            .map((id) => {
+                              const match = availableSpecialities.find(
+                                (sp) => String(sp.speciality_id) === id
+                              );
+                              return {
+                                speciality_id: match ? match.speciality_id : id,
+                                name: match?.name || '',
+                              };
+                            });
+                          setAdditionalSpecs(nextAdditional);
+                          markDirty();
+                          setIsPickingSpecialities(false);
+                        }}
+                      />
+                    );
+                  }
+
+                  return (
+                    <>
+                      <div>
+                        <label className="block text-sm font-semibold text-ink mb-1.5">Primary Speciality</label>
+                        <select
+                          value={primaryIdStr}
+                          disabled={!permissions.can_edit_clinical}
+                          onChange={(e) => {
+                            const nextIdStr = e.target.value;
+                            if (!nextIdStr || nextIdStr === primaryIdStr) return;
+                            const prevMatch = availableSpecialities.find(
+                              (sp) => String(sp.speciality_id) === primaryIdStr
+                            );
+                            const nextMatch = availableSpecialities.find(
+                              (sp) => String(sp.speciality_id) === nextIdStr
+                            );
+                            setPrimarySpecId(nextMatch ? nextMatch.speciality_id : nextIdStr);
+                            setPrimarySpecName(nextMatch?.name || '');
+                            setAdditionalSpecs((prev) => {
+                              const withoutNext = prev.filter(
+                                (s) => String(s.speciality_id) !== nextIdStr
+                              );
+                              if (
+                                prevMatch &&
+                                !withoutNext.some((s) => String(s.speciality_id) === primaryIdStr)
+                              ) {
+                                return [
+                                  ...withoutNext,
+                                  {
+                                    speciality_id: prevMatch.speciality_id,
+                                    name: prevMatch.name,
+                                  },
+                                ];
                               }
-                              markDirty();
-                            }}
-                            className={`p-3 rounded-xl border text-xs font-semibold cursor-pointer flex items-center justify-between transition-colors ${
-                              isSelected
-                                ? 'bg-accent-soft border-accent text-accent'
-                                : 'bg-white border-ink-divider text-ink-body hover:border-ink-border'
-                            }`}
-                          >
-                            <span>{sp.name}</span>
-                            {isSelected && <Check className="w-4 h-4 text-accent" />}
-                          </div>
-                        );
-                      })}
-                  </div>
-                </div>
+                              return withoutNext;
+                            });
+                            markDirty();
+                          }}
+                          className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm font-semibold text-ink focus:ring-1 focus:ring-accent outline-none"
+                        >
+                          {assignedSpecOptions.length === 0 ? (
+                            <option value="">Select Primary Speciality...</option>
+                          ) : (
+                            assignedSpecOptions.map((sp) => (
+                              <option key={sp.speciality_id} value={String(sp.speciality_id)}>
+                                {sp.name}
+                              </option>
+                            ))
+                          )}
+                        </select>
+                        <p className="text-[13px] text-ink-muted mt-1.5">
+                          The doctor will be primarily listed under this speciality across patient search filters.
+                        </p>
+                      </div>
+
+                      <SpecialityChipsField
+                        label="Hospital Specialities"
+                        options={availableSpecialities.map((sp) => ({
+                          id: String(sp.speciality_id),
+                          label: sp.name,
+                        }))}
+                        selectedIds={assignedSpecIds}
+                        primaryId={primaryIdStr}
+                        disabled={!permissions.can_edit_clinical}
+                        onRemove={(idStr) => {
+                          setAdditionalSpecs((prev) =>
+                            prev.filter((s) => String(s.speciality_id) !== idStr)
+                          );
+                          markDirty();
+                        }}
+                        onOpenPicker={() => setIsPickingSpecialities(true)}
+                        helperText="Only specialities configured for this hospital are listed here."
+                      />
+                    </>
+                  );
+                })()}
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">Short Clinical Biography</label>
+                <label className="block text-sm font-semibold text-ink mb-1.5">Short Clinical Biography</label>
                 <textarea
                   rows={3}
                   value={bio}
                   onChange={e => { setBio(e.target.value); markDirty(); }}
                   placeholder="Lead Consultant in Clinical and Aesthetic Dermatology with 11+ years of experience..."
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">Clinical Background &amp; Fellowships</label>
+                <label className="block text-sm font-semibold text-ink mb-1.5">Clinical Background &amp; Fellowships</label>
                 <textarea
                   rows={3}
                   value={clinicalBackground}
                   onChange={e => { setClinicalBackground(e.target.value); markDirty(); }}
                   placeholder="Completed specialized fellowship in procedural laser therapeutics and pediatric dermatology..."
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
                 />
               </div>
 
@@ -1677,15 +1752,16 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                                   </div>
 
                                   <div>
-                                    <label className="block text-[11px] font-bold text-ink-muted mb-1">Consultation Fee (₹)</label>
+                                    <label className="block text-sm font-semibold text-ink-muted mb-1">Consultation Fee (₹) <span className="font-normal">(Optional)</span></label>
                                     <input
                                       type="number"
                                       step="50"
                                       min="0"
-                                      value={b.consultation_fee}
-                                      onChange={e => handleUpdateBranch(b.branch_id, { consultation_fee: Number(e.target.value) })}
+                                      placeholder="Optional"
+                                      value={b.consultation_fee ?? ''}
+                                      onChange={e => handleUpdateBranch(b.branch_id, { consultation_fee: e.target.value.trim() === '' ? null : Number(e.target.value) })}
                                       disabled={!isEditable}
-                                      className="w-full px-3 py-2 bg-white border border-ink-border disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-xs font-bold text-ink focus:border-accent focus:outline-none"
+                                      className="w-full px-3 py-2 bg-white border border-ink-border disabled:bg-gray-50 disabled:text-gray-600 rounded-lg text-sm font-bold text-ink focus:border-accent focus:outline-none"
                                     />
                                   </div>
 
@@ -1937,14 +2013,15 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
                                   <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                     <div>
-                                      <label className="block text-[11px] font-bold text-ink-muted mb-1">Base Fee Fallback (₹)</label>
+                                      <label className="block text-[11px] font-bold text-ink-muted mb-1">Base Fee (₹) <span className="font-normal">(Optional)</span></label>
                                       <input
                                         type="number"
                                         min="0"
                                         step="50"
-                                        value={baseFee}
+                                        value={baseFee ?? ''}
+                                        placeholder="Optional"
                                         disabled={!isEditable}
-                                        onChange={e => { setBaseFee(Number(e.target.value)); markDirty(); }}
+                                        onChange={e => { setBaseFee(e.target.value === '' ? null : Number(e.target.value)); markDirty(); }}
                                         className="w-full px-2.5 py-1.5 bg-white border border-ink-border disabled:bg-gray-50 rounded text-xs font-bold text-ink"
                                       />
                                     </div>
@@ -2144,24 +2221,44 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           )}
         </div>
 
-        {/* Assign to Another Branch Modal */}
+        {/* Assign to Another Branch Drawer */}
         {isAssignBranchModalOpen && (
-          <Modal
+          <Drawer
             isOpen={isAssignBranchModalOpen}
             onClose={() => setIsAssignBranchModalOpen(false)}
             title="Assign Doctor to Branch"
             subtitle={`Assign ${personalName} to an additional branch location at ${
               affiliations.find(h => h.hospital_id === targetHospitalForNewBranch)?.hospital_name || 'your hospital'
             }`}
-            maxWidth="md"
+            size="md"
+            footer={
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsAssignBranchModalOpen(false)}
+                  className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmAssignBranch}
+                  disabled={!newBranchToAssignId}
+                  className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Confirm Assignment</span>
+                </button>
+              </>
+            }
           >
-            <div className="space-y-4 text-xs">
+            <div className="space-y-5 text-sm">
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Select Branch *</label>
+                <label className="font-semibold text-ink block mb-1.5">Select Branch *</label>
                 <select
                   value={newBranchToAssignId}
                   onChange={e => setNewBranchToAssignId(e.target.value)}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs font-semibold text-ink"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm font-semibold text-ink"
                 >
                   <option value="">-- Choose Branch Location --</option>
                   {availableBranches
@@ -2184,30 +2281,31 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
               </div>
 
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Branch Designation</label>
+                <label className="font-semibold text-ink block mb-1.5">Branch Designation</label>
                 <input
                   type="text"
                   value={newBranchDesignation}
                   onChange={e => setNewBranchDesignation(e.target.value)}
                   placeholder={personalDesignation || "e.g. Senior Visiting Consultant"}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
 
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) *</label>
+                <label className="font-semibold text-ink block mb-1.5">Consultation Fee (₹) <span className="font-normal text-ink-muted">(Optional)</span></label>
                 <input
                   type="number"
                   step="50"
                   min="0"
+                  placeholder="Optional"
                   value={newBranchFee}
-                  onChange={e => setNewBranchFee(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs font-bold text-ink"
+                  onChange={e => setNewBranchFee(e.target.value)}
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm font-semibold text-ink"
                 />
               </div>
 
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Working Days</label>
+                <label className="font-semibold text-ink block mb-1.5">Working Days</label>
                 <div className="flex flex-wrap gap-2 pt-1">
                   {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
                     <button
@@ -2220,7 +2318,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                           setNewBranchDays([...newBranchDays, day]);
                         }
                       }}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition-colors ${
                         newBranchDays.includes(day)
                           ? 'bg-accent text-white border-accent'
                           : 'bg-white text-ink-body border-ink-border'
@@ -2231,27 +2329,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                   ))}
                 </div>
               </div>
-
-              <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
-                <button
-                  type="button"
-                  onClick={() => setIsAssignBranchModalOpen(false)}
-                  className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmAssignBranch}
-                  disabled={!newBranchToAssignId}
-                  className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Confirm Assignment</span>
-                </button>
-              </div>
             </div>
-          </Modal>
+          </Drawer>
         )}
       </div>
     </div>

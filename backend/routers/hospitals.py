@@ -26,6 +26,9 @@ from speciality_sync import (
 from hospital_profile_utils import (
     strip_html_preserve_breaks,
     validate_hospital_quote,
+    validate_hospital_subtitle,
+    validate_hospital_highlights,
+    validate_focus_text,
     validate_hero_layout,
     validate_landing_template,
     validate_https_image_url,
@@ -588,9 +591,13 @@ class UpdateHospitalRequest(BaseModel):
 class HospitalProfileUpdateRequest(BaseModel):
     slug: Optional[str] = None
     quote: Optional[str] = None
+    subtitle: Optional[str] = None
     about: Optional[str] = None
     hero_image_url: Optional[str] = None
     logo_url: Optional[str] = None
+    highlights: Optional[List[Dict[str, str]]] = None
+    focus_text: Optional[str] = None
+    focus_image_url: Optional[str] = None
     contact_email: Optional[str] = None
     contact_phone: Optional[str] = None
     social_links: Optional[Dict[str, Optional[str]]] = None
@@ -969,8 +976,12 @@ def _build_hospital_profile_response(h_dict: Dict[str, Any]) -> Dict[str, Any]:
             "city": h_dict.get("city"),
             "state": h_dict.get("state"),
             "quote": h_dict.get("quote") or "",
+            "subtitle": h_dict.get("subtitle") or "",
             "about": h_dict.get("about") or "",
             "hero_image_url": h_dict.get("hero_image_url") or "",
+            "highlights": json.loads(h_dict.get("highlights") or "[]") if isinstance(h_dict.get("highlights"), str) else (h_dict.get("highlights") or []),
+            "focus_text": h_dict.get("focus_text") or "",
+            "focus_image_url": h_dict.get("focus_image_url") or "",
             "hero_layout": h_dict.get("hero_layout") or "image_right",
             "landing_template": h_dict.get("landing_template") or "default",
             "is_published": bool(h_dict.get("is_published", False)),
@@ -1028,6 +1039,9 @@ def update_hospital_profile_sqlite(
     updated_quote = (
         validate_hospital_quote(req.quote) if req.quote is not None else (h_dict.get("quote") or "")
     )
+    updated_subtitle = (
+        validate_hospital_subtitle(req.subtitle) if req.subtitle is not None else (h_dict.get("subtitle") or "")
+    )
     updated_about = (
         strip_html_preserve_breaks(req.about)
         if req.about is not None
@@ -1037,6 +1051,21 @@ def update_hospital_profile_sqlite(
         validate_https_image_url(req.hero_image_url, "hero_image_url")
         if req.hero_image_url is not None
         else h_dict.get("hero_image_url")
+    )
+    updated_highlights_json = (
+        validate_hospital_highlights(req.highlights)
+        if req.highlights is not None
+        else (h_dict.get("highlights") or "[]")
+    )
+    updated_focus_text = (
+        validate_focus_text(req.focus_text)
+        if req.focus_text is not None
+        else (h_dict.get("focus_text") or "")
+    )
+    updated_focus_image = (
+        validate_https_image_url(req.focus_image_url, "focus_image_url")
+        if req.focus_image_url is not None
+        else h_dict.get("focus_image_url")
     )
     updated_logo = (
         validate_https_image_url(req.logo_url, "logo_url")
@@ -1050,7 +1079,7 @@ def update_hospital_profile_sqlite(
     )
     if req.contact_email is not None and updated_contact_email and "@" not in updated_contact_email:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Please provide a valid contact email address.",
         )
     updated_contact_phone = (
@@ -1084,7 +1113,7 @@ def update_hospital_profile_sqlite(
     if req.is_published is not None:
         if req.is_published and not user.is_super_admin and not checklist["can_publish"]:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail={
                     "message": "Complete all publish requirements first: "
                     + ", ".join(checklist["missing"]),
@@ -1102,8 +1131,12 @@ def update_hospital_profile_sqlite(
         str(h_dict["ROWID"]),
         {
             "quote": updated_quote or None,
+            "subtitle": updated_subtitle or None,
             "about": updated_about or None,
             "hero_image_url": updated_hero_image,
+            "highlights": updated_highlights_json,
+            "focus_text": updated_focus_text or None,
+            "focus_image_url": updated_focus_image,
             "logo_url": updated_logo,
             "contact_email": final_email,
             "contact_phone": final_phone,
@@ -1116,6 +1149,11 @@ def update_hospital_profile_sqlite(
             "updated_at": now_iso,
         },
     )
+    try:
+        from routers.patient_flow import invalidate_landing_cache
+        invalidate_landing_cache(hospital_id=hospital_id, slug=h_dict.get("slug"))
+    except Exception:
+        pass
     return _build_hospital_profile_response(updated_row or catalyst_store.find_one("hospitals", id=hospital_id))
 
 

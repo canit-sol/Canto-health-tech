@@ -134,12 +134,13 @@ export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
           title: 'Platform Command Access',
           message: `Welcome, ${normalizedUser.name}. Opening Command Center...`,
         });
-        navigate('/developer/admin');
+        navigate('/admin');
         return;
       }
 
       if (roles.includes('hospital_admin')) {
         const firstHospRole = (authData.user.roles || []).find((r: any) => r.role_id === 'hospital_admin');
+        const hospSlug = firstHospRole?.hospital_slug || authData.hospital?.slug || '';
         const sessionData = {
           token,
           user: {
@@ -149,6 +150,7 @@ export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
           },
           hospital: {
             id: firstHospRole?.hospital_id || '',
+            slug: hospSlug || undefined,
             name: 'Hospital Administration',
           },
           role: 'hospital_admin',
@@ -161,7 +163,7 @@ export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
           title: 'Hospital Admin Verified',
           message: `Welcome, ${fullName}. Opening hospital workspace...`,
         });
-        navigate('/hospital-admin/dashboard');
+        navigate(hospSlug ? `/admin/hospital/${encodeURIComponent(hospSlug)}` : '/admin');
         return;
       }
 
@@ -178,7 +180,7 @@ export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
           title: 'Clinician Verified',
           message: `Welcome, Dr. ${fullName}. Opening clinical consultation workspace...`,
         });
-        navigate('/doctor/dashboard');
+        navigate('/admin');
         return;
       }
 

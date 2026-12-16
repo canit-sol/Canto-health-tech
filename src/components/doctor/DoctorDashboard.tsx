@@ -9,7 +9,7 @@ import { generateDoctorSlug } from '../../lib/supabaseClient';
 import { useRouter } from '../../lib/router';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
 import { useToast } from '../common/Toast';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { DoctorProfileEditor } from './DoctorProfileEditor';
@@ -873,58 +873,59 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
         </div>
       )}
 
-      {/* SOAP Notes Modal */}
+      {/* SOAP Notes Drawer */}
       {soapAppt && (
-        <Modal
+        <Drawer
           isOpen={Boolean(soapAppt)}
           onClose={() => setSoapAppt(null)}
           title={`Clinical SOAP Documentation — ${soapAppt.patient?.profile?.first_name || 'Patient'} ${soapAppt.patient?.profile?.last_name || ''}`}
-          maxWidth="lg"
+          size="lg"
+          footer={
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setSoapAppt(null)}>Cancel</Button>
+              <Button variant="primary" size="sm" onClick={handleSaveSOAP} isLoading={isSavingSoap}>Finalize &amp; Sign EHR</Button>
+            </>
+          }
         >
-          <div className="space-y-4">
+          <div className="space-y-5 text-sm">
             <div>
-              <label className="text-xs font-bold text-ink block mb-1">Subjective (Patient Symptoms &amp; History)</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Subjective (Patient Symptoms &amp; History)</label>
               <textarea
                 value={subjective}
                 onChange={(e) => setSubjective(e.target.value)}
-                rows={2}
-                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
+                rows={3}
+                className="w-full p-3 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-ink block mb-1">Objective (Vitals &amp; Clinical Observations)</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Objective (Vitals &amp; Clinical Observations)</label>
               <textarea
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}
-                rows={2}
-                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
+                rows={3}
+                className="w-full p-3 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-ink block mb-1">Assessment (Working Diagnosis)</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Assessment (Working Diagnosis)</label>
               <textarea
                 value={assessment}
                 onChange={(e) => setAssessment(e.target.value)}
-                rows={2}
-                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
+                rows={3}
+                className="w-full p-3 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
             <div>
-              <label className="text-xs font-bold text-ink block mb-1">Plan (Rx, Investigations &amp; Follow-up)</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Plan (Rx, Investigations &amp; Follow-up)</label>
               <textarea
                 value={plan}
                 onChange={(e) => setPlan(e.target.value)}
-                rows={2}
-                className="w-full p-2.5 bg-canvas border border-ink-divider rounded text-xs"
+                rows={3}
+                className="w-full p-3 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-ink-divider">
-              <Button variant="secondary" size="sm" onClick={() => setSoapAppt(null)}>Cancel</Button>
-              <Button variant="primary" size="sm" onClick={handleSaveSOAP} isLoading={isSavingSoap}>Finalize &amp; Sign EHR</Button>
-            </div>
           </div>
-        </Modal>
+        </Drawer>
       )}
     </div>
   );

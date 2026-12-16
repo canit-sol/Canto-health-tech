@@ -48,6 +48,8 @@ def build(skip_vendor: bool) -> None:
     for py in sorted((BACKEND / "routers").glob("*.py")):
         shutil.copy2(py, OUT / "routers" / py.name)
     shutil.copy2(BACKEND / "requirements.txt", OUT / "requirements.txt")
+    if (BACKEND / "requirements-lock.txt").exists():
+        shutil.copy2(BACKEND / "requirements-lock.txt", OUT / "requirements-lock.txt")
 
     cfg = json.loads((BACKEND / "app-config.json").read_text(encoding="utf-8"))
     cfg.pop("env_variables", None)  # console owns every variable; never ship env_variables
@@ -117,6 +119,13 @@ def main() -> int:
             print("  - " + item)
         return 1
     print("\nVERIFIED: no .env, .db, backups, uploads, tests, scripts or secret literals in the bundle.")
+
+    from verify_appsail_import import verify_in_clean_venv
+    try:
+        verify_in_clean_venv(OUT)
+    except Exception as exc:
+        print(f"\nPACKAGING BLOCKED (clean-venv import/health check failed):\n{exc}")
+        return 1
     return 0
 
 

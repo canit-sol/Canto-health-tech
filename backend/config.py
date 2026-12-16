@@ -206,6 +206,7 @@ LOCAL_DEV_ORIGINS = [
     "http://127.0.0.1:5173",
     "http://localhost:3000",
     "http://localhost:4173",
+    "https://canto-health-tech-pckatzjm.onslate.in",
 ]
 
 _raw_origins = _env("CANTO_ALLOWED_ORIGINS", "ALLOWED_ORIGINS")
@@ -219,6 +220,7 @@ else:
 # Strictly restricted origin regex for authorized Zoho Catalyst Slate and AppSail deployments
 CORS_ORIGIN_REGEX = (
     r"^https:\/\/([a-zA-Z0-9-]+\.)*"
-    r"(catalystslate\.com|catalystslate\.in|catalystserverless\.com|catalystserverless\.in|"
+    r"(catalystslate\.com|catalystslate\.in|onslate\.com|onslate\.in|"
+    r"catalystserverless\.com|catalystserverless\.in|"
     r"zohocatalyst\.com|zohocatalyst\.in)$"
 )

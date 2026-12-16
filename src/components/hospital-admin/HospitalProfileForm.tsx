@@ -41,11 +41,20 @@ interface SocialLinksState {
   youtube: string;
 }
 
+interface HighlightItem {
+  icon: string;
+  title: string;
+}
+
 interface ProfileFormSnapshot {
   quote: string;
+  subtitle: string;
   about: string;
   heroImageUrl: string;
   logoUrl: string;
+  highlights: HighlightItem[];
+  focusText: string;
+  focusImageUrl: string;
   contactEmail: string;
   contactPhone: string;
   socialLinks: SocialLinksState;
@@ -60,6 +69,18 @@ interface HospitalProfileFormProps {
 }
 
 const MAX_QUOTE_LENGTH = 150;
+const MAX_SUBTITLE_LENGTH = 200;
+const MAX_FOCUS_TEXT_LENGTH = 500;
+const HIGHLIGHT_ICON_OPTIONS = [
+  { value: 'stethoscope', label: 'Stethoscope' },
+  { value: 'heart', label: 'Heart' },
+  { value: 'shield', label: 'Shield' },
+  { value: 'building', label: 'Building' },
+  { value: 'clock', label: 'Clock' },
+  { value: 'award', label: 'Award' },
+  { value: 'users', label: 'Doctors / Team' },
+  { value: 'sparkles', label: 'Sparkles' },
+];
 
 const EMPTY_SOCIAL_LINKS: SocialLinksState = {
   website: '',
@@ -71,9 +92,13 @@ const EMPTY_SOCIAL_LINKS: SocialLinksState = {
 
 const EMPTY_SNAPSHOT: ProfileFormSnapshot = {
   quote: '',
+  subtitle: '',
   about: '',
   heroImageUrl: '',
   logoUrl: '',
+  highlights: [],
+  focusText: '',
+  focusImageUrl: '',
   contactEmail: '',
   contactPhone: '',
   socialLinks: EMPTY_SOCIAL_LINKS,
@@ -115,9 +140,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
   // Editable Hospital Profile fields + saved snapshot for Reset & dirty state
   const [quote, setQuote] = useState('');
+  const [subtitle, setSubtitle] = useState('');
   const [about, setAbout] = useState('');
   const [heroImageUrl, setHeroImageUrl] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
+  const [highlights, setHighlights] = useState<HighlightItem[]>([]);
+  const [focusText, setFocusText] = useState('');
+  const [focusImageUrl, setFocusImageUrl] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [socialLinks, setSocialLinks] = useState<SocialLinksState>(EMPTY_SOCIAL_LINKS);
@@ -144,9 +173,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
   const applySnapshot = (snap: ProfileFormSnapshot) => {
     setQuote(snap.quote);
+    setSubtitle(snap.subtitle);
     setAbout(snap.about);
     setHeroImageUrl(snap.heroImageUrl);
     setLogoUrl(snap.logoUrl);
+    setHighlights(snap.highlights.map((item) => ({ ...item })));
+    setFocusText(snap.focusText);
+    setFocusImageUrl(snap.focusImageUrl);
     setContactEmail(snap.contactEmail);
     setContactPhone(snap.contactPhone);
     setSocialLinks({ ...snap.socialLinks });
@@ -179,9 +212,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
       const nextSnap: ProfileFormSnapshot = {
         quote: (h.quote || '').slice(0, MAX_QUOTE_LENGTH),
+        subtitle: (h.subtitle || '').slice(0, MAX_SUBTITLE_LENGTH),
         about: h.about || '',
         heroImageUrl: h.hero_image_url || '',
         logoUrl: h.logo_url || '',
+        highlights: Array.isArray(h.highlights) ? h.highlights.slice(0, 4) : [],
+        focusText: (h.focus_text || '').slice(0, MAX_FOCUS_TEXT_LENGTH),
+        focusImageUrl: h.focus_image_url || '',
         contactEmail: h.contact_email || '',
         contactPhone: h.contact_phone || '',
         socialLinks: {
@@ -219,9 +256,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
   const isDirty = useMemo(() => {
     return (
       quote !== savedSnapshot.quote ||
+      subtitle !== savedSnapshot.subtitle ||
       about !== savedSnapshot.about ||
       heroImageUrl !== savedSnapshot.heroImageUrl ||
       logoUrl !== savedSnapshot.logoUrl ||
+      JSON.stringify(highlights) !== JSON.stringify(savedSnapshot.highlights) ||
+      focusText !== savedSnapshot.focusText ||
+      focusImageUrl !== savedSnapshot.focusImageUrl ||
       contactEmail !== savedSnapshot.contactEmail ||
       contactPhone !== savedSnapshot.contactPhone ||
       isPublished !== savedSnapshot.isPublished ||
@@ -233,9 +274,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
     );
   }, [
     quote,
+    subtitle,
     about,
     heroImageUrl,
     logoUrl,
+    highlights,
+    focusText,
+    focusImageUrl,
     contactEmail,
     contactPhone,
     socialLinks,
@@ -313,9 +358,16 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
         },
         body: JSON.stringify({
           quote,
+          subtitle: subtitle.trim(),
           about,
           hero_image_url: trimmedHero,
           logo_url: trimmedLogo,
+          highlights: highlights
+            .filter((item) => item.title.trim())
+            .slice(0, 4)
+            .map((item) => ({ icon: item.icon || 'sparkles', title: item.title.trim().slice(0, 60) })),
+          focus_text: focusText.trim(),
+          focus_image_url: focusImageUrl.trim() || null,
           contact_email: contactEmail.trim(),
           contact_phone: contactPhone.trim(),
           social_links: {
@@ -342,9 +394,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       const h = data.hospital || {};
       const nextSnap: ProfileFormSnapshot = {
         quote: h.quote || '',
+        subtitle: h.subtitle || '',
         about: h.about || '',
         heroImageUrl: h.hero_image_url || '',
         logoUrl: h.logo_url || '',
+        highlights: Array.isArray(h.highlights) ? h.highlights.slice(0, 4) : [],
+        focusText: h.focus_text || '',
+        focusImageUrl: h.focus_image_url || '',
         contactEmail: h.contact_email || '',
         contactPhone: h.contact_phone || '',
         socialLinks: {
@@ -632,6 +688,106 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                       {quote.length} / {MAX_QUOTE_LENGTH}
                     </span>
                   </div>
+                </div>
+
+                {/* Optional Subtitle */}
+                <DSInput
+                  id="hospital-profile-subtitle"
+                  label="Hero Subtitle (Optional)"
+                  value={subtitle}
+                  maxLength={MAX_SUBTITLE_LENGTH}
+                  onChange={(e) => setSubtitle(e.target.value.slice(0, MAX_SUBTITLE_LENGTH))}
+                  placeholder="24/7 multispeciality care across Chennai and Bengaluru."
+                  helperText={`${subtitle.length} / ${MAX_SUBTITLE_LENGTH} characters. Plain text only; never repeats the hospital name.`}
+                />
+
+                {/* Optional Highlights (max 4) */}
+                <div className="space-y-2.5 pt-2 border-t border-ink-divider">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-sm font-medium text-ink">
+                      Hero Highlights (Optional, max 4)
+                    </label>
+                    {highlights.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHighlights((prev) => [...prev, { icon: 'sparkles', title: '' }])
+                        }
+                        className="px-3 py-1.5 rounded-lg border border-ink-border bg-white text-xs font-semibold text-accent hover:bg-accent-soft transition-colors"
+                      >
+                        + Add Highlight
+                      </button>
+                    )}
+                  </div>
+                  {highlights.length > 0 && (
+                    <div className="space-y-2">
+                      {highlights.map((hl, idx) => (
+                        <div key={idx} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                          <select
+                            aria-label={`Highlight ${idx + 1} icon`}
+                            value={hl.icon}
+                            onChange={(e) =>
+                              setHighlights((prev) =>
+                                prev.map((item, i) => (i === idx ? { ...item, icon: e.target.value } : item))
+                              )
+                            }
+                            className="px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                          >
+                            {HIGHLIGHT_ICON_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            maxLength={60}
+                            value={hl.title}
+                            onChange={(e) =>
+                              setHighlights((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, title: e.target.value.slice(0, 60) } : item
+                                )
+                              )
+                            }
+                            placeholder="e.g. NABH Accredited Care"
+                            className="flex-1 px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHighlights((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="px-3 py-2 rounded-lg border border-ink-border text-xs font-semibold text-status-dangerInk hover:bg-status-dangerBg"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Our Focus Text & Optional Image */}
+                <div className="space-y-4 pt-2 border-t border-ink-divider">
+                  <DSTextarea
+                    id="hospital-focus-text"
+                    label="Our Focus Summary (Optional)"
+                    value={focusText}
+                    maxLength={MAX_FOCUS_TEXT_LENGTH}
+                    onChange={(e) => setFocusText(e.target.value.slice(0, MAX_FOCUS_TEXT_LENGTH))}
+                    rows={3}
+                    placeholder="Advanced medical care, experienced specialists, and a commitment to your overall well-being."
+                    helperText={`${focusText.length} / ${MAX_FOCUS_TEXT_LENGTH} characters. Shown inside the dark navy Our Focus card.`}
+                  />
+
+                  <UploadDropzone
+                    label="Our Focus Image (Optional)"
+                    title="Upload Focus Image"
+                    value={focusImageUrl}
+                    onChange={setFocusImageUrl}
+                    authToken={token}
+                  />
                 </div>
               </div>
             </FormCard>
@@ -965,8 +1121,12 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
             slug: hospitalSlug || 'hospital',
             logo_url: logoUrl || null,
             quote: quote || null,
+            subtitle: subtitle || null,
             about: about || null,
             hero_image_url: heroImageUrl || null,
+            highlights: highlights.filter((h) => h.title.trim()),
+            focus_text: focusText || null,
+            focus_image_url: focusImageUrl || null,
             contact_email: contactEmail || null,
             contact_phone: contactPhone || null,
             social_links: socialLinks,

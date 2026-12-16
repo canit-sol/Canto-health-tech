@@ -3,6 +3,7 @@ import { ShieldAlert, LogOut, RefreshCw } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { PortalHeader } from '../common/PortalHeader';
+import { NoAccessPage } from '../common/NoAccessPage';
 import { DoctorDashboard } from './DoctorDashboard';
 import { DSButton, DSCard, DSSkeletonCard } from '../design-system';
 import type { Doctor, Appointment } from '../../types/database';
@@ -18,11 +19,19 @@ interface DoctorSession {
   };
 }
 
+interface DoctorWorkspaceProps {
+  expectedHospitalSlug?: string;
+  expectedDoctorSlug?: string;
+}
+
 /**
- * Authenticated Doctor Workspace wrapper for /doctor/dashboard.
+ * Authenticated Doctor Workspace wrapper for /admin and /admin/hospital/<slug>/doctor/<slug>.
  * Loads strictly the signed-in doctor's own profile, assignments, and appointments from the backend.
  */
-export const DoctorWorkspace: React.FC = () => {
+export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
+  expectedHospitalSlug,
+  expectedDoctorSlug,
+}) => {
   const { navigate } = useRouter();
   const [activeTab, setActiveTab] = useState<string>('doctor-queue');
   const [isLoading, setIsLoading] = useState(true);
@@ -94,6 +103,26 @@ export const DoctorWorkspace: React.FC = () => {
         const docData = await docRes.json();
         const apptData = await apptRes.json();
 
+        const actualHospitalSlug = String(docData.hospital?.slug || docData.hospital_slug || '').toLowerCase();
+        const actualDoctorSlug = String(docData.slug || docData.doctor_slug || '').toLowerCase();
+        if (
+          (expectedHospitalSlug && actualHospitalSlug && actualHospitalSlug !== expectedHospitalSlug.toLowerCase()) ||
+          (expectedDoctorSlug && actualDoctorSlug && actualDoctorSlug !== expectedDoctorSlug.toLowerCase())
+        ) {
+          setIsForbidden(true);
+          setAuthError('You do not have permissions to access this page');
+          setIsLoading(false);
+          return;
+        }
+        if (
+          typeof window !== 'undefined' &&
+          window.location.pathname === '/admin' &&
+          actualHospitalSlug &&
+          actualDoctorSlug
+        ) {
+          window.history.replaceState({}, '', `/admin/hospital/${encodeURIComponent(actualHospitalSlug)}/doctor/${encodeURIComponent(actualDoctorSlug)}`);
+        }
+
         const mappedDoctor: Doctor & { assignments?: any[] } = {
           id: docData.id,
           profile: {
@@ -109,7 +138,7 @@ export const DoctorWorkspace: React.FC = () => {
           qualification: docData.qualification || '',
           experience_years: Number(docData.experience_years || 0),
           bio: docData.bio || '',
-          consultation_fee: Number(docData.consultation_fee || 0),
+          consultation_fee: docData.consultation_fee ?? null,
           is_verified: Boolean(docData.is_verified),
           is_demo: false,
           specialities: docData.specialities || [],
@@ -176,7 +205,11 @@ export const DoctorWorkspace: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [navigate, handleSignOut, reloadTick]);
+  }, [navigate, handleSignOut, reloadTick, expectedHospitalSlug, expectedDoctorSlug]);
+
+  if (isForbidden) {
+    return <NoAccessPage onSignOut={handleSignOut} />;
+  }
 
   const doctorDisplayName = doctor?.profile
     ? `${doctor.profile.first_name || ''} ${doctor.profile.last_name || ''}`.trim() || 'Doctor Workspace'

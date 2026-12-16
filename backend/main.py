@@ -5,6 +5,7 @@ Zero SQLite, zero local database files, zero local upload directories, zero sile
 """
 
 import os
+import time
 import sys
 import threading
 from pathlib import Path
@@ -184,6 +185,26 @@ app.include_router(crm.router)
 app.include_router(uploads.router)
 
 
+_PROCESS_START_MONOTONIC = time.monotonic()
+
+
+def _get_rss_mb() -> Optional[float]:
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    kb = float(line.split()[1])
+                    return round(kb / 1024.0, 2)
+    except OSError:
+        pass
+    try:
+        import resource
+        rss_kb = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        return round(rss_kb / 1024.0, 2)
+    except Exception:
+        return None
+
+
 @app.get("/api/health")
 def public_health_check():
     """Minimal public health check endpoint for AppSail container health checks."""
@@ -193,6 +214,8 @@ def public_health_check():
         "storage": "zoho_catalyst",
         "version": "2.0.0",
         "config_ok": not STARTUP_PROBLEMS,
+        "uptime_seconds": round(time.monotonic() - _PROCESS_START_MONOTONIC, 1),
+        "rss_mb": _get_rss_mb(),
     }
     if STARTUP_PROBLEMS and not IS_PRODUCTION:
         payload["config_problems"] = STARTUP_PROBLEMS  # names/messages only, never values

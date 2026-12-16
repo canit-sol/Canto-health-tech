@@ -7,6 +7,10 @@ export interface RouteMatch {
   queryParams: URLSearchParams;
   route:
     | 'privacy'
+    | 'admin-root'
+    | 'admin-hospital'
+    | 'admin-hospital-branch'
+    | 'admin-hospital-doctor'
     | 'doctor-dashboard'
     | 'developer-login'
     | 'developer-admin'
@@ -35,23 +39,33 @@ interface RouterContextType {
 
 const RouterContext = createContext<RouterContextType | null>(null);
 
+function _storedHospitalSlug(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw =
+      sessionStorage.getItem('canto_hospital_admin_session') ||
+      localStorage.getItem('canto_hospital_admin_session');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return String(parsed?.hospital?.slug || '').trim();
+    }
+  } catch {
+    // ignore storage parse error
+  }
+  return '';
+}
+
 function parseRoute(pathname: string, search: string): RouteMatch {
   const queryParams = new URLSearchParams(search);
 
-  // Redirect / (and legacy /?portal=patient) to /login; preserve /?portal=admin & /?portal=doctor
+  // Redirect / (and legacy /?portal=...) to /login or canonical /admin
   if (pathname === '/' || pathname === '') {
     const portal = queryParams.get('portal');
-    if (portal === 'doctor') {
+    if (portal === 'doctor' || portal === 'admin') {
       if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/doctor/dashboard');
+        window.history.replaceState({}, '', '/admin');
       }
-      return { pathname: '/doctor/dashboard', search: '', queryParams: new URLSearchParams(), route: 'doctor-dashboard', params: {} };
-    }
-    if (portal === 'admin') {
-      if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/developer/admin');
-      }
-      return { pathname: '/developer/admin', search: '', queryParams: new URLSearchParams(), route: 'developer-admin', params: {} };
+      return { pathname: '/admin', search: '', queryParams: new URLSearchParams(), route: 'admin-root', params: {} };
     }
     if (typeof window !== 'undefined') {
       window.history.replaceState({}, '', '/login');
@@ -59,9 +73,17 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     return { pathname: '/login', search: '', queryParams: new URLSearchParams(), route: 'login', params: {} };
   }
 
-  // Central Common Login Point
+  // Central Common Login Point (+ redirects from legacy /developer/login & /hospital-admin/login)
   if (pathname === '/login' || pathname === '/signin' || pathname === '/auth') {
     return { pathname, search, queryParams, route: 'login', params: {} };
+  }
+
+  if (pathname === '/developer/login' || pathname === '/developer/signin' || pathname === '/hospital-admin/login') {
+    const targetUrl = `/login${search || ''}`;
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', targetUrl);
+    }
+    return { pathname: '/login', search, queryParams, route: 'login', params: {} };
   }
 
   // Dedicated Forgot Password Route
@@ -74,34 +96,37 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     return { pathname, search, queryParams, route: 'reset-password', params: {} };
   }
 
-  // Dedicated Developer Admin Portal Routes
-  if (pathname === '/developer/login' || pathname === '/developer/signin') {
-    return { pathname, search, queryParams, route: 'developer-login', params: {} };
-  }
-
+  // Legacy Super Admin URL redirect -> /admin or /admin/hospital/<slug>
   if (pathname === '/developer' || pathname.startsWith('/developer/') || pathname === '/admin/console') {
-    return { pathname, search, queryParams, route: 'developer-admin', params: {} };
+    const hospParam = (queryParams.get('hospital') || '').trim();
+    const targetPath = hospParam ? `/admin/hospital/${encodeURIComponent(hospParam)}` : '/admin';
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', targetPath);
+    }
+    if (hospParam) {
+      return { pathname: targetPath, search: '', queryParams: new URLSearchParams(), route: 'admin-hospital', params: { hospitalSlug: hospParam } };
+    }
+    return { pathname: '/admin', search: '', queryParams: new URLSearchParams(), route: 'admin-root', params: {} };
   }
 
-
-  // Dedicated Doctor Workspace Route
+  // Legacy Doctor Workspace URL redirect -> /admin
   if (pathname === '/doctor/dashboard' || pathname === '/doctor/dashboard/') {
-    return { pathname, search, queryParams, route: 'doctor-dashboard', params: {} };
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', '/admin');
+    }
+    return { pathname: '/admin', search: '', queryParams: new URLSearchParams(), route: 'admin-root', params: {} };
   }
 
-  // Dedicated Hospital Admin Portal Routes
-  if (pathname === '/hospital-admin/login') {
-    return { pathname, search, queryParams, route: 'hospital-admin-login', params: {} };
-  }
-
+  // Hospital Admin Invite / Password Setup
   if (pathname === '/hospital-admin/setup-password' || pathname === '/hospital-admin/invite') {
     return { pathname, search, queryParams, route: 'hospital-admin-setup', params: {} };
   }
 
+  // Legacy Hospital Admin Dashboard / Section URL redirects -> /admin or /admin/hospital/<slug>
   if (
-    pathname === '/hospital-admin/dashboard' || 
+    pathname === '/hospital-admin/dashboard' ||
+    pathname === '/hospital-admin/dashboard/' ||
     pathname === '/hospital-admin' ||
-    pathname === '/admin' ||
     pathname === '/admin/overview' ||
     pathname === '/admin/appointments' ||
     pathname === '/admin/doctors' ||
@@ -109,13 +134,81 @@ function parseRoute(pathname: string, search: string): RouteMatch {
     pathname === '/admin/departments' ||
     pathname === '/admin/profile'
   ) {
-    const subSection = pathname.startsWith('/admin/') ? pathname.replace('/admin/', '') : (queryParams.get('tab') || 'profile');
-    return { 
-      pathname, 
-      search, 
-      queryParams, 
-      route: 'hospital-admin-dashboard', 
-      params: { section: subSection } 
+    const subSection = pathname.startsWith('/admin/')
+      ? pathname.replace('/admin/', '')
+      : queryParams.get('tab') || '';
+    const storedSlug = _storedHospitalSlug();
+    const baseTarget = storedSlug ? `/admin/hospital/${encodeURIComponent(storedSlug)}` : '/admin';
+    const nextParams = new URLSearchParams(search);
+    if (subSection && subSection !== 'overview') {
+      nextParams.set('tab', subSection);
+    }
+    const qs = nextParams.toString();
+    const fullTarget = qs ? `${baseTarget}?${qs}` : baseTarget;
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', fullTarget);
+    }
+    return {
+      pathname: baseTarget,
+      search: qs ? `?${qs}` : '',
+      queryParams: nextParams,
+      route: storedSlug ? 'admin-hospital' : 'admin-root',
+      params: { ...(storedSlug ? { hospitalSlug: storedSlug } : {}), ...(subSection ? { section: subSection } : {}) },
+    };
+  }
+
+  // Canonical Admin Routes (/admin, /admin/hospital/<slug>, /admin/hospital/<slug>/branch/<slug>, /admin/hospital/<slug>/doctor/<slug>)
+  const adminBranchMatch = pathname.match(/^\/admin\/hospital\/([^/]+)\/branch\/([^/]+)\/?$/);
+  if (adminBranchMatch) {
+    return {
+      pathname,
+      search,
+      queryParams,
+      route: 'admin-hospital-branch',
+      params: {
+        hospitalSlug: decodeURIComponent(adminBranchMatch[1]),
+        branchSlug: decodeURIComponent(adminBranchMatch[2]),
+        section: queryParams.get('tab') || 'branches',
+      },
+    };
+  }
+
+  const adminDoctorMatch = pathname.match(/^\/admin\/hospital\/([^/]+)\/doctor\/([^/]+)\/?$/);
+  if (adminDoctorMatch) {
+    return {
+      pathname,
+      search,
+      queryParams,
+      route: 'admin-hospital-doctor',
+      params: {
+        hospitalSlug: decodeURIComponent(adminDoctorMatch[1]),
+        doctorSlug: decodeURIComponent(adminDoctorMatch[2]),
+        section: queryParams.get('tab') || 'doctors',
+      },
+    };
+  }
+
+  const adminHospitalMatch = pathname.match(/^\/admin\/hospital\/([^/]+)\/?$/);
+  if (adminHospitalMatch) {
+    return {
+      pathname,
+      search,
+      queryParams,
+      route: 'admin-hospital',
+      params: {
+        hospitalSlug: decodeURIComponent(adminHospitalMatch[1]),
+        section: queryParams.get('tab') || 'profile',
+      },
+    };
+  }
+
+  if (pathname === '/admin' || pathname === '/admin/') {
+    return {
+      pathname: '/admin',
+      search,
+      queryParams,
+      route: 'admin-root',
+      params: { section: queryParams.get('tab') || 'profile' },
     };
   }
 

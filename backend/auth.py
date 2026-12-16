@@ -58,7 +58,7 @@ def validate_password_strength(password: str, email: Optional[str] = None) -> No
     err = check_password_rules(password, email=email)
     if err:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=err,
         )
 

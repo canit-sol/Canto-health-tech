@@ -227,7 +227,7 @@ def book_appointment_slot(
         hs_row = catalyst_store.find_one("hospital_specialities", hospital_id=h["id"], speciality_id=resolved_spec_id)
         if hs_row is not None and not bool(hs_row.get("is_active", True)):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail="Cannot book: this speciality has been deactivated by the hospital.",
             )
 
@@ -521,7 +521,7 @@ def list_appointments(
     """
     if start_date and end_date and end_date < start_date:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="end_date must be on or after start_date.",
         )
     if not user.is_super_admin:
@@ -557,7 +557,7 @@ def list_appointments(
             )
 
     if not catalyst_store.is_test_mode and hospital_id:
-        from catalyst_store import escape_zcql
+        escape_zcql = lambda v: str(v or "").replace("\\", "\\\\").replace("'", "''")
         clauses = [f"hospital_id = '{escape_zcql(hospital_id)}'"]
         if start_date:
             clauses.append(f"appointment_date >= '{escape_zcql(start_date)}'")

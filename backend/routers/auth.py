@@ -308,7 +308,7 @@ def update_account_security(
         if clean_un:
             if not _USERNAME_RE.match(clean_un):
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=422,
                     detail="Username must be 3-40 characters using only letters, numbers, dots, underscores, or hyphens.",
                 )
             clash_un = next(
@@ -331,7 +331,7 @@ def update_account_security(
         clean_email = req.email.strip().lower()
         if not clean_email or not _EMAIL_RE.match(clean_email):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail="Please enter a valid login email address.",
             )
         if clean_email != effective_email.lower():

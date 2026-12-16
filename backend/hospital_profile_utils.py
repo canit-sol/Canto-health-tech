@@ -12,7 +12,12 @@ from fastapi import HTTPException, status
 ALLOWED_HERO_LAYOUTS = ("image_right", "image_left")
 ALLOWED_LANDING_TEMPLATES = ("default",)
 ALLOWED_SOCIAL_KEYS = ("website", "instagram", "facebook", "linkedin", "youtube")
+ALLOWED_HIGHLIGHT_ICONS = ("stethoscope", "heart", "shield", "building", "clock", "award", "users", "sparkles")
 MAX_HOSPITAL_QUOTE_LENGTH = 150
+MAX_HOSPITAL_SUBTITLE_LENGTH = 200
+MAX_HIGHLIGHT_TITLE_LENGTH = 60
+MAX_HIGHLIGHTS_COUNT = 4
+MAX_FOCUS_TEXT_LENGTH = 500
 _INTERNAL_UPLOADED_MEDIA_RE = re.compile(r"^/api/catalyst/public/flow/media/img-[a-f0-9]{16}\.(png|jpg|webp)$")
 
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
@@ -46,10 +51,68 @@ def validate_hospital_quote(raw: Optional[str]) -> str:
     cleaned = strip_html_preserve_breaks(raw)
     if len(cleaned) > MAX_HOSPITAL_QUOTE_LENGTH:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"Hero quote must be {MAX_HOSPITAL_QUOTE_LENGTH} characters or fewer (got {len(cleaned)}).",
         )
     return cleaned
+
+
+def validate_hospital_subtitle(raw: Optional[str]) -> str:
+    """Strips HTML from hero subtitle and enforces the 200-character maximum."""
+    cleaned = strip_html_preserve_breaks(raw).replace("\n", " ").strip()
+    if len(cleaned) > MAX_HOSPITAL_SUBTITLE_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Subtitle must be {MAX_HOSPITAL_SUBTITLE_LENGTH} characters or fewer (got {len(cleaned)}).",
+        )
+    return cleaned
+
+
+def validate_focus_text(raw: Optional[str]) -> str:
+    """Strips HTML from focus_text and enforces the 500-character maximum."""
+    cleaned = strip_html_preserve_breaks(raw)
+    if len(cleaned) > MAX_FOCUS_TEXT_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Focus text must be {MAX_FOCUS_TEXT_LENGTH} characters or fewer (got {len(cleaned)}).",
+        )
+    return cleaned
+
+
+def validate_hospital_highlights(raw: Any) -> str:
+    """Validates up to 4 admin highlights ({icon, title}), stripping HTML and returning canonical JSON."""
+    if raw is None or raw == "":
+        return "[]"
+    items = raw
+    if isinstance(raw, str):
+        try:
+            items = json.loads(raw)
+        except Exception:
+            raise HTTPException(status_code=422, detail="highlights must be valid JSON.")
+    if not isinstance(items, list):
+        raise HTTPException(status_code=422, detail="highlights must be a list.")
+    if len(items) > MAX_HIGHLIGHTS_COUNT:
+        raise HTTPException(
+            status_code=422,
+            detail=f"At most {MAX_HIGHLIGHTS_COUNT} highlights are allowed.",
+        )
+    sanitized: List[Dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = strip_html_preserve_breaks(item.get("title")).replace("\n", " ").strip()
+        if not title:
+            continue
+        if len(title) > MAX_HIGHLIGHT_TITLE_LENGTH:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Highlight title must be {MAX_HIGHLIGHT_TITLE_LENGTH} characters or fewer.",
+            )
+        icon = str(item.get("icon") or "sparkles").strip().lower()
+        if icon not in ALLOWED_HIGHLIGHT_ICONS:
+            icon = "sparkles"
+        sanitized.append({"icon": icon, "title": title})
+    return json.dumps(sanitized)
 
 
 def validate_hero_layout(value: Optional[str], allow_none: bool = True) -> str:
@@ -58,13 +121,13 @@ def validate_hero_layout(value: Optional[str], allow_none: bool = True) -> str:
         if allow_none:
             return "image_right"
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="hero_layout must be 'image_right' or 'image_left'.",
         )
     cleaned = str(value).strip()
     if cleaned not in ALLOWED_HERO_LAYOUTS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="hero_layout must be 'image_right' or 'image_left'.",
         )
     return cleaned
@@ -76,13 +139,13 @@ def validate_landing_template(value: Optional[str], allow_none: bool = True) -> 
         if allow_none:
             return "default"
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="landing_template must be 'default'.",
         )
     cleaned = str(value).strip()
     if cleaned not in ALLOWED_LANDING_TEMPLATES:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="landing_template must be 'default'.",
         )
     return cleaned
@@ -99,7 +162,7 @@ def validate_https_image_url(value: Optional[str], field_name: str = "hero_image
         return trimmed
     if not trimmed.lower().startswith("https://") or len(trimmed) <= 8 or re.search(r"[\s<>'\"]", trimmed):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"{field_name} must be an uploaded image or start with https:// (leave blank to omit image).",
         )
     return "https://" + trimmed[8:]
@@ -114,7 +177,7 @@ def validate_https_url(value: Optional[str], field_name: str = "url") -> Optiona
         return None
     if not trimmed.lower().startswith("https://") or len(trimmed) <= 8 or re.search(r"[\s<>'\"]", trimmed):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"{field_name} must start with https:// (leave blank to omit).",
         )
     return "https://" + trimmed[8:]

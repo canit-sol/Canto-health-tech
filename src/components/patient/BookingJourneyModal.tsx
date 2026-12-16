@@ -164,7 +164,7 @@ export const BookingJourneyModal: React.FC<BookingJourneyModalProps> = ({
       isOpen={isOpen}
       onClose={handleReset}
       title={step === 4 ? 'Appointment Confirmed' : `Book with ${doctor.profile.first_name} ${doctor.profile.last_name}`}
-      subtitle={step === 4 ? 'Your digital appointment pass is ready' : `${doctor.specialities[0]?.name || 'Specialist'} • ₹${doctor.consultation_fee}`}
+      subtitle={step === 4 ? 'Your digital appointment pass is ready' : `${doctor.specialities[0]?.name || 'Specialist'}${doctor.consultation_fee != null ? ` • ₹${doctor.consultation_fee}` : ''}`}
       maxWidth={step === 4 ? 'md' : 'xl'}
     >
       {step !== 4 && (
@@ -359,7 +359,7 @@ export const BookingJourneyModal: React.FC<BookingJourneyModalProps> = ({
               Back
             </Button>
             <Button variant="primary" onClick={handleConfirmBooking} isLoading={isSubmitting}>
-              Confirm Reservation (₹{doctor.consultation_fee})
+              Confirm Reservation{doctor.consultation_fee != null ? ` (₹${doctor.consultation_fee})` : ''}
             </Button>
           </div>
         </div>

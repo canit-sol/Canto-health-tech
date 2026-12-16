@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Hospital } from '../../types/database';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
 import { Button } from '../common/Button';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { useToast } from '../common/Toast';
@@ -176,12 +176,12 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
   const isDefaultTenant = hospital.id === 'hosp-1';
 
   return (
-    <Modal
+    <Drawer
       isOpen={isOpen}
       onClose={onClose}
       title={`Edit Hospital: ${hospital.name}`}
       subtitle="Update facility credentials, public booking URL slug, operational status, and administrator details."
-      maxWidth="xl"
+      size="xl"
     >
       <form onSubmit={handleSubmit} className="space-y-5 text-ink">
         {/* Basic Information */}
@@ -221,18 +221,18 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
                 </option>
               </select>
               {isDefaultTenant && (
-                <p className="text-[11px] text-slate-500 mt-1">Default platform tenant cannot be archived.</p>
+                <p className="text-[13px] text-slate-500 mt-1">Default platform tenant cannot be archived.</p>
               )}
             </div>
           </div>
 
           {/* Public Booking URL Slug (Super Admin Only) */}
           <div className="p-3.5 bg-canvas border border-slate-200 rounded-xl space-y-2">
-            <label className="block text-xs font-semibold text-ink uppercase tracking-wider">
+            <label className="block text-sm font-semibold text-ink">
               Public Booking URL Slug *
             </label>
             <div className="flex items-center">
-              <span className="inline-flex items-center px-3 py-2 text-xs tabular-nums bg-slate-100 text-slate-500 border border-r-0 border-slate-300 rounded-l-lg">
+              <span className="inline-flex items-center px-3 py-2 text-sm tabular-nums bg-slate-100 text-slate-500 border border-r-0 border-slate-300 rounded-l-lg">
                 {typeof window !== 'undefined' ? window.location.origin : ''}/
               </span>
               <div className="relative flex-1">
@@ -252,18 +252,18 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
               </div>
             </div>
             {slugError ? (
-              <p className="text-[11px] font-medium text-red-600 flex items-center gap-1.5">
+              <p className="text-[13px] font-medium text-red-600 flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>{slugError}</span>
               </p>
             ) : (
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[13px] text-slate-500">
                 Lowercase letters, numbers, and hyphens only (no reserved words).
               </p>
             )}
 
             {isSlugChanged && !slugError && (
-              <div className="p-2.5 bg-status-warningBg border border-amber-200 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+              <div className="p-2.5 bg-status-warningBg border border-amber-200 rounded-lg text-[13px] text-amber-900 flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold">URL redirect notice:</span>{' '}
@@ -277,7 +277,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+            <label className="block text-sm font-semibold text-ink mb-1.5">
               Short Description / Clinical Summary
             </label>
             <textarea
@@ -291,7 +291,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 City / Region
               </label>
               <div className="relative">
@@ -307,7 +307,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 License / Registration Number
               </label>
               <div className="relative">
@@ -324,7 +324,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+            <label className="block text-sm font-semibold text-ink mb-1.5">
               Branch Address
             </label>
             <input
@@ -349,7 +349,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
         <div className="pt-3 border-t border-slate-200 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Contact Phone *
               </label>
               <div className="relative">
@@ -366,7 +366,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Contact Email *
               </label>
               <div className="relative">
@@ -385,7 +385,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Primary Administrator Name
               </label>
               <div className="relative">
@@ -401,7 +401,7 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Administrator Email
               </label>
               <div className="relative">
@@ -418,9 +418,9 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
           </div>
         </div>
 
-        {/* Modal Actions */}
-        <div className="pt-4 border-t border-slate-200 flex items-center justify-between">
-          <div className="text-xs text-slate-500">
+        {/* Sticky Drawer Actions */}
+        <div className="sticky bottom-0 bg-white pt-4 pb-1 border-t border-slate-200 flex items-center justify-between">
+          <div className="text-[13px] text-slate-500">
             Route: <code className="bg-slate-100 px-1.5 py-0.5 rounded text-accent tabular-nums">/{trimmedSlug || hospital.slug}</code>
           </div>
           <div className="flex items-center gap-2">
@@ -439,6 +439,6 @@ export const EditHospitalModal: React.FC<EditHospitalModalProps> = ({
           </div>
         </div>
       </form>
-    </Modal>
+    </Drawer>
   );
 };

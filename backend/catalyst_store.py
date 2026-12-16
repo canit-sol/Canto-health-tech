@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextvars
 import json
 import os
+import random
 import re
 import subprocess
 import threading
@@ -544,10 +545,13 @@ def set_appsail_request_context(headers: Dict[str, str]):
         return None
     ctx_data = {
         "token": admin_tok,
-        "cred_type": (lowered.get("x-zc-admin-cred-type") or "token").strip(),
+        "cred_type": (lowered.get("x-zc-admin-cred-type") or "token").strip().lower(),
         "project_id": (lowered.get("x-zc-projectid") or "").strip(),
+        "project_key": (lowered.get("x-zc-project-key") or "").strip(),
+        "project_secret_key": (lowered.get("x-zc-project-secret-key") or "").strip(),
         "project_domain": (lowered.get("x-zc-project-domain") or "").strip(),
         "environment": (lowered.get("x-zc-environment") or "").strip(),
+        "user_type": (lowered.get("x-zc-user-type") or "admin").strip(),
         "headers": dict(headers),
     }
     return _APPSAIL_REQUEST_CTX.set(ctx_data)
@@ -703,6 +707,25 @@ class LiveCatalystTransport:
             )
 
     def _headers(self, force_refresh: bool = False) -> Dict[str, str]:
+        req_ctx = get_appsail_request_context()
+        if req_ctx and req_ctx.get("token"):
+            prefix = "Zoho-ticket" if req_ctx.get("cred_type") == "ticket" else "Zoho-oauthtoken"
+            hdrs = {
+                "Authorization": f"{prefix} {req_ctx['token']}",
+                "X-Catalyst-Environment": self._env_name(),
+                "X-CATALYST-USER": req_ctx.get("user_type") or "admin",
+                "Accept": "application/vnd.catalyst.v2+json",
+                "Content-Type": "application/json",
+            }
+            if req_ctx.get("project_secret_key"):
+                hdrs["X-ZC-PROJECT-SECRET-KEY"] = req_ctx["project_secret_key"]
+            if req_ctx.get("project_key"):
+                hdrs["PROJECT_ID"] = req_ctx["project_key"]
+            org_id = self._org_id()
+            if org_id:
+                hdrs["CATALYST-ORG"] = org_id
+            return hdrs
+
         token = self.get_access_token(force_refresh=force_refresh)
         hdrs = {
             "Authorization": f"Bearer {token}",
@@ -721,7 +744,8 @@ class LiveCatalystTransport:
 
         url = f"{self._console_url()}{path}"
         kwargs.setdefault("timeout", 25)
-        for attempt in range(2):
+        max_attempts = 5
+        for attempt in range(max_attempts):
             try:
                 resp = self._session.request(method, url, headers=self._headers(force_refresh=(attempt == 1)), **kwargs)
             except requests.RequestException as exc:
@@ -729,9 +753,16 @@ class LiveCatalystTransport:
 
             if resp.status_code == 401 and attempt == 0:
                 continue
+            if resp.status_code == 429:
+                if attempt < max_attempts - 1:
+                    delay = min(1.5, 0.15 * (2 ** attempt)) + random.uniform(0.0, 0.15)
+                    time.sleep(delay)
+                    continue
+                return resp
             if resp.status_code >= 500:
-                if attempt == 0:
-                    time.sleep(0.5)
+                if attempt < max_attempts - 1:
+                    delay = min(1.5, 0.15 * (2 ** attempt)) + random.uniform(0.0, 0.15)
+                    time.sleep(delay)
                     continue
                 raise CatalystUnavailableError(
                     f"Zoho Catalyst Data Store returned HTTP {resp.status_code}: {resp.text[:300]}"
@@ -938,7 +969,7 @@ class CatalystStore:
         if len(unique_tables) == 1:
             t = unique_tables[0]
             return {t: self.list_all(t)}
-        max_workers = min(8, len(unique_tables))
+        max_workers = min(4, len(unique_tables))
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = {t: pool.submit(contextvars.copy_context().run, self.list_all, t) for t in unique_tables}
             return {t: fut.result() for t, fut in futures.items()}

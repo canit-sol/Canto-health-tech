@@ -579,7 +579,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         speciality_name: activeBranchInfo?.speciality?.name,
         branch_name: activeBranchInfo?.branch_name,
         branch_address: activeBranchInfo?.full_address || activeBranchInfo?.address || null,
-        consultation_fee: activeBranchInfo?.consultation_fee ?? 0,
+        consultation_fee: activeBranchInfo?.consultation_fee ?? null,
         slot_duration_minutes: activeBranchInfo?.slot_duration_minutes ?? null,
         working_days: activeBranchInfo?.working_days || [],
         next_available: activeBranchInfo?.next_available || null,
@@ -1202,7 +1202,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 border-b border-ink-divider pb-3">
+              <div className={`flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 ${confirmedReceipt.consultation_fee != null ? 'border-b border-ink-divider pb-3' : ''}`}>
                 <span className="text-ink-muted">Visit Type</span>
                 <span className="font-semibold text-accent inline-flex items-center gap-1.5">
                   <Building2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1210,12 +1210,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1">
-                <span className="text-ink-muted">Consultation Fee</span>
-                <span className="font-semibold text-ink">
-                  ₹{confirmedReceipt.consultation_fee} · Pay at the hospital
-                </span>
-              </div>
+              {confirmedReceipt.consultation_fee != null && (
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1">
+                  <span className="text-ink-muted">Consultation Fee</span>
+                  <span className="font-semibold text-ink">
+                    ₹{confirmedReceipt.consultation_fee} · Pay at the hospital
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-3">
@@ -1266,7 +1268,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
               <img
                 src={hospital.logo_url}
                 alt={hospital.name}
-                className="w-10 h-10 rounded-xl object-cover border border-ink-divider bg-white shrink-0"
+                className="h-10 w-auto max-w-[160px] object-contain shrink-0"
               />
             ) : (
               <div

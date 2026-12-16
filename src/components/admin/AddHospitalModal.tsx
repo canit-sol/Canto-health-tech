@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Hospital } from '../../types/database';
 import { generateHospitalSlug } from '../../lib/supabaseClient';
 import { apiUrl } from '../../lib/apiConfig';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
 import { Button } from '../common/Button';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { useToast } from '../common/Toast';
@@ -226,11 +226,11 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
   };
 
   return (
-    <Modal
+    <Drawer
       isOpen={isOpen}
       onClose={handleResetAndClose}
       title={createdHospital ? 'Hospital Successfully Onboarded!' : '+ Onboard New Hospital Tenant'}
-      maxWidth="xl"
+      size="xl"
     >
       {createdHospital ? (
         <div className="space-y-6 py-2">
@@ -350,21 +350,21 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
           </div>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <p className="text-xs text-ink-muted">
+        <form onSubmit={handleSubmit} className="space-y-6 text-sm">
+          <p className="text-[13px] text-ink-muted">
             Onboard a healthcare network, hospital, or polyclinic onto CANTO. Dedicated landing routes and direct doctor booking URLs are generated automatically.
           </p>
 
           {/* Section 1: Hospital Profile */}
           <div className="space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
+            <h4 className="text-[13px] font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
               <Building2 className="w-4 h-4" />
               1. Hospital Details
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Hospital Name *
                 </label>
                 <input
@@ -378,11 +378,11 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   URL Slug (Public Route) *
                 </label>
                 <div className="flex items-center">
-                  <span className="px-2.5 py-2 bg-gray-100 border border-r-0 border-ink-border rounded-l-lg text-xs text-ink-muted tabular-nums">
+                  <span className="px-2.5 py-2 bg-gray-100 border border-r-0 border-ink-border rounded-l-lg text-sm text-ink-muted tabular-nums">
                     /
                   </span>
                   <input
@@ -398,7 +398,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Short Description / Specialty Focus
               </label>
               <textarea
@@ -420,7 +420,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               />
 
               <div>
-                <label className="block text-xs font-semibold text-ink uppercase tracking-wider mb-1.5">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   City &amp; State *
                 </label>
                 <input
@@ -436,7 +436,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Contact Phone Number *
                 </label>
                 <input
@@ -450,7 +450,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Official Email Address *
                 </label>
                 <input
@@ -467,14 +467,14 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
 
           {/* Section 2: Primary Administrator */}
           <div className="pt-4 border-t border-ink-divider space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
+            <h4 className="text-[13px] font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
               <UserCheck className="w-4 h-4" />
               2. Primary Hospital Administrator
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Admin Full Name
                 </label>
                 <input
@@ -487,7 +487,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Admin Login Email
                 </label>
                 <input
@@ -503,14 +503,14 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
 
           {/* Section 3: Initial Branch / Facility */}
           <div className="pt-4 border-t border-ink-divider space-y-4">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
+            <h4 className="text-[13px] font-bold uppercase tracking-wider text-accent flex items-center gap-1.5">
               <MapPin className="w-4 h-4" />
               3. Initial Branch Facility
             </h4>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Branch Name
                 </label>
                 <input
@@ -523,7 +523,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-ink mb-1">
+                <label className="block text-sm font-semibold text-ink mb-1.5">
                   Branch Code
                 </label>
                 <input
@@ -537,7 +537,7 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-ink mb-1">
+              <label className="block text-sm font-semibold text-ink mb-1.5">
                 Branch Address Line
               </label>
               <input
@@ -550,8 +550,8 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
             </div>
           </div>
 
-          {/* Action Buttons */}
-          <div className="pt-6 border-t border-ink-divider flex justify-end gap-3">
+          {/* Sticky Action Buttons */}
+          <div className="sticky bottom-0 bg-white pt-4 pb-1 border-t border-ink-divider flex justify-end gap-3">
             <Button
               type="button"
               variant="ghost"
@@ -570,6 +570,6 @@ export const AddHospitalModal: React.FC<AddHospitalModalProps> = ({
           </div>
         </form>
       )}
-    </Modal>
+    </Drawer>
   );
 };

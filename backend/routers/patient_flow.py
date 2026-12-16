@@ -24,6 +24,24 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from catalyst_store import catalyst_store, CatalystDuplicateError
+
+_LANDING_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_LANDING_CACHE_TTL_SECONDS = 60.0
+
+
+def invalidate_landing_cache(hospital_id: Optional[str] = None, slug: Optional[str] = None) -> None:
+    """Invalidate 60s public landing cache when hospital profile/branches/doctors change."""
+    if not hospital_id and not slug:
+        _LANDING_CACHE.clear()
+        return
+    slug_low = (slug or "").strip().lower()
+    to_remove = [
+        k for k, (_, payload) in _LANDING_CACHE.items()
+        if (slug_low and k == slug_low)
+        or (hospital_id and str((payload.get("hospital") or {}).get("id") or "") == str(hospital_id))
+    ]
+    for k in to_remove:
+        _LANDING_CACHE.pop(k, None)
 from auth import (
     get_client_ip,
     require_super_admin,
@@ -538,8 +556,12 @@ def get_hospital_flow_data(hospital_slug: str):
             "tagline": h.get("tagline"),
             "description": h.get("description"),
             "quote": h.get("quote"),
+            "subtitle": h.get("subtitle") or "",
             "about": h.get("about"),
             "hero_image_url": h.get("hero_image_url"),
+            "highlights": _parse_json_field(h.get("highlights"), []),
+            "focus_text": h.get("focus_text") or "",
+            "focus_image_url": h.get("focus_image_url") or "",
             "hero_layout": h.get("hero_layout") or "image_right",
             "landing_template": h.get("landing_template") or "default",
             "is_published": True,
@@ -580,6 +602,88 @@ def get_hospital_flow_data(hospital_slug: str):
             for b in branches
         ],
     }
+
+
+@router.get("/{hospital_slug}/landing")
+def get_hospital_public_landing(hospital_slug: str):
+    """
+    Aggregated public landing endpoint with 60-second server-side cache.
+    Returns hospital profile fields, active branches, specialities with active doctors,
+    and computed counts. Cache invalidates on hospital profile save.
+    """
+    cache_key = hospital_slug.strip().lower()
+    now = time.monotonic()
+    cached = _LANDING_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _LANDING_CACHE_TTL_SECONDS:
+        return {**cached[1], "cache_hit": True}
+
+    base_payload = get_hospital_flow_data(hospital_slug)
+    if base_payload.get("redirect") or base_payload.get("coming_soon"):
+        return {**base_payload, "cache_hit": False}
+
+    branches = base_payload.get("branches") or []
+    spec_map: Dict[str, Dict[str, Any]] = {}
+    for b in branches:
+        for sp in b.get("specialities") or []:
+            sid = str(sp.get("id") or "")
+            if sid and sid not in spec_map:
+                spec_map[sid] = {
+                    "id": sp.get("id"),
+                    "name": sp.get("name"),
+                    "slug": sp.get("slug"),
+                }
+
+    specialities = sorted(spec_map.values(), key=lambda x: (x.get("name") or "").lower())
+    active_doctors_count = sum(int(b.get("doctor_count") or 0) for b in branches)
+
+    hosp_id = (base_payload.get("hospital") or {}).get("id")
+    doctors_list: List[Dict[str, Any]] = []
+    if hosp_id:
+        active_branch_ids = {str(b.get("id") or "") for b in branches}
+        assigns = catalyst_store.select("doctor_assignments", where={"hospital_id": hosp_id})
+        active_doc_ids = {
+            str(a.get("doctor_id") or "")
+            for a in assigns
+            if bool(a.get("is_active", True)) and str(a.get("branch_id") or "") in active_branch_ids
+        }
+        if active_doc_ids:
+            all_docs = {str(d.get("id") or ""): d for d in catalyst_store.list_all("doctors") if d.get("id")}
+            all_users = {str(u.get("id") or ""): u for u in catalyst_store.list_all("users") if u.get("id")}
+            slug_rows = catalyst_store.select("hospital_doctor_slugs", where={"hospital_id": hosp_id})
+            slug_by_doc = {str(s.get("doctor_id") or ""): s.get("slug") for s in slug_rows if s.get("doctor_id")}
+            hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hosp_id})
+            spec_name_by_id = {str(hs.get("speciality_id") or ""): hs.get("name") for hs in hs_rows if hs.get("speciality_id")}
+            for did in active_doc_ids:
+                d = all_docs.get(did)
+                if not d or not bool(d.get("is_active", True)):
+                    continue
+                u = all_users.get(str(d.get("user_id") or "")) or {}
+                full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or "Doctor"
+                doc_slug = slug_by_doc.get(did) or d.get("slug") or did
+                doctors_list.append({
+                    "id": did,
+                    "name": full_name,
+                    "slug": doc_slug,
+                    "avatar_url": u.get("avatar_url") or d.get("avatar_url") or "",
+                    "speciality_name": spec_name_by_id.get(str(d.get("speciality_id") or "")) or "",
+                    "experience_years": d.get("experience_years"),
+                    "qualification": d.get("qualification") or "",
+                })
+            doctors_list.sort(key=lambda x: (x.get("name") or "").lower())
+
+    payload = {
+        **base_payload,
+        "specialities": specialities,
+        "doctors": doctors_list,
+        "counts": {
+            "active_doctors_count": max(active_doctors_count, len(doctors_list)),
+            "specialities_count": len(specialities),
+            "branches_count": len(branches),
+        },
+        "cache_hit": False,
+    }
+    _LANDING_CACHE[cache_key] = (now, payload)
+    return payload
 
 
 # ==============================================================================

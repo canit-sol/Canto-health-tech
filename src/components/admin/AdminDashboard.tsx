@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { Hospital, Branch, Doctor, Appointment, WhatsAppNotification } from '../../types/database';
 import { Button } from '../common/Button';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
 import { useToast } from '../common/Toast';
 import { useRouter } from '../../lib/router';
 import { DSButton, DSCard, DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
@@ -54,20 +54,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const allAppointments = backendAppointments;
   const allNotifications = backendNotifications;
 
-  // Navigation Scope: 'platform' (main console level) or 'hospital' (inside an opened workspace)
-  const [activeScope, setActiveScope] = useState<'platform' | 'hospital'>(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const urlHosp = urlParams.get('hospital');
-      if (urlHosp) {
-        return 'hospital';
-      }
-      if (urlParams.get('tab') === 'hospitals') {
-        return 'platform';
-      }
+  // Navigation Scope: 'platform' (main console level; hospital workspaces open HospitalAdminDashboard at /admin/hospital/:slug)
+  const [activeScope, setActiveScope] = useState<'platform' | 'hospital'>('platform');
+
+  // If landed with legacy ?hospital=... query param, redirect to canonical /admin/hospital/:slug
+  useEffect(() => {
+    if (typeof window === 'undefined' || allHospitals.length === 0) return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlHosp = urlParams.get('hospital');
+    if (!urlHosp) return;
+    const found = allHospitals.find((h) => h.id === urlHosp || h.slug === urlHosp);
+    if (found) {
+      const view = urlParams.get('view') || 'overview';
+      openHospitalWorkspace(found.id, view as any);
     }
-    return activeSubTab === 'hospitals' ? 'platform' : (activeSubTab && activeSubTab !== 'overview' ? 'hospital' : 'platform');
-  });
+  }, [allHospitals.length]);
 
   // Platform Navigation tab: 'overview' | 'hospitals'
   const [platformTab, setPlatformTab] = useState<'overview' | 'hospitals'>(() => {
@@ -120,26 +121,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   }, [allHospitals, selectedHospitalId, hospital]);
 
-  // Open a specific hospital's workspace and dynamically reveal its navigation
+  // Open a specific hospital's workspace using the shared HospitalAdminDashboard route
   const openHospitalWorkspace = (hospId: string, targetSubTab: typeof hospitalTab = 'overview') => {
     if (!hospId) return;
-    setSelectedHospitalId(hospId);
-    setActiveScope('hospital');
-    setHospitalTab(targetSubTab);
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem('canto_active_hospital_id', hospId);
-      const url = new URL(window.location.href);
-      url.searchParams.set('hospital', hospId);
-      url.searchParams.set('view', targetSubTab);
-      url.searchParams.delete('tab');
-      window.history.pushState({ scope: 'hospital', hospital: hospId, view: targetSubTab }, '', url.toString());
-    }
-    const targetHosp = allHospitals.find(h => h.id === hospId);
-    showToast({
-      type: 'info',
-      title: 'Hospital Workspace Active',
-      message: `Opened workspace for ${targetHosp?.name || 'facility'}.`
-    });
+    const targetHosp = allHospitals.find((h) => h.id === hospId || h.slug === hospId);
+    const slug = targetHosp?.slug || hospId;
+    const tabMap: Record<string, string> = {
+      overview: 'profile',
+      doctors: 'doctors',
+      branches: 'branches',
+      appointments: 'appointments',
+    };
+    const mappedTab = tabMap[targetSubTab] || 'profile';
+    navigate(`/admin/hospital/${encodeURIComponent(slug)}?tab=${mappedTab}`);
   };
 
   // Switch between hospitals while maintaining current subtab navigation structure
@@ -203,13 +197,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (urlHosp && allHospitals.some(h => h.id === urlHosp || h.slug === urlHosp)) {
         const found = allHospitals.find(h => h.id === urlHosp || h.slug === urlHosp);
         if (found) {
-          setSelectedHospitalId(found.id);
-          setActiveScope('hospital');
-          if (urlView && ['overview', 'doctors', 'branches', 'appointments', 'outbox', 'logs'].includes(urlView)) {
-            setHospitalTab(urlView as any);
-          } else {
-            setHospitalTab('overview');
-          }
+          openHospitalWorkspace(found.id, (urlView as any) || 'overview');
         }
       } else {
         setActiveScope('platform');
@@ -474,7 +462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [docLastName, setDocLastName] = useState('');
   const [docEmail, setDocEmail] = useState('');
   const [docQualification, setDocQualification] = useState('');
-  const [docFee, setDocFee] = useState('1000');
+  const [docFee, setDocFee] = useState('');
   const [docBio, setDocBio] = useState('');
 
   // Add Branch Form State
@@ -695,7 +683,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           qualification: docQualification.trim() || 'MBBS, MD',
           experience_years: 6,
           bio: docBio.trim() || 'Consultant clinician and healthcare specialist.',
-          consultation_fee: parseFloat(docFee) || 900,
+          consultation_fee: docFee.trim() === '' ? null : parseFloat(docFee),
           medical_license_number: `REG-${Date.now().toString().slice(-6)}`,
           hospital_id: currentHospital.id,
           branch_id: hospitalBranches[0]?.id,
@@ -863,7 +851,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   if (!isAuthenticated) {
     return (
       <DeveloperSignIn
-        targetDestination={typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/developer/admin'}
+        targetDestination={typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/admin'}
         onSuccess={(token, user) => {
           setIsAuthenticated(true);
           setDeveloperUser(user);
@@ -1095,28 +1083,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {allHospitals.length}
             </span>
           </button>
-
-          {activeScope === 'hospital' && currentHospital && (
-            <div className="pt-2 mt-2 border-t border-ink-divider/70 space-y-1">
-              <div className="px-3 py-1 text-xs font-semibold text-accent truncate">
-                {currentHospital.name}
-              </div>
-              {(['overview', 'doctors', 'branches', 'appointments', 'outbox', 'logs'] as const).map((tabKey) => (
-                <button
-                  key={tabKey}
-                  type="button"
-                  onClick={() => selectHospitalTab(tabKey)}
-                  className={`w-full text-left px-3 py-2 rounded-xl text-sm font-medium capitalize transition-colors ${
-                    hospitalTab === tabKey
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:bg-canvas-subtle'
-                  }`}
-                >
-                  {tabKey === 'branches' ? 'Facilities' : tabKey === 'outbox' ? 'WhatsApp Outbox' : tabKey === 'logs' ? 'Logs & Audit' : tabKey}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       )}
 
@@ -1162,113 +1128,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </span>
               </button>
             </div>
-
-            {/* DYNAMIC HOSPITAL WORKSPACE NAVIGATION (ONLY REVEALED WHEN ACTIVE SCOPE IS HOSPITAL) */}
-            {activeScope === 'hospital' && currentHospital && (
-              <div className="space-y-1 pt-4 border-t border-ink-divider/60 transition-all duration-200">
-                <div className="px-3 pb-1.5">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted/80 block">
-                    Workspace
-                  </span>
-                  <span className="text-xs font-semibold text-accent truncate block mt-0.5" title={currentHospital.name}>
-                    {currentHospital.name}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('overview')}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'overview'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <Home className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'overview' ? 'text-accent' : 'text-ink-muted'}`} />
-                  <span>Overview</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('doctors')}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'doctors'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
-                    <Users className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'doctors' ? 'text-accent' : 'text-ink-muted'}`} />
-                    <span>Doctors</span>
-                  </div>
-                  <span className="text-[11px] font-semibold bg-white border border-ink-divider text-ink-muted px-2 py-0.5 rounded-full shrink-0">
-                    {hospitalDoctors.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('branches')}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'branches'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
-                    <Building className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'branches' ? 'text-accent' : 'text-ink-muted'}`} />
-                    <span>Facilities</span>
-                  </div>
-                  <span className="text-[11px] font-semibold bg-white border border-ink-divider text-ink-muted px-2 py-0.5 rounded-full shrink-0">
-                    {hospitalBranches.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('appointments')}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'appointments'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 whitespace-nowrap flex-nowrap">
-                    <Calendar className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'appointments' ? 'text-accent' : 'text-ink-muted'}`} />
-                    <span>Appointments</span>
-                  </div>
-                  <span className="text-[11px] font-semibold bg-white border border-ink-divider text-ink-muted px-2 py-0.5 rounded-full shrink-0">
-                    {hospitalAppointments.length}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('outbox')}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'outbox'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <MessageSquare className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'outbox' ? 'text-accent' : 'text-ink-muted'}`} />
-                  <span>WhatsApp Outbox</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectHospitalTab('logs')}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
-                    activeScope === 'hospital' && hospitalTab === 'logs'
-                      ? 'bg-accent-soft text-accent font-semibold'
-                      : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
-                  }`}
-                >
-                  <FileText className={`w-4 h-4 shrink-0 ${activeScope === 'hospital' && hospitalTab === 'logs' ? 'text-accent' : 'text-ink-muted'}`} />
-                  <span>Logs &amp; Audit</span>
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Bottom Sidebar: Internal developer notice */}
@@ -1529,247 +1388,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div>
                         <div className="font-semibold text-slate-800">Zoho CPaaS &amp; AppSail</div>
                         <div className="text-[10px] text-slate-400">FastAPI backend connected</div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
-                      Ready
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Fallback Empty State if Hospital Scope is selected with no currentHospital */}
-          {activeScope === 'hospital' && !currentHospital && (
-            <div className="max-w-6xl py-6">
-              {isLoadingHospitals ? (
-                <DSSkeletonCard lines={3} />
-              ) : (
-                <DSEmptyState
-                  icon={<Building2 className="w-8 h-8" />}
-                  title="No hospitals yet. Add your first hospital"
-                  description="No hospital workspace is available yet. Add your first hospital to continue."
-                  actionLabel="Add Hospital"
-                  onAction={() => setIsAddHospitalOpen(true)}
-                />
-              )}
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 1: OVERVIEW                                  */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'overview' && (
-            <div className="space-y-6 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-              </div>
-              {/* CLEAN UNIFIED WORKSPACE HEADING */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="text-2xl font-bold text-ink tracking-tight">
-                      {currentHospital.name}
-                    </h1>
-
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                      currentHospital.status === 'onboarding'
-                        ? 'bg-status-warningBg text-amber-800 border border-amber-200'
-                        : currentHospital.status === 'archived' || !currentHospital.is_active
-                        ? 'bg-slate-100 text-slate-600 border border-slate-200'
-                        : 'bg-status-successBg text-status-successInk border border-status-successBorder'
-                    }`}>
-                      {currentHospital.status ? currentHospital.status.toUpperCase() : 'ACTIVE'}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 mt-1">
-                    <span>{currentHospital.city || 'Bengaluru'}</span>
-                    <span className="text-slate-300">&bull;</span>
-                    <a 
-                      href={`/${currentHospital.slug}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer" 
-                      className="tabular-nums text-accent hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <span>/{currentHospital.slug}</span>
-                      <ExternalLink className="w-3 h-3 shrink-0" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => handleCopy(`/${currentHospital.slug}`, 'Public Booking Link')}
-                      className="px-2 py-0.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded text-[11px] font-medium text-slate-600 inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                    >
-                      {copiedUrl === `/${currentHospital.slug}` ? (
-                        <>
-                          <Check className="w-3 h-3 text-status-successInk shrink-0" />
-                          <span className="text-status-successInk">Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span>Copy</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* ONE EDIT DETAILS BUTTON */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setEditingHospital(currentHospital);
-                      setIsEditHospitalOpen(true);
-                    }}
-                    className="text-xs inline-flex items-center gap-2 h-8 px-3 whitespace-nowrap"
-                  >
-                    <Edit className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span>Edit Details</span>
-                  </Button>
-                </div>
-              </div>
-
-              {/* 4 COMPACT, BALANCED METRIC CARDS */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] font-medium text-slate-500 block">Total Appointments</span>
-                    <div className="text-xl font-bold text-ink mt-0.5">{hospitalAppointments.length}</div>
-                  </div>
-                  <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
-                    <Calendar className="w-4 h-4 text-slate-500" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] font-medium text-slate-500 block">Booked</span>
-                    <div className="text-xl font-bold text-status-successInk mt-0.5">{confirmedAppointments}</div>
-                  </div>
-                  <div className="w-8 h-8 rounded-lg bg-status-successBg border border-status-successBorder flex items-center justify-center shrink-0">
-                    <Check className="w-4 h-4 text-status-successInk" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] font-medium text-slate-500 block">Completed</span>
-                    <div className="text-xl font-bold text-blue-700 mt-0.5">{completedAppointments}</div>
-                  </div>
-                  <div className="w-8 h-8 rounded-lg bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4 text-blue-600" />
-                  </div>
-                </div>
-
-                <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
-                  <div>
-                    <span className="text-[11px] font-medium text-slate-500 block">Cancelled</span>
-                    <div className="text-xl font-bold text-slate-500 mt-0.5">{cancelledAppointments}</div>
-                  </div>
-                  <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center shrink-0">
-                    <XCircle className="w-4 h-4 text-slate-400" />
-                  </div>
-                </div>
-              </div>
-
-              {/* COMPACT FACILITY PROFILE SECTION */}
-              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-3.5">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700">Facility Profile</h2>
-                    <span className="text-[11px] tabular-nums text-slate-400 font-medium">({currentHospital.license_number})</span>
-                  </div>
-                  <span className="text-xs text-slate-500">
-                    <strong>{hospitalBranches.length}</strong> active {hospitalBranches.length === 1 ? 'branch' : 'branches'}
-                  </span>
-                </div>
-
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {currentHospital.description || 'Comprehensive clinical care and outpatient services.'}
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-slate-600 pt-1">
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">LOCATION</span>
-                    <div className="text-slate-800">{currentHospital.address || 'Branch Road'}</div>
-                    <div className="text-slate-500">{currentHospital.city || 'Bengaluru'}</div>
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">CONTACTS</span>
-                    <div className="text-slate-800">{currentHospital.contact_phone}</div>
-                    <div className="text-slate-500">{currentHospital.contact_email}</div>
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] font-bold uppercase text-slate-400 block mb-0.5">PRIMARY ADMINISTRATOR</span>
-                    <div className="text-slate-800">{currentHospital.admin_name || 'Dr. Admin'}</div>
-                    <div className="text-slate-500">{currentHospital.admin_email || currentHospital.contact_email}</div>
-                  </div>
-                </div>
-              </div>
-
-              {/* SYSTEM INTEGRITY AUDIT (COMPACT) */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  System Integrity &amp; Multi-Tenant Status
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between shadow-xs">
-                    <div className="flex items-center gap-2.5">
-                      <Database className="w-4 h-4 text-slate-500" />
-                      <div>
-                        <div className="font-semibold text-slate-800">Row Level Security</div>
-                        <div className="text-[10px] text-slate-400">All 33 tables isolated</div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
-                      Active
-                    </span>
-                  </div>
-
-                  <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between shadow-xs">
-                    <div className="flex items-center gap-2.5">
-                      <Layers className="w-4 h-4 text-slate-500" />
-                      <div>
-                        <div className="font-semibold text-slate-800">Concurrency Lock</div>
-                        <div className="text-[10px] text-slate-400">Unique slot reservations</div>
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
-                      Active
-                    </span>
-                  </div>
-
-                  <div className="bg-white border border-slate-200 rounded-xl p-3 flex items-center justify-between shadow-xs">
-                    <div className="flex items-center gap-2.5">
-                      <ShieldCheck className="w-4 h-4 text-slate-500" />
-                      <div>
-                        <div className="font-semibold text-slate-800">WhatsApp Gateway</div>
-                        <div className="text-[10px] text-slate-400">Zoho CPaaS ready</div>
                       </div>
                     </div>
                     <span className="text-[10px] font-semibold text-status-successInk bg-status-successBg border border-status-successBorder px-1.5 py-0.5 rounded">
@@ -2085,419 +1703,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
           )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 2: DOCTORS ROSTER                           */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'doctors' && (
-            <div className="space-y-5 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-                <span>/</span>
-                <span className="text-slate-600">Doctors</span>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
-                <div>
-                  <h1 className="text-2xl font-bold text-ink tracking-tight">
-                    Clinicians &amp; Roster
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Affiliated practitioners for {currentHospital.name} ({hospitalDoctors.length} doctors).
-                  </p>
-                </div>
-                <Button
-                  variant="primary"
-                  onClick={() => setIsAddDoctorOpen(true)}
-                  className="bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>Add Doctor</span>
-                </Button>
-              </div>
-
-              {hospitalDoctors.length === 0 ? (
-                <DSEmptyState
-                  icon={<Users className="w-8 h-8" />}
-                  title="No clinicians registered yet"
-                  description="Add doctors to this hospital workspace to publish their schedules and booking links."
-                  actionLabel="Add Doctor"
-                  onAction={() => setIsAddDoctorOpen(true)}
-                />
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 shadow-xs overflow-hidden">
-                  {hospitalDoctors.map((item: any) => {
-                    const d = item.doctor || item;
-                    const profile = d?.profile || {};
-                    const docName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || d?.name || 'Clinician';
-                    const fee = item.fee ?? item.assignments?.[0]?.consultation_fee ?? d?.consultation_fee ?? '—';
-                    const docBookingUrl = resolveDoctorBookingUrl(currentHospital?.slug, currentHospital?.name, item);
-                    return (
-                      <div key={d.id || docName} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors">
-                        <div className="flex items-center gap-3">
-                          <img
-                            src={profile.avatar_url || '/canto-icon.png'}
-                            alt={docName}
-                            className="w-10 h-10 rounded-lg object-cover border border-slate-200"
-                          />
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-semibold text-ink">
-                                {docName}
-                              </span>
-                              {d?.medical_license_number && (
-                                <span className="text-[10px] text-slate-400 tabular-nums">({d.medical_license_number})</span>
-                              )}
-                            </div>
-                            <p className="text-xs text-slate-500">
-                              {d?.qualification || 'MD'} &bull; {d?.experience_years ?? 0}y exp &bull; {d?.specialities?.[0]?.name || 'Specialist'}
-                            </p>
-                            {docBookingUrl && (
-                              <a
-                                href={docBookingUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="mt-1 inline-flex items-center gap-1 text-[11px] tabular-nums text-accent hover:underline"
-                              >
-                                <span>{docBookingUrl}</span>
-                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                              </a>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-3">
-                          <div className="text-right">
-                            <span className="text-xs font-bold text-slate-800">₹{fee}</span>
-                            <span className="block text-[10px] text-slate-400">Consultation</span>
-                          </div>
-
-                          {docBookingUrl && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(docBookingUrl, 'Doctor Booking Link')}
-                              className="px-2.5 py-1 text-xs font-medium bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-600 rounded-md inline-flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              {copiedUrl === docBookingUrl ? (
-                                <>
-                                  <Check className="w-3 h-3 text-status-successInk shrink-0" />
-                                  <span className="text-status-successInk">Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3 text-slate-400 shrink-0" />
-                                  <span>Copy Link</span>
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 3: FACILITIES (BRANCHES)                    */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'branches' && (
-            <div className="space-y-5 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-                <span>/</span>
-                <span className="text-slate-600">Facilities</span>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200">
-                <div>
-                  <h1 className="text-2xl font-bold text-ink tracking-tight">
-                    Facilities &amp; Hubs
-                  </h1>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Physical branches and outpatient clinics for {currentHospital.name} ({hospitalBranches.length} locations).
-                  </p>
-                </div>
-                <Button
-                  variant="primary"
-                  onClick={() => setIsAddBranchOpen(true)}
-                  className="bg-accent hover:bg-accent-hover text-white text-xs font-semibold inline-flex items-center gap-2 h-8 px-3 rounded-lg shadow-xs whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
-                  <span>Add Facility</span>
-                </Button>
-              </div>
-
-              {hospitalBranches.length === 0 ? (
-                <DSEmptyState
-                  icon={<Building className="w-8 h-8" />}
-                  title="No facilities yet"
-                  description="Add a branch or outpatient clinic to configure department schedules and bookings."
-                  actionLabel="Add Facility"
-                  onAction={() => setIsAddBranchOpen(true)}
-                />
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {hospitalBranches.map(b => (
-                    <div key={b.id} className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-2">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-ink">{b.name}</h3>
-                        <span className="text-[10px] tabular-nums font-semibold bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">
-                          {b.code}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        {b.address_line1}, {b.city}, {b.state}
-                      </p>
-                      <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-                        <span>Phone: {b.phone}</span>
-                        <span className="text-status-successInk font-medium flex items-center gap-1">
-                          <Check className="w-3 h-3" />
-                          Operational
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 4: APPOINTMENTS LEDGER                      */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'appointments' && (
-            <div className="space-y-5 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-                <span>/</span>
-                <span className="text-slate-600">Appointments</span>
-              </div>
-              <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-ink tracking-tight">
-                  Appointments Ledger
-                </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Bookings for {currentHospital.name} ({hospitalAppointments.length} records).
-                </p>
-              </div>
-
-              {hospitalAppointments.length === 0 ? (
-                <DSEmptyState
-                  icon={<Calendar className="w-8 h-8" />}
-                  title="No appointments recorded yet"
-                  description="Patient bookings for this hospital will appear here."
-                />
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 shadow-xs overflow-hidden">
-                  {hospitalAppointments.map(a => (
-                    <div key={a.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="tabular-nums font-bold text-xs text-accent">{a.booking_reference}</span>
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase bg-status-successBg text-status-successInk border border-status-successBorder">
-                            {a.status}
-                          </span>
-                          <span className="text-slate-400">({a.consultation_type})</span>
-                        </div>
-                        <p className="text-slate-800 font-medium mt-0.5">
-                          Patient: {a.patient?.profile?.first_name || 'Patient'} {a.patient?.profile?.last_name || ''} &bull; Doctor: {a.doctor?.profile?.first_name || 'Doctor'} {a.doctor?.profile?.last_name || ''} &bull; Branch: {a.branch?.name || a.branch_name || '—'}
-                        </p>
-                        <p className="text-slate-400 text-[11px]">
-                          Slot: {a.appointment_date} at {a.start_time} - {a.end_time} &bull; {a.chief_complaint}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <select
-                          value={a.status}
-                          onChange={(e) => handleUpdateAppointmentStatus(a.id, e.target.value)}
-                          className="text-xs border border-slate-200 rounded-md px-2 py-1 bg-white font-medium text-slate-700 outline-none"
-                        >
-                          <option value="booked">Booked</option>
-                          <option value="in_consultation">In Consultation</option>
-                          <option value="completed">Completed</option>
-                          <option value="cancelled">Cancelled</option>
-                        </select>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 5: WHATSAPP OUTBOX                          */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'outbox' && (
-            <div className="space-y-5 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-                <span>/</span>
-                <span className="text-slate-600">WhatsApp Outbox</span>
-              </div>
-              <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-ink tracking-tight">
-                  WhatsApp Outbox
-                </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Transactional CPaaS messaging ledger and template delivery states.
-                </p>
-              </div>
-
-              {allNotifications.length === 0 ? (
-                <DSEmptyState
-                  icon={<MessageSquare className="w-8 h-8" />}
-                  title="No outbox messages yet"
-                  description="Booking confirmation notifications queued for WhatsApp delivery will appear here."
-                />
-              ) : (
-                <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 shadow-xs overflow-hidden">
-                  {allNotifications.map(n => (
-                    <div key={n.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-800">{n.patient_phone}</span>
-                          <span className="tabular-nums text-accent text-[10px]">({n.template_id})</span>
-                          <span className="bg-status-successBg text-status-successInk px-1.5 py-0.2 rounded text-[10px] font-semibold uppercase">
-                            {n.status}
-                          </span>
-                        </div>
-                        <p className="text-slate-500 mt-0.5 text-[11px]">
-                          Ref: <strong className="tabular-nums text-slate-700">{n.template_params?.booking_reference || '—'}</strong> &bull; Patient: {n.template_params?.patient_name || 'Patient'}
-                        </p>
-                      </div>
-
-                      <div className="text-right text-slate-400 text-[10px] tabular-nums">
-                        <div>ID: {n.zoho_message_id}</div>
-                        <div>Attempts: {n.attempt_count}</div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* ============================================================== */}
-          {/* HOSPITAL WORKSPACE 6: LOGS & AUDIT TRAIL                       */}
-          {/* ============================================================== */}
-          {activeScope === 'hospital' && currentHospital && hospitalTab === 'logs' && (
-            <div className="space-y-5 max-w-6xl">
-              {/* BREADCRUMB TO PLATFORM */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                <button 
-                  type="button" 
-                  onClick={goToPlatformOverview}
-                  className="hover:text-accent-hover text-slate-500 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Home className="w-3.5 h-3.5 shrink-0" />
-                  <span>Platform</span>
-                </button>
-                <span>/</span>
-                <button 
-                  type="button" 
-                  onClick={goToHospitalNetwork}
-                  className="hover:text-accent-hover text-slate-500 transition-colors whitespace-nowrap"
-                >
-                  Hospital Network
-                </button>
-                <span>/</span>
-                <span className="font-semibold text-ink">{currentHospital.name}</span>
-                <span>/</span>
-                <span className="text-slate-600">Logs &amp; Audit</span>
-              </div>
-              <div className="pb-4 border-b border-slate-200">
-                <h1 className="text-2xl font-bold text-ink tracking-tight">
-                  DevOps &amp; Audit Logs
-                </h1>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Platform infrastructure events, lease locks, and tenant isolation logs.
-                </p>
-              </div>
-
-              <div className="bg-accent text-slate-200 p-4 rounded-xl tabular-nums text-xs space-y-2 overflow-x-auto shadow-xs">
-                <div>[2026-11-23 11:20:01 IST] <span className="text-status-successInk">INFO</span> [AppSail] Health check /api/health returned 200 OK</div>
-                <div>[2026-11-23 11:20:02 IST] <span className="text-status-successInk">INFO</span> [Data Store] Verified 33 ZCQL tables in schema cache</div>
-                <div>[2026-11-23 11:20:05 IST] <span className="text-status-successInk">INFO</span> [Isolation] Scoped queries to tenant '{currentHospital.slug}'</div>
-                <div>[2026-11-23 11:20:10 IST] <span className="text-status-successInk">INFO</span> [Concurrency] Unique index `idx_appointments_active_slot` active</div>
-                <div>[2026-11-23 11:20:15 IST] <span className="text-status-successInk">INFO</span> [CPaaS] Outbox runner executed: 0 pending</div>
-              </div>
-            </div>
-          )}
         </main>
       </div>
 
@@ -2534,161 +1739,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           fetchHospitals();
         }}
       />
-
-      {/* 3. Add Doctor Modal */}
-      <Modal
-        isOpen={isAddDoctorOpen}
-        onClose={() => setIsAddDoctorOpen(false)}
-        title="+ Register Practitioner into Tenant Roster"
-        maxWidth="lg"
-      >
-        <form onSubmit={handleCreateDoctor} className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-semibold text-ink block mb-1">First Name *</label>
-              <input
-                type="text"
-                value={docFirstName}
-                onChange={(e) => setDocFirstName(e.target.value)}
-                placeholder="Dr. Rajesh"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-                required
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-ink block mb-1">Last Name *</label>
-              <input
-                type="text"
-                value={docLastName}
-                onChange={(e) => setDocLastName(e.target.value)}
-                placeholder="Nair"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Email *</label>
-            <input
-              type="email"
-              value={docEmail}
-              onChange={(e) => setDocEmail(e.target.value)}
-              placeholder="dr.rajesh.nair@cantohealth.io"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-              required
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs font-semibold text-ink block mb-1">Qualification</label>
-              <input
-                type="text"
-                value={docQualification}
-                onChange={(e) => setDocQualification(e.target.value)}
-                placeholder="MBBS, MD (Medicine)"
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold text-ink block mb-1">Consultation Fee (₹)</label>
-              <input
-                type="number"
-                value={docFee}
-                onChange={(e) => setDocFee(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Bio</label>
-            <textarea
-              value={docBio}
-              onChange={(e) => setDocBio(e.target.value)}
-              rows={2}
-              placeholder="Clinical practice details..."
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setIsAddDoctorOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" className="bg-accent text-white inline-flex items-center gap-2 whitespace-nowrap">
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Save Doctor</span>
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* 4. Add Branch Modal */}
-      <Modal
-        isOpen={isAddBranchOpen}
-        onClose={() => setIsAddBranchOpen(false)}
-        title={`+ Add Facility for ${currentHospital?.name || 'Hospital'}`}
-        maxWidth="md"
-      >
-        <form onSubmit={handleCreateBranch} className="space-y-4">
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Facility Name *</label>
-            <input
-              type="text"
-              value={branchName}
-              onChange={(e) => setBranchName(e.target.value)}
-              placeholder="e.g. Whitefield Outpatient Hub"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Facility Code</label>
-            <input
-              type="text"
-              value={branchCode}
-              onChange={(e) => setBranchCode(e.target.value)}
-              placeholder="e.g. CANTO-BLR-04"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Address</label>
-            <input
-              type="text"
-              value={branchAddress}
-              onChange={(e) => setBranchAddress(e.target.value)}
-              placeholder="Road, Sector, Area..."
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-          </div>
-
-          <div>
-            <label className="text-xs font-semibold text-ink block mb-1">Phone</label>
-            <input
-              type="tel"
-              value={branchPhone}
-              onChange={(e) => setBranchPhone(e.target.value)}
-              placeholder="+91 80 4912 0500"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-accent"
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setIsAddBranchOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" className="bg-accent text-white inline-flex items-center gap-2 whitespace-nowrap">
-              <Plus className="w-4 h-4 shrink-0" />
-              <span>Add Facility</span>
-            </Button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 };

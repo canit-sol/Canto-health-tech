@@ -33,12 +33,12 @@ def normalize_speciality_name(raw: Optional[str]) -> str:
     clean = (raw or "").strip()
     if not clean:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Speciality name is required.",
         )
     if len(clean) > 100:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Speciality name must be 100 characters or fewer.",
         )
     return clean
@@ -103,7 +103,7 @@ def resolve_hospital_speciality(
     identifier: str,
     *,
     require_active: bool = False,
-    not_found_status: int = status.HTTP_422_UNPROCESSABLE_CONTENT,
+    not_found_status: int = 422,
 ) -> Dict[str, Any]:
     """
     Resolves a speciality strictly inside `hospital_specialities` for `hospital_id`.
@@ -157,7 +157,7 @@ def resolve_hospital_speciality(
 
     if require_active and not bool(match.get("is_active", True)):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"Speciality '{name}' is inactive in this hospital.",
         )
 
@@ -195,7 +195,7 @@ def validate_doctor_specialities_for_hospital(
         if allow_empty and not raw_primary:
             return [], None
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="At least one speciality must be selected.",
         )
 
@@ -214,7 +214,7 @@ def validate_doctor_specialities_for_hospital(
         if speciality_ids is not None:
             if resolved_primary not in seen:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=422,
                     detail="Primary speciality must be one of the doctor's selected specialities.",
                 )
         else:
@@ -228,7 +228,7 @@ def validate_doctor_specialities_for_hospital(
         if allow_empty:
             return [], None
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="At least one speciality must be selected.",
         )
 

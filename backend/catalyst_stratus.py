@@ -14,9 +14,12 @@ from __future__ import annotations
 import io
 import os
 import threading
+import time
+import urllib.parse
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import parse_qs
 
 from catalyst_store import CatalystUnavailableError, catalyst_store, get_appsail_request_context
 from config import (
@@ -70,6 +73,7 @@ class CatalystStratusClient:
         self._mem = _InMemoryStratusStore()
         self._sdk_app = None
         self._sdk_token: Optional[str] = None
+        self._sig_cache: Dict[str, Tuple[Dict[str, Any], int]] = {}
 
     @property
     def is_test_mode(self) -> bool:
@@ -169,7 +173,7 @@ class CatalystStratusClient:
 
             return app.stratus().bucket(bname), bname
 
-    def _stratus_object_url(self, bname: str, key: str) -> str:
+    def _stratus_object_url(self, bname: str, key: str, signed: bool = False) -> str:
         env = (
             os.environ.get("CANTO_ENV", "").strip()
             or os.environ.get("CATALYST_ENVIRONMENT", "").strip()
@@ -183,12 +187,45 @@ class CatalystStratusClient:
             or CATALYST_CONSOLE_URL
         ).lower()
         tld = "in" if console.endswith(".in") else "com"
-        clean_key = key.lstrip("/")
-        return f"https://{bname}-{env_slug}.zohostratus.{tld}/{clean_key}"
+        clean_key = urllib.parse.quote(key.lstrip("/"))
+        prefix = "/_signed" if signed else ""
+        return f"https://{bname}-{env_slug}.zohostratus.{tld}{prefix}/{clean_key}"
 
-    def _direct_auth_headers(self) -> Dict[str, str]:
-        tok = catalyst_store._live.get_access_token()
-        return {"Authorization": f"Zoho-oauthtoken {tok}"}
+    def _get_bucket_signature(self, bname: str, force_refresh: bool = False) -> Dict[str, Any]:
+        """
+        Obtain a short-lived signed Stratus bucket signature via Catalyst BaaS
+        (`POST /baas/v1/project/{pid}/bucket/signature`), reusing the verified
+        AppSail / OAuth request headers from `catalyst_store._live`.
+        """
+        now_ms = int(time.time() * 1000)
+        with self._lock:
+            if not force_refresh and bname in self._sig_cache:
+                cached_sig, expiry_ms = self._sig_cache[bname]
+                if expiry_ms > now_ms:
+                    return cached_sig
+
+        pid = catalyst_store._live._project_id()
+        resp = catalyst_store._live._request(
+            "POST",
+            f"/baas/v1/project/{pid}/bucket/signature",
+            params={"bucket_name": bname},
+        )
+        if resp.status_code != 200:
+            raise CatalystUnavailableError(
+                f"Failed to obtain Catalyst Stratus signature for bucket '{bname}' "
+                f"(HTTP {resp.status_code}): {resp.text[:300]}"
+            )
+        data = resp.json().get("data") or {}
+        raw_sig = data.get("signature")
+        if not raw_sig:
+            raise CatalystUnavailableError(
+                f"Catalyst Stratus signature response missing 'signature' for bucket '{bname}'."
+            )
+        sig_params = parse_qs(raw_sig)
+        expiry_ms = int(data.get("expiry_time") or 0) - 300_000
+        with self._lock:
+            self._sig_cache[bname] = (sig_params, expiry_ms)
+        return sig_params
 
     def put_object(
         self,
@@ -213,13 +250,20 @@ class CatalystStratusClient:
             ):
                 raise CatalystUnavailableError("Zoho Catalyst Stratus is currently unreachable (simulated outage).")
             import requests
-            url = self._stratus_object_url(bname, key)
-            hdrs = {**self._direct_auth_headers(), "Content-Type": content_type}
+            url = self._stratus_object_url(bname, key, signed=True)
+            hdrs = {"Content-Type": content_type, "compress": "false"}
             try:
-                resp = requests.put(url, data=data, headers=hdrs, timeout=30)
-                if resp.status_code not in (200, 201, 204):
+                resp = None
+                for attempt in range(2):
+                    sig_params = self._get_bucket_signature(bname, force_refresh=(attempt == 1))
+                    resp = requests.put(url, data=data, params=sig_params, headers=hdrs, timeout=30)
+                    if resp.status_code != 401:
+                        break
+                if resp is None or resp.status_code not in (200, 201, 204):
+                    code = resp.status_code if resp is not None else "N/A"
+                    body = resp.text[:300] if resp is not None else ""
                     raise CatalystUnavailableError(
-                        f"Failed to upload '{key}' to Catalyst Stratus bucket '{bname}' (HTTP {resp.status_code}): {resp.text[:300]}"
+                        f"Failed to upload '{key}' to Catalyst Stratus bucket '{bname}' (HTTP {code}): {body}"
                     )
             except CatalystUnavailableError:
                 raise
@@ -253,14 +297,21 @@ class CatalystStratusClient:
             return self._mem.get_object(bname, key)
 
         import requests
-        url = self._stratus_object_url(bname, key)
+        url = self._stratus_object_url(bname, key, signed=True)
         try:
-            resp = requests.get(url, headers=self._direct_auth_headers(), timeout=30)
-            if resp.status_code == 404:
+            resp = None
+            for attempt in range(2):
+                sig_params = self._get_bucket_signature(bname, force_refresh=(attempt == 1))
+                resp = requests.get(url, params=sig_params, timeout=30)
+                if resp.status_code != 401:
+                    break
+            if resp is not None and resp.status_code == 404:
                 return None
-            if resp.status_code != 200:
+            if resp is None or resp.status_code != 200:
+                code = resp.status_code if resp is not None else "N/A"
+                body = resp.text[:300] if resp is not None else ""
                 raise CatalystUnavailableError(
-                    f"Failed to fetch '{key}' from Catalyst Stratus bucket '{bname}' (HTTP {resp.status_code}): {resp.text[:300]}"
+                    f"Failed to fetch '{key}' from Catalyst Stratus bucket '{bname}' (HTTP {code}): {body}"
                 )
             raw_bytes = resp.content
             ctype = resp.headers.get("Content-Type", "application/octet-stream")
@@ -288,16 +339,22 @@ class CatalystStratusClient:
         if self.is_test_mode:
             removed = self._mem.delete_object(bname, key)
         else:
-            import requests
-            url = self._stratus_object_url(bname, key)
+            pid = catalyst_store._live._project_id()
             try:
-                resp = requests.delete(url, headers=self._direct_auth_headers(), timeout=20)
+                resp = catalyst_store._live._request(
+                    "PUT",
+                    f"/baas/v1/project/{pid}/bucket/object",
+                    params={"bucket_name": bname},
+                    json={"objects": [{"key": key, "version_id": None}], "ttl_in_seconds": None},
+                )
                 if resp.status_code == 404:
                     removed = False
                 elif resp.status_code in (200, 202, 204):
                     removed = True
                 else:
-                    raise CatalystUnavailableError(f"Failed to delete '{key}' from Catalyst Stratus (HTTP {resp.status_code}): {resp.text[:300]}")
+                    raise CatalystUnavailableError(
+                        f"Failed to delete '{key}' from Catalyst Stratus (HTTP {resp.status_code}): {resp.text[:300]}"
+                    )
             except CatalystUnavailableError:
                 raise
             except Exception as exc:

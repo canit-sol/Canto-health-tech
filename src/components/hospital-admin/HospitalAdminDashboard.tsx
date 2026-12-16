@@ -10,7 +10,10 @@ import {
 } from 'lucide-react';
 import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
-import { Modal } from '../common/Modal';
+import { Drawer } from '../common/Drawer';
+import { MultiSelectPicker } from '../common/MultiSelectPicker';
+import { SpecialityChipsField } from '../common/SpecialityChipsField';
+import { NoAccessPage } from '../common/NoAccessPage';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { HospitalAdminSession } from '../../types/database';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
@@ -38,7 +41,17 @@ interface DashboardData {
   auditor_email?: string;
 }
 
-export const HospitalAdminDashboard: React.FC = () => {
+interface HospitalAdminDashboardProps {
+  hospitalSlugProp?: string;
+  branchSlugProp?: string;
+  doctorSlugProp?: string;
+}
+
+export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
+  hospitalSlugProp,
+  branchSlugProp,
+  doctorSlugProp,
+}) => {
   const { navigate, params } = useRouter();
   const { showToast } = useToast();
 
@@ -71,12 +84,39 @@ export const HospitalAdminDashboard: React.FC = () => {
           return null;
         }
       }
+      const devStored = sessionStorage.getItem('canto_developer_session');
+      if (devStored) {
+        try {
+          const parsedDev = JSON.parse(devStored);
+          if (parsedDev?.token) {
+            return {
+              token: parsedDev.token,
+              user: {
+                id: parsedDev.user?.id || 'super_admin',
+                name: parsedDev.user?.name || 'Super Administrator',
+                email: parsedDev.user?.email || '',
+              },
+              hospital: {
+                id: hospitalSlugProp || '',
+                slug: hospitalSlugProp || '',
+                name: 'Hospital Workspace',
+              } as any,
+              role: 'super_admin',
+              is_superadmin_access: true,
+              permissions: ['all'],
+            };
+          }
+        } catch {
+          return null;
+        }
+      }
     }
     return null;
   });
 
   const [dashboardData, setDashboardData] = useState<DashboardData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isForbidden, setIsForbidden] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
 
@@ -97,11 +137,13 @@ export const HospitalAdminDashboard: React.FC = () => {
   type AdminTab = 'overview' | 'appointments' | 'doctors' | 'branches' | 'departments' | 'profile';
   
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    if (branchSlugProp) return 'branches';
+    if (doctorSlugProp) return 'doctors';
     if (typeof window !== 'undefined') {
       const p = window.location.pathname;
       if (p.includes('/appointments')) return 'appointments';
-      if (p.includes('/doctors')) return 'doctors';
-      if (p.includes('/branches')) return 'branches';
+      if (p.includes('/doctors') || p.includes('/doctor/')) return 'doctors';
+      if (p.includes('/branches') || p.includes('/branch/')) return 'branches';
       if (p.includes('/departments')) return 'departments';
       if (p.includes('/profile')) return 'profile';
       if (p.includes('/overview')) return 'overview';
@@ -135,11 +177,13 @@ export const HospitalAdminDashboard: React.FC = () => {
     setActiveTab(tab);
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
-      if (url.pathname.startsWith('/admin')) {
-        url.pathname = tab === 'overview' ? '/admin' : `/admin/${tab}`;
+      const hospSlug = dashboardData?.hospital?.slug || hospitalSlugProp || (session?.hospital as any)?.slug;
+      if (hospSlug) {
+        url.pathname = `/admin/hospital/${encodeURIComponent(String(hospSlug))}`;
       } else {
-        url.searchParams.set('tab', tab);
+        url.pathname = '/admin';
       }
+      url.searchParams.set('tab', tab);
       window.history.pushState({}, '', url.toString());
     }
   };
@@ -155,12 +199,20 @@ export const HospitalAdminDashboard: React.FC = () => {
     }, 100);
   };
 
-  // Synchronize route changes from router params
+  // Synchronize route changes from router params / props
   useEffect(() => {
+    if (branchSlugProp) {
+      setActiveTab('branches');
+      return;
+    }
+    if (doctorSlugProp) {
+      setActiveTab('doctors');
+      return;
+    }
     if (params?.section && ['overview', 'appointments', 'doctors', 'branches', 'departments', 'profile'].includes(params.section)) {
       setActiveTab(params.section as AdminTab);
     }
-  }, [params?.section]);
+  }, [params?.section, branchSlugProp, doctorSlugProp]);
 
   // Load dashboard data from authoritative backend
   const fetchDashboardData = async () => {
@@ -169,7 +221,41 @@ export const HospitalAdminDashboard: React.FC = () => {
       return;
     }
 
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const headers = { Authorization: `Bearer ${session.token}` };
+    let hospId: string | number | undefined = session?.hospital?.ROWID || session?.hospital?.id;
+
+    // Resolve hospital slug prop (e.g. /admin/hospital/<slug> for Super Admin or direct Hospital Admin link)
+    if (hospitalSlugProp) {
+      try {
+        const lookupRes = await fetch(apiUrl(`/api/hospitals/${encodeURIComponent(hospitalSlugProp)}`), { headers });
+        if (lookupRes.status === 403) {
+          setIsForbidden(true);
+          setIsLoading(false);
+          return;
+        }
+        if (lookupRes.ok) {
+          const lookupJson = await lookupRes.json();
+          const resolvedHosp = lookupJson?.hospital || lookupJson;
+          if (resolvedHosp?.id) {
+            // If logged in as a Hospital Admin for a DIFFERENT hospital, deny access
+            if (
+              session.role !== 'super_admin' &&
+              !session.is_superadmin_access &&
+              session.hospital?.id &&
+              String(session.hospital.id) !== String(resolvedHosp.id)
+            ) {
+              setIsForbidden(true);
+              setIsLoading(false);
+              return;
+            }
+            hospId = resolvedHosp.id;
+          }
+        }
+      } catch {
+        // Fall through to normal error handling below
+      }
+    }
+
     if (!hospId) {
       setLoadError('No hospital assignment is linked to this session.');
       setIsLoading(false);
@@ -177,6 +263,7 @@ export const HospitalAdminDashboard: React.FC = () => {
     }
 
     setIsLoading(true);
+    setIsForbidden(false);
     setLoadError('');
 
     try {
@@ -189,7 +276,7 @@ export const HospitalAdminDashboard: React.FC = () => {
         });
 
         if (!res.ok) {
-          if (res.status === 401 || res.status === 403) {
+          if (res.status === 401) {
             sessionStorage.removeItem('canto_hospital_admin_session');
             localStorage.removeItem('canto_hospital_admin_session');
             showToast({
@@ -198,6 +285,10 @@ export const HospitalAdminDashboard: React.FC = () => {
               message: 'Your hospital administration session has expired. Please sign in again.'
             });
             navigate('/login?expired=true');
+            return;
+          }
+          if (res.status === 403) {
+            setIsForbidden(true);
             return;
           }
 
@@ -217,10 +308,14 @@ export const HospitalAdminDashboard: React.FC = () => {
         fetch(apiUrl(`/api/hospitals/${encodeURIComponent(String(hospId))}/profile`), { headers }),
       ]);
 
-      if ([hospRes.status, apptRes.status, profRes.status].some((s) => s === 401 || s === 403)) {
+      if ([hospRes.status, apptRes.status, profRes.status].some((s) => s === 401)) {
         sessionStorage.removeItem('canto_hospital_admin_session');
         localStorage.removeItem('canto_hospital_admin_session');
         navigate('/login?expired=true');
+        return;
+      }
+      if ([hospRes.status, apptRes.status, profRes.status].some((s) => s === 403)) {
+        setIsForbidden(true);
         return;
       }
 
@@ -320,7 +415,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             email: d.email || d.profile?.email,
             phone: d.phone || d.profile?.phone,
             speciality_name: d.speciality_name || d.specialities?.[0]?.name || 'General Medicine',
-            consultation_fee: rawAssigns[0]?.consultation_fee ?? d.consultation_fee ?? 1000,
+            consultation_fee: rawAssigns[0]?.consultation_fee ?? d.consultation_fee ?? null,
             branches: docBranches,
             schedule_rules: scheduleRules,
             practice_days: uniqueDays.length > 0 ? uniqueDays : (d.practice_days || []),
@@ -330,6 +425,7 @@ export const HospitalAdminDashboard: React.FC = () => {
         })
       );
 
+      const isSuperAdmin = Boolean(session.is_superadmin_access || session.role === 'super_admin');
       setDashboardData({
         hospital: mergedHospital,
         branches: hospPayload.branches || [],
@@ -337,9 +433,23 @@ export const HospitalAdminDashboard: React.FC = () => {
         appointments: mappedAppointments,
         departments: hospPayload.departments || [],
         audit_logs: [],
-        viewer_role: 'hospital_admin',
-        is_superadmin_access: false,
+        viewer_role: isSuperAdmin ? 'super_admin' : 'hospital_admin',
+        is_superadmin_access: isSuperAdmin,
       });
+
+      if (mergedHospital?.slug && typeof window !== 'undefined' && window.location.pathname === '/admin') {
+        const search = window.location.search || '';
+        window.history.replaceState({}, '', `/admin/hospital/${encodeURIComponent(mergedHospital.slug)}${search}`);
+      }
+
+      if (doctorSlugProp && mappedDoctors.length > 0) {
+        const matchedDoc = mappedDoctors.find(
+          (d: any) => String(d.slug || '').toLowerCase() === doctorSlugProp.toLowerCase()
+        );
+        if (matchedDoc) {
+          setSelectedEditorDoctor(matchedDoc);
+        }
+      }
     } catch (err: any) {
       setLoadError(err.message || 'Error communicating with backend.');
     } finally {
@@ -349,17 +459,19 @@ export const HospitalAdminDashboard: React.FC = () => {
 
   useEffect(() => {
     fetchDashboardData();
-  }, [session?.token]);
+  }, [session?.token, hospitalSlugProp]);
 
   const handleLogout = () => {
     sessionStorage.removeItem('canto_hospital_admin_session');
     localStorage.removeItem('canto_hospital_admin_session');
+    sessionStorage.removeItem('canto_developer_session');
+    localStorage.removeItem('canto_developer_session');
     showToast({
       type: 'info',
       title: 'Signed Out',
       message: 'You have been safely signed out of the hospital administration portal.',
     });
-    navigate('/hospital-admin/login');
+    navigate('/login');
   };
 
   // --------------------------------------------------------------------------
@@ -451,8 +563,8 @@ export const HospitalAdminDashboard: React.FC = () => {
   // Fetch paginated + sorted + date-filtered appointments from backend
   useEffect(() => {
     if (activeTab !== 'appointments' || !session?.token || apptDateRangeError) return;
-    const hospStrId = session?.hospital?.id;
-    const hospId = hospStrId || session?.hospital?.ROWID;
+    const hospStrId = (dashboardData?.hospital as any)?.id || session?.hospital?.id;
+    const hospId = hospStrId || (dashboardData?.hospital as any)?.ROWID || session?.hospital?.ROWID;
     if (!hospId) return;
 
     let cancelled = false;
@@ -490,6 +602,8 @@ export const HospitalAdminDashboard: React.FC = () => {
   }, [
     activeTab,
     session?.token,
+    (dashboardData?.hospital as any)?.id,
+    (dashboardData?.hospital as any)?.ROWID,
     session?.hospital?.id,
     session?.hospital?.ROWID,
     apptBranchFilter,
@@ -788,6 +902,7 @@ export const HospitalAdminDashboard: React.FC = () => {
   const [editDocBio, setEditDocBio] = useState('');
   const [editDocFee, setEditDocFee] = useState<string>('');
   const [editDocAvatar, setEditDocAvatar] = useState('');
+  const [editDocDrawerView, setEditDocDrawerView] = useState<'form' | 'specialities'>('form');
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
 
   // Add Doctor Modal (Single-Hospital Ownership: register doctor exclusively into this hospital)
@@ -829,7 +944,11 @@ export const HospitalAdminDashboard: React.FC = () => {
     if (!session?.token) return;
 
     setIsSubmittingDoctor(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     if (!hospId) {
       setIsSubmittingDoctor(false);
       return;
@@ -980,6 +1099,7 @@ export const HospitalAdminDashboard: React.FC = () => {
   };
 
   const openEditDoctorProfileModal = (doc: any) => {
+    setEditDocDrawerView('form');
     setEditingDoctorProfile(doc);
     setEditDocDesignation(doc.designation || 'Consultant Specialist');
     setEditDocQual(doc.qualification || '');
@@ -999,7 +1119,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       ? [primSpec]
       : [];
     setEditDocPrimarySpecId(primSpec);
-    setEditDocMultiSpecIds(Array.from(new Set(allSpecIds)));
+    setEditDocMultiSpecIds(Array.from(new Set([primSpec, ...allSpecIds].filter(Boolean))));
 
     const docBranchIds = Array.from(
       new Set(
@@ -1018,7 +1138,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
     setIsSubmittingDocProfile(true);
     const docId = editingDoctorProfile.ROWID || editingDoctorProfile.id;
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     if (!hospId) {
       setIsSubmittingDocProfile(false);
       return;
@@ -1066,6 +1190,7 @@ export const HospitalAdminDashboard: React.FC = () => {
           message: `Profile details saved for ${editingDoctorProfile.profile?.name || editingDoctorProfile.name}.`,
         });
         setEditingDoctorProfile(null);
+        setEditDocDrawerView('form');
         fetchDashboardData();
         return;
       }
@@ -1257,7 +1382,11 @@ export const HospitalAdminDashboard: React.FC = () => {
     if (!session?.token) return;
 
     setIsSubmittingBranch(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     if (!hospId) {
       setIsSubmittingBranch(false);
       return;
@@ -1343,7 +1472,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
     setIsSubmittingBranch(true);
     const branchId = editingBranch.ROWID || editingBranch.id;
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     const isCatalystNumeric = /^\d+$/.test(String(hospId || ''));
 
     try {
@@ -1427,7 +1560,11 @@ export const HospitalAdminDashboard: React.FC = () => {
     if (!session?.token) return;
 
     setIsSubmittingDept(true);
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     if (!hospId) {
       setIsSubmittingDept(false);
       return;
@@ -1499,7 +1636,11 @@ export const HospitalAdminDashboard: React.FC = () => {
 
     setIsSubmittingDept(true);
     const deptId = editingDept.ROWID || editingDept.id;
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     const isCatalystNumeric = /^\d+$/.test(String(hospId || ''));
 
     try {
@@ -1589,7 +1730,11 @@ export const HospitalAdminDashboard: React.FC = () => {
   const handleDeleteDept = async (removeFromAdditional = false) => {
     if (!session?.token || !editingDept) return;
     const deptId = editingDept.ROWID || editingDept.id;
-    const hospId = session?.hospital?.ROWID || session?.hospital?.id;
+    const hospId =
+      (dashboardData?.hospital as any)?.ROWID ||
+      (dashboardData?.hospital as any)?.id ||
+      session?.hospital?.ROWID ||
+      session?.hospital?.id;
     if (!hospId || /^\d+$/.test(String(hospId))) return;
 
     if (!removeFromAdditional && !window.confirm(`Delete speciality "${editingDept.name}"?`)) {
@@ -1777,7 +1922,7 @@ export const HospitalAdminDashboard: React.FC = () => {
           <DSButton
             variant="primary"
             size="md"
-            onClick={() => navigate('/hospital-admin/login')}
+            onClick={() => navigate('/login')}
           >
             <span>Go to Sign In</span>
             <ArrowRight className="w-4 h-4 shrink-0" />
@@ -1785,6 +1930,10 @@ export const HospitalAdminDashboard: React.FC = () => {
         </div>
       </div>
     );
+  }
+
+  if (isForbidden) {
+    return <NoAccessPage onSignOut={handleLogout} />;
   }
 
   // Admin Display Name & Role Label
@@ -1808,7 +1957,7 @@ export const HospitalAdminDashboard: React.FC = () => {
           </div>
           <button
             type="button"
-            onClick={() => navigate('/developer/admin')}
+            onClick={() => navigate('/admin')}
             className="text-amber-900 font-semibold hover:underline inline-flex items-center gap-1 whitespace-nowrap"
           >
             <span>Return to Platform Console</span>
@@ -1832,7 +1981,7 @@ export const HospitalAdminDashboard: React.FC = () => {
       return;
     }
     if (session.is_superadmin_access || session.role === 'super_admin') {
-      navigate('/developer/admin');
+      navigate('/admin');
       return;
     }
     if (activeTab !== 'profile') {
@@ -2342,12 +2491,63 @@ export const HospitalAdminDashboard: React.FC = () => {
                     <thead className="bg-canvas border-b border-ink-divider text-ink-muted uppercase font-bold text-[10px] tracking-wider">
                       <tr>
                         <th className="py-3 px-4">TOKEN &amp; ID</th>
-                        <th className="py-3 px-4">PATIENT INFORMATION</th>
-                        <th className="py-3 px-4">DOCTOR &amp; SPECIALITY</th>
-                        <th className="py-3 px-4">HOSPITAL BRANCH</th>
-                        <th className="py-3 px-4">SCHEDULED SLOT</th>
+                        {(
+                          [
+                            { key: 'patient', label: 'PATIENT INFORMATION' },
+                            { key: 'doctor', label: 'DOCTOR & SPECIALITY' },
+                            { key: 'branch', label: 'HOSPITAL BRANCH' },
+                            { key: 'date_time', label: 'SCHEDULED SLOT' },
+                          ] as const
+                        ).map((col) => {
+                          const isActive = apptSortBy === col.key;
+                          return (
+                            <th key={col.key} className="py-3 px-4">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (apptSortBy === col.key) {
+                                    setApptSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                                  } else {
+                                    setApptSortBy(col.key);
+                                    setApptSortDir(col.key === 'date_time' ? 'desc' : 'asc');
+                                  }
+                                  setApptPage(1);
+                                }}
+                                className={`inline-flex items-center gap-1 uppercase font-bold tracking-wider hover:text-ink transition-colors ${
+                                  isActive ? 'text-accent' : 'text-ink-muted'
+                                }`}
+                              >
+                                <span>{col.label}</span>
+                                <span aria-hidden="true" className="text-[11px]">
+                                  {isActive ? (apptSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                                </span>
+                              </button>
+                            </th>
+                          );
+                        })}
                         <th className="py-3 px-4">FEE</th>
-                        <th className="py-3 px-4">STATUS</th>
+                        <th className="py-3 px-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (apptSortBy === 'status') {
+                                setApptSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                              } else {
+                                setApptSortBy('status');
+                                setApptSortDir('asc');
+                              }
+                              setApptPage(1);
+                            }}
+                            className={`inline-flex items-center gap-1 uppercase font-bold tracking-wider hover:text-ink transition-colors ${
+                              apptSortBy === 'status' ? 'text-accent' : 'text-ink-muted'
+                            }`}
+                          >
+                            <span>STATUS</span>
+                            <span aria-hidden="true" className="text-[11px]">
+                              {apptSortBy === 'status' ? (apptSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                            </span>
+                          </button>
+                        </th>
                         <th className="py-3 px-4">SHEETS SYNC</th>
                         <th className="py-3 px-4">WHATSAPP</th>
                         <th className="py-3 px-4 text-center">ACTIONS</th>
@@ -3139,9 +3339,9 @@ export const HospitalAdminDashboard: React.FC = () => {
         {/* ============================================================== */}
         {/* SECTION 6: HOSPITAL PROFILE (LANDING PAGE & PUBLISHING)        */}
         {/* ============================================================== */}
-        {activeTab === 'profile' && (session?.hospital?.ROWID || session?.hospital?.id) && (
+        {activeTab === 'profile' && ((dashboardData?.hospital as any)?.ROWID || (dashboardData?.hospital as any)?.id || session?.hospital?.ROWID || session?.hospital?.id) && (
           <HospitalProfileForm
-            hospitalId={session.hospital.ROWID || session.hospital.id || ''}
+            hospitalId={(dashboardData?.hospital as any)?.ROWID || (dashboardData?.hospital as any)?.id || session?.hospital?.ROWID || session?.hospital?.id || ''}
             token={session.token}
             onDirtyChange={setIsProfileDirty}
             onProfileSaved={(updatedHosp) => {
@@ -3163,104 +3363,104 @@ export const HospitalAdminDashboard: React.FC = () => {
       {/* ============================================================== */}
       {/* MODAL 1: APPOINTMENT DETAILS & SOAP CLINICAL NOTES            */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={!!selectedApptDetails}
         onClose={() => setSelectedApptDetails(null)}
         title="Appointment & Clinical Details"
         subtitle={`Booking Reference: ${selectedApptDetails?.booking_reference || `APT-${selectedApptDetails?.ROWID || selectedApptDetails?.id}`}`}
-        maxWidth="2xl"
+        size="lg"
       >
         {selectedApptDetails && (
-          <div className="space-y-6 text-xs text-ink">
+          <div className="space-y-6 text-sm text-ink">
             {/* Patient & Booking Metadata Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
               <div>
-                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[10px] mb-1">
+                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[13px] mb-1">
                   PATIENT DETAILS
                 </span>
-                <p className="font-bold text-sm text-ink">
+                <p className="font-bold text-base text-ink">
                   {selectedApptDetails.patient?.name || selectedApptDetails.patient_name || 'Patient'}
                 </p>
-                <p className="text-ink-muted mt-0.5">
+                <p className="text-ink-muted mt-0.5 text-sm">
                   Phone: {selectedApptDetails.patient?.phone || selectedApptDetails.patient_phone || 'N/A'}
                 </p>
-                <p className="text-ink-muted">
+                <p className="text-ink-muted text-sm">
                   Gender: {selectedApptDetails.patient?.gender || 'N/A'} &bull; Blood: {selectedApptDetails.patient?.blood_group || 'O+'}
                 </p>
               </div>
 
               <div>
-                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[10px] mb-1">
+                <span className="font-bold text-ink-muted uppercase tracking-wider block text-[13px] mb-1">
                   DOCTOR &amp; SCHEDULE
                 </span>
-                <p className="font-bold text-sm text-ink">
+                <p className="font-bold text-base text-ink">
                   {selectedApptDetails.doctor?.name || 'Dr. Consultant'}
                 </p>
-                <p className="text-accent font-semibold mt-0.5">
+                <p className="text-accent font-semibold mt-0.5 text-sm">
                   {selectedApptDetails.doctor?.speciality || 'General Medicine'}
                 </p>
-                <p className="text-ink-muted">
+                <p className="text-ink-muted text-sm">
                   {selectedApptDetails.appointment_date} &bull; {selectedApptDetails.start_time}
                 </p>
-                <p className="text-ink-muted font-medium mt-1">
-                  Fee: ₹{selectedApptDetails.consultation_fee || 1000} &bull; In-Person Clinic Visit
+                <p className="text-ink-muted font-medium mt-1 text-sm">
+                  {selectedApptDetails.consultation_fee != null ? `Fee: ₹${selectedApptDetails.consultation_fee} • ` : ''}In-Person Clinic Visit
                 </p>
               </div>
             </div>
 
             {/* SOAP Clinical Notes Section */}
             <div className="space-y-3">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-ink flex items-center gap-1.5">
+              <h4 className="font-bold text-sm uppercase tracking-wider text-ink flex items-center gap-1.5">
                 <FileText className="w-4 h-4 text-accent shrink-0" />
                 <span>SOAP Clinical Documentation</span>
               </h4>
 
               <div className="space-y-2.5">
-                <div className="p-3 bg-white border border-ink-divider rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
+                <div className="p-3.5 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[13px] uppercase text-ink-muted block mb-1">
                     Chief Complaint
                   </span>
-                  <p className="text-xs text-ink">
+                  <p className="text-sm text-ink">
                     {selectedApptDetails.soap_notes?.chief_complaint || selectedApptDetails.chief_complaint || 'Routine outpatient clinical consultation'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-ink-divider rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
+                <div className="p-3.5 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[13px] uppercase text-ink-muted block mb-1">
                     Subjective (History of Present Illness)
                   </span>
-                  <p className="text-xs text-ink-body leading-relaxed">
+                  <p className="text-sm text-ink-body leading-relaxed">
                     {selectedApptDetails.soap_notes?.subjective || 'Patient reports mild ongoing symptoms with no acute constitutional signs.'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-ink-divider rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
+                <div className="p-3.5 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[13px] uppercase text-ink-muted block mb-1">
                     Objective (Vitals &amp; Clinical Exam)
                   </span>
-                  <p className="text-xs text-ink-body tabular-nums leading-relaxed">
+                  <p className="text-sm text-ink-body tabular-nums leading-relaxed">
                     {selectedApptDetails.soap_notes?.objective || 'Vitals: BP 120/80 mmHg | PR 74 bpm | SpO2 99% | Temp 98.4 F'}
                   </p>
                 </div>
 
-                <div className="p-3 bg-white border border-ink-divider rounded-xl">
-                  <span className="font-bold text-[10px] uppercase text-ink-muted block mb-0.5">
+                <div className="p-3.5 bg-white border border-ink-divider rounded-xl">
+                  <span className="font-bold text-[13px] uppercase text-ink-muted block mb-1">
                     Assessment &amp; Clinical Plan
                   </span>
-                  <p className="text-xs text-ink leading-relaxed">
+                  <p className="text-sm text-ink leading-relaxed">
                     {selectedApptDetails.soap_notes?.assessment || 'Stable clinical parameters. Follow regular care plan and report if red flags emerge.'}
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="pt-2 flex justify-between items-center border-t border-ink-divider">
+            <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-between items-center border-t border-ink-divider">
               <div>
                 {selectedApptDetails.status !== 'cancelled' && (
                   <button
                     type="button"
                     onClick={() => handleUpdateAppointmentStatus(selectedApptDetails.ROWID || selectedApptDetails.id, 'cancelled')}
-                    className="px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-colors"
+                    className="px-3.5 py-2 text-sm font-semibold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg transition-colors"
                   >
                     Cancel Appointment
                   </button>
@@ -3269,27 +3469,27 @@ export const HospitalAdminDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSelectedApptDetails(null)}
-                className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent-hover transition-colors"
+                className="px-4 py-2 bg-accent text-white text-sm font-semibold rounded-lg hover:bg-accent-hover transition-colors"
               >
                 Close Details
               </button>
             </div>
           </div>
         )}
-      </Modal>
+      </Drawer>
 
       {/* ============================================================== */}
-      {/* MODAL 2: VIEW DOCTOR PROFILE DETAILS                           */}
+      {/* DRAWER 2: VIEW DOCTOR PROFILE DETAILS                          */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={!!viewingDoctor}
         onClose={() => setViewingDoctor(null)}
         title="Doctor Clinical Profile"
         subtitle={viewingDoctor?.profile?.name || viewingDoctor?.name || 'Physician'}
-        maxWidth="lg"
+        size="lg"
       >
         {viewingDoctor && (
-          <div className="space-y-5 text-xs text-ink">
+          <div className="space-y-5 text-sm text-ink">
             <div className="flex items-start gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
               {viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url ? (
                 <img
@@ -3306,14 +3506,14 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <h3 className="text-base font-bold text-ink">
                   {viewingDoctor.profile?.name || viewingDoctor.name}
                 </h3>
-                <p className="text-xs font-semibold text-accent">
+                <p className="text-sm font-semibold text-accent">
                   {viewingDoctor.designation || 'Specialist Consultant'}
                 </p>
-                <p className="text-[11px] text-ink-muted">
+                <p className="text-[13px] text-ink-muted">
                   {viewingDoctor.qualification || 'MBBS, MD'} &bull; {viewingDoctor.experience || 10}+ Years Experience
                 </p>
                 {viewingDoctor.medical_license_number && (
-                  <p className="text-[11px] tabular-nums text-ink-body">
+                  <p className="text-[13px] tabular-nums text-ink-body">
                     Registration No: {viewingDoctor.medical_license_number}
                   </p>
                 )}
@@ -3321,13 +3521,13 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Clinical Specialties</h4>
+              <h4 className="font-bold text-sm uppercase tracking-wider text-ink-muted">Clinical Specialties</h4>
               <div className="flex flex-wrap gap-1.5">
-                <span className="px-2.5 py-1 bg-accent-soft text-accent font-bold rounded-lg text-xs">
+                <span className="px-2.5 py-1 bg-accent-soft text-accent font-bold rounded-lg text-sm">
                   {viewingDoctor.speciality_name || viewingDoctor.speciality?.name || 'General Medicine'}
                 </span>
                 {(viewingDoctor.additional_specialities || []).map((s: string, idx: number) => (
-                  <span key={idx} className="px-2 py-1 bg-canvas border border-ink-border text-ink font-medium rounded-lg text-xs">
+                  <span key={idx} className="px-2.5 py-1 bg-canvas border border-ink-border text-ink font-medium rounded-lg text-sm">
                     {s}
                   </span>
                 ))}
@@ -3335,56 +3535,117 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div className="space-y-1.5">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Clinical Biography</h4>
-              <p className="text-xs text-ink-body leading-relaxed p-3 bg-white border border-ink-divider rounded-xl">
+              <h4 className="font-bold text-sm uppercase tracking-wider text-ink-muted">Clinical Biography</h4>
+              <p className="text-sm text-ink-body leading-relaxed p-3.5 bg-white border border-ink-divider rounded-xl">
                 {viewingDoctor.profile?.bio || viewingDoctor.bio || 'Board-certified medical practitioner committed to clinical excellence, evidence-based patient management, and preventive healthcare.'}
               </p>
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-bold text-xs uppercase tracking-wider text-ink-muted">Assigned Hospital Branches</h4>
+              <h4 className="font-bold text-sm uppercase tracking-wider text-ink-muted">Assigned Hospital Branches</h4>
               <div className="flex flex-wrap gap-2">
                 {(viewingDoctor.branches || []).map((b: any, idx: number) => (
-                  <div key={idx} className="p-2.5 bg-canvas border border-ink-divider rounded-lg text-xs flex items-center gap-2">
-                    <Building2 className="w-3.5 h-3.5 text-accent" />
+                  <div key={idx} className="p-2.5 bg-canvas border border-ink-divider rounded-lg text-sm flex items-center gap-2">
+                    <Building2 className="w-4 h-4 text-accent" />
                     <span className="font-semibold text-ink">{b.branch_name || b.name}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            <div className="pt-3 flex justify-between items-center border-t border-ink-divider">
+            <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-between items-center border-t border-ink-divider">
               <a
-                href={`/?portal=doctor&doc_id=${viewingDoctor.ROWID || viewingDoctor.id}`}
+                href={`/admin`}
                 target="_blank"
                 rel="noreferrer"
-                className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                className="text-sm font-semibold text-accent hover:underline inline-flex items-center gap-1"
               >
                 <span>Doctor Workspace ↗</span>
               </a>
               <button
                 type="button"
                 onClick={() => setViewingDoctor(null)}
-                className="px-4 py-2 bg-accent text-white text-xs font-semibold rounded-lg hover:bg-accent-hover transition-colors"
+                className="px-4 py-2 bg-accent text-white text-sm font-semibold rounded-lg hover:bg-accent-hover transition-colors"
               >
                 Close Profile
               </button>
             </div>
           </div>
         )}
-      </Modal>
+      </Drawer>
 
       {/* ============================================================== */}
       {/* MODAL 3: EDIT DOCTOR PROFILE (Hospital Admin Scope)             */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={!!editingDoctorProfile}
-        onClose={() => setEditingDoctorProfile(null)}
-        title="Edit Doctor Profile Details"
-        subtitle={`Administer clinical attributes for ${editingDoctorProfile?.profile?.name || editingDoctorProfile?.name}`}
-        maxWidth="md"
+        onClose={() => {
+          setEditingDoctorProfile(null);
+          setEditDocDrawerView('form');
+        }}
+        title={editDocDrawerView === 'specialities' ? 'Assign Specialities' : 'Edit Doctor Profile Details'}
+        subtitle={
+          editDocDrawerView === 'specialities'
+            ? `Select hospital specialities for ${editingDoctorProfile?.profile?.name || editingDoctorProfile?.name || 'clinician'}`
+            : `Administer clinical attributes for ${editingDoctorProfile?.profile?.name || editingDoctorProfile?.name}`
+        }
+        size="lg"
       >
-        <form onSubmit={handleSaveDoctorProfile} className="space-y-4 text-xs">
+        {editDocDrawerView === 'specialities' ? (
+          /^\d+$/.test(String(currentHospital?.id || '')) ? (
+            <MultiSelectPicker
+              title="Hospital Specialities"
+              subtitle="Primary speciality remains selected. Click Done to return to the profile form."
+              items={departments.map((dept: any) => {
+                const sid = String(dept.ROWID || dept.id);
+                const isPrim = sid === String(editDocDeptId);
+                return {
+                  id: sid,
+                  label: dept.name,
+                  badge: isPrim ? 'Primary' : undefined,
+                };
+              })}
+              selectedIds={Array.from(
+                new Set([String(editDocDeptId), ...editDocSpecialityIds.map(String)].filter(Boolean))
+              )}
+              lockedIds={editDocDeptId ? [String(editDocDeptId)] : []}
+              searchPlaceholder="Search specialities..."
+              emptyMessage="No specialities configured for this hospital yet."
+              onBack={() => setEditDocDrawerView('form')}
+              onDone={(nextIds) => {
+                setEditDocSpecialityIds(nextIds.map((id) => Number(id) || (id as any)));
+                setEditDocDrawerView('form');
+              }}
+            />
+          ) : (
+            <MultiSelectPicker
+              title="Hospital Specialities"
+              subtitle={`Only specialities configured for ${currentHospital?.name || 'this hospital'} are listed here.`}
+              items={specialitiesCatalog.map((sp: any) => {
+                const sid = String(sp.id);
+                const isPrim = sid === String(editDocPrimarySpecId);
+                return {
+                  id: sid,
+                  label: sp.name,
+                  description: sp.description || undefined,
+                  badge: isPrim ? 'Primary' : undefined,
+                };
+              })}
+              selectedIds={Array.from(
+                new Set([editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean))
+              )}
+              lockedIds={editDocPrimarySpecId ? [String(editDocPrimarySpecId)] : []}
+              searchPlaceholder="Search specialities..."
+              emptyMessage="No specialities configured for this hospital yet. Add specialities under the Specialities tab first."
+              onBack={() => setEditDocDrawerView('form')}
+              onDone={(nextIds) => {
+                setEditDocMultiSpecIds(Array.from(new Set([editDocPrimarySpecId, ...nextIds].filter(Boolean))));
+                setEditDocDrawerView('form');
+              }}
+            />
+          )
+        ) : (
+        <form onSubmit={handleSaveDoctorProfile} className="space-y-5 text-sm">
           <ImageFileUpload
             label="Profile Image"
             value={editDocAvatar}
@@ -3396,203 +3657,150 @@ export const HospitalAdminDashboard: React.FC = () => {
           />
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Designation *</label>
+            <label className="font-semibold text-ink block mb-1.5">Designation *</label>
             <input
               type="text"
               required
               value={editDocDesignation}
               onChange={(e) => setEditDocDesignation(e.target.value)}
               placeholder="e.g. Senior Consultant &amp; Head of Surgical Oncology"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Medical Qualifications *</label>
+            <label className="font-semibold text-ink block mb-1.5">Medical Qualifications *</label>
             <input
               type="text"
               required
               value={editDocQual}
               onChange={(e) => setEditDocQual(e.target.value)}
               placeholder="e.g. MBBS, MS, MCh (Surgical Oncology)"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Experience (Years) *</label>
+              <label className="font-semibold text-ink block mb-1.5">Experience (Years) *</label>
               <input
                 type="number"
                 min="0"
                 required
                 value={editDocExp}
                 onChange={(e) => setEditDocExp(Number(e.target.value))}
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
               />
             </div>
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Primary Speciality *</label>
+              <label className="font-semibold text-ink block mb-1.5">Primary Speciality *</label>
               {/^\d+$/.test(String(currentHospital?.id || '')) ? (
                 <select
                   value={editDocDeptId}
-                  onChange={(e) => setEditDocDeptId(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+                  onChange={(e) => {
+                    const nextId = Number(e.target.value);
+                    const prevId = Number(editDocDeptId);
+                    setEditDocDeptId(nextId);
+                    setEditDocSpecialityIds((prev) =>
+                      Array.from(new Set([prevId, nextId, ...prev].filter(Boolean)))
+                    );
+                  }}
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                 >
-                  {departments.map((dept: any) => (
-                    <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
-                      {dept.name}
-                    </option>
-                  ))}
+                  {departments
+                    .filter((dept: any) => {
+                      const did = String(dept.ROWID || dept.id);
+                      const assignedSet = new Set([String(editDocDeptId), ...editDocSpecialityIds.map(String)]);
+                      return assignedSet.has(did);
+                    })
+                    .map((dept: any) => (
+                      <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || dept.id}>
+                        {dept.name}
+                      </option>
+                    ))}
                 </select>
               ) : (
                 <select
                   value={editDocPrimarySpecId}
                   onChange={(e) => {
                     const nextId = e.target.value;
+                    const prevId = editDocPrimarySpecId;
                     setEditDocPrimarySpecId(nextId);
-                    if (nextId && !editDocMultiSpecIds.includes(nextId)) {
-                      setEditDocMultiSpecIds((prev) => [nextId, ...prev]);
-                    }
+                    setEditDocMultiSpecIds((prev) =>
+                      Array.from(new Set([prevId, nextId, ...prev].filter(Boolean)))
+                    );
                   }}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                 >
-                  {specialitiesCatalog.length === 0 ? (
-                    <option value="">No specialities added yet</option>
-                  ) : (
-                    specialitiesCatalog.map((sp: any) => (
+                  {(() => {
+                    const assignedSet = new Set(
+                      [editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean).map(String)
+                    );
+                    const assignedOptions = specialitiesCatalog.filter((sp: any) =>
+                      assignedSet.has(String(sp.id))
+                    );
+                    if (assignedOptions.length === 0) {
+                      return <option value="">No specialities assigned yet</option>;
+                    }
+                    return assignedOptions.map((sp: any) => (
                       <option key={sp.id} value={sp.id}>
                         {sp.name}
                       </option>
-                    ))
-                  )}
+                    ));
+                  })()}
                 </select>
-              )}
-
-              {serverApptsData && serverApptsData.total > 0 && (
-                <div className="px-4 py-3 border-t border-ink-divider bg-canvas flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-                  <span>
-                    Showing page <strong className="text-ink">{serverApptsData.page}</strong> of{' '}
-                    <strong className="text-ink">{serverApptsData.total_pages}</strong> ({serverApptsData.total} total)
-                    {isLoadingServerAppts ? ' · Updating...' : ''}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={apptPage <= 1 || isLoadingServerAppts}
-                      onClick={() => setApptPage((p) => Math.max(1, p - 1))}
-                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
-                    >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      disabled={apptPage >= serverApptsData.total_pages || isLoadingServerAppts}
-                      onClick={() => setApptPage((p) => Math.min(serverApptsData.total_pages, p + 1))}
-                      className="px-3 py-1 rounded-lg border border-ink-border bg-white text-ink font-semibold disabled:opacity-40"
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
               )}
             </div>
           </div>
 
           {/^\d+$/.test(String(currentHospital?.id || '')) ? (
-            <div>
-              <label className="font-bold text-ink-muted block mb-1.5">Hospital Specialities &amp; Clinical Focus</label>
-              <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
-                {departments.map((dept: any) => {
-                  const deptId = dept.ROWID || dept.id;
-                  const isChecked = editDocSpecialityIds.includes(deptId) || Number(editDocDeptId) === deptId;
-                  return (
-                    <label
-                      key={deptId}
-                      className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                        isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={isChecked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setEditDocSpecialityIds((prev) => [...prev, deptId]);
-                          } else {
-                            setEditDocSpecialityIds((prev) => prev.filter((id) => id !== deptId));
-                          }
-                        }}
-                        className="rounded text-accent focus:ring-accent"
-                      />
-                      <span className="truncate">{dept.name}</span>
-                    </label>
-                  );
-                })}
-              </div>
-              <p className="text-[10px] text-ink-muted mt-1">
-                Select all clinical specialties this doctor practices within the hospital. Synchronizes across departments automatically.
-              </p>
-            </div>
+            <SpecialityChipsField
+              label="Hospital Specialities"
+              options={departments.map((dept: any) => ({
+                id: String(dept.ROWID || dept.id),
+                label: dept.name,
+              }))}
+              selectedIds={Array.from(
+                new Set([String(editDocDeptId), ...editDocSpecialityIds.map(String)].filter(Boolean))
+              )}
+              primaryId={String(editDocDeptId || '')}
+              onRemove={(id) =>
+                setEditDocSpecialityIds((prev) => prev.filter((item) => String(item) !== String(id)))
+              }
+              onOpenPicker={() => setEditDocDrawerView('specialities')}
+              helperText="Select all clinical specialities this doctor practices within the hospital."
+            />
           ) : (
             <>
-              <div>
-                <label className="font-bold text-ink-muted block mb-1.5">
-                  Hospital Specialities ({editDocMultiSpecIds.length} selected)
-                </label>
-                {specialitiesCatalog.length === 0 ? (
-                  <div className="p-3 bg-status-warningBg border border-amber-200 rounded-lg text-[11px] text-amber-800">
-                    No specialities configured for this hospital yet. Add specialities under the Specialities tab first.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
-                    {specialitiesCatalog.map((sp: any) => {
-                      const sid = String(sp.id);
-                      const isPrimary = sid === String(editDocPrimarySpecId);
-                      const isChecked = isPrimary || editDocMultiSpecIds.includes(sid);
-                      return (
-                        <label
-                          key={sid}
-                          className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
-                            isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            disabled={isPrimary}
-                            onChange={(e) => {
-                              if (e.target.checked) {
-                                setEditDocMultiSpecIds((prev) => Array.from(new Set([...prev, sid])));
-                              } else if (!isPrimary) {
-                                setEditDocMultiSpecIds((prev) => prev.filter((id) => id !== sid));
-                              }
-                            }}
-                            className="rounded text-accent focus:ring-accent"
-                          />
-                          <span className="truncate">{sp.name}{isPrimary ? ' (Primary)' : ''}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
+              <SpecialityChipsField
+                label="Hospital Specialities"
+                options={specialitiesCatalog.map((sp: any) => ({
+                  id: String(sp.id),
+                  label: sp.name,
+                }))}
+                selectedIds={Array.from(
+                  new Set([editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean))
                 )}
-                <p className="text-[10px] text-ink-muted mt-1">
-                  Only specialities configured for {currentHospital.name} are listed here.
-                </p>
-              </div>
+                primaryId={String(editDocPrimarySpecId || '')}
+                onRemove={(id) =>
+                  setEditDocMultiSpecIds((prev) => prev.filter((item) => String(item) !== String(id)))
+                }
+                onOpenPicker={() => setEditDocDrawerView('specialities')}
+                helperText={`Only specialities configured for ${currentHospital.name} are listed here.`}
+              />
 
               <div>
-                <label className="font-bold text-ink-muted block mb-1.5">
+                <label className="font-semibold text-ink block mb-1.5">
                   Assigned Hospital Branches ({editDocBranchIds.length} selected)
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-canvas border border-ink-border rounded-lg">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2.5 bg-canvas border border-ink-border rounded-lg">
                   {branches.map((b: any) => {
                     const bid = String(b.ROWID || b.id);
                     const isChecked = editDocBranchIds.includes(bid);
                     return (
                       <label
                         key={bid}
-                        className={`flex items-center gap-2 p-1.5 rounded cursor-pointer text-xs transition-colors ${
+                        className={`flex items-center gap-2 p-2 rounded cursor-pointer text-sm transition-colors ${
                           isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
                         }`}
                       >
@@ -3613,7 +3821,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                     );
                   })}
                 </div>
-                <p className="text-[10px] text-ink-muted mt-1">
+                <p className="text-[13px] text-ink-muted mt-1.5">
                   Select every branch where this doctor consults. Configure branch timings under Manage Schedule.
                 </p>
               </div>
@@ -3621,17 +3829,17 @@ export const HospitalAdminDashboard: React.FC = () => {
           )}
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Clinical Biography</label>
+            <label className="font-semibold text-ink block mb-1.5">Clinical Biography</label>
             <textarea
               rows={3}
               value={editDocBio}
               onChange={(e) => setEditDocBio(e.target.value)}
               placeholder="Senior consultant specializing in..."
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
           </div>
 
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex items-center gap-2.5 pt-1">
             <input
               type="checkbox"
               id="docActiveCheck"
@@ -3639,60 +3847,64 @@ export const HospitalAdminDashboard: React.FC = () => {
               onChange={(e) => setEditDocIsActive(e.target.checked)}
               className="rounded text-accent focus:ring-accent"
             />
-            <label htmlFor="docActiveCheck" className="font-semibold text-xs text-ink cursor-pointer">
+            <label htmlFor="docActiveCheck" className="font-semibold text-sm text-ink cursor-pointer">
               Doctor is active and accepting outpatient bookings
             </label>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
+          <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
             <button
               type="button"
-              onClick={() => setEditingDoctorProfile(null)}
-              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+              onClick={() => {
+                setEditingDoctorProfile(null);
+                setEditDocDrawerView('form');
+              }}
+              className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingDocProfile}
-              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
-              {isSubmittingDocProfile && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              {isSubmittingDocProfile && <RefreshCw className="w-4 h-4 animate-spin" />}
               <span>Save Doctor Profile</span>
             </button>
           </div>
         </form>
-      </Modal>
+        )}
+      </Drawer>
 
       {/* ============================================================== */}
       {/* MODAL 4: MANAGE PRACTICE SCHEDULE & SESSIONS                   */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={!!editingScheduleDoctor}
         onClose={() => setEditingScheduleDoctor(null)}
         title="Manage Doctor Practice Schedule"
         subtitle={`Branch schedule & consultation fees for ${editingScheduleDoctor?.profile?.name || editingScheduleDoctor?.name}`}
-        maxWidth="lg"
+        size="lg"
       >
-        <form onSubmit={handleSaveSchedule} className="space-y-4 text-xs">
+        <form onSubmit={handleSaveSchedule} className="space-y-5 text-sm">
           {/* Confirmed Appointments Protection Notice */}
-          <div className="p-3 bg-status-successBg border border-status-successBorder rounded-xl flex items-start gap-2.5 text-xs text-status-successInk">
+          <div className="p-3.5 bg-status-successBg border border-status-successBorder rounded-xl flex items-start gap-2.5 text-sm text-status-successInk">
             <ShieldCheck className="w-4 h-4 text-status-successInk shrink-0 mt-0.5" />
             <div>
               <span className="font-bold">Booked Appointment Safety:</span>
-              <p className="text-[11px] text-status-successInk mt-0.5">
+              <p className="text-[13px] text-status-successInk mt-0.5">
                 Existing patient bookings are permanently protected and will not be overwritten, rescheduled, or cancelled by schedule modifications.
               </p>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Target Hospital Branch</label>
+              <label className="font-semibold text-ink block mb-1.5">Target Hospital Branch</label>
               <select
                 value={editScheduleBranchId}
                 onChange={(e) => setEditScheduleBranchId(e.target.value)}
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               >
                 <option value="">All Assigned Branches / Default</option>
                 {branches.map((b: any) => (
@@ -3704,7 +3916,7 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) <span className="font-normal">(Optional)</span></label>
+              <label className="font-semibold text-ink block mb-1.5">Consultation Fee (₹) <span className="font-normal text-ink-muted">(Optional)</span></label>
               <input
                 type="number"
                 step="50"
@@ -3712,7 +3924,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 value={editFee}
                 onChange={(e) => setEditFee(e.target.value)}
                 placeholder="Optional"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
           </div>
@@ -3725,12 +3937,12 @@ export const HospitalAdminDashboard: React.FC = () => {
           />
 
           {scheduleConflictWarning && (
-            <div className="p-3 bg-warning-bg border border-warning-border rounded-xl space-y-2 text-xs text-warning">
+            <div className="p-3.5 bg-warning-bg border border-warning-border rounded-xl space-y-2 text-sm text-warning">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-bold">{scheduleConflictWarning.message}</p>
-                  <ul className="mt-1.5 space-y-1 text-[11px]">
+                  <ul className="mt-1.5 space-y-1 text-[13px]">
                     {scheduleConflictWarning.conflicts.slice(0, 5).map((c: any) => (
                       <li key={c.id || c.booking_reference}>
                         • {c.appointment_date} {c.start_time}–{c.end_time} — {c.patient_name} ({c.booking_reference || c.id})
@@ -3746,7 +3958,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setScheduleConflictWarning(null)}
-                  className="px-3 py-1.5 rounded-lg border border-warning-border bg-white text-ink text-xs font-semibold"
+                  className="px-3.5 py-2 rounded-lg border border-warning-border bg-white text-ink text-sm font-semibold"
                 >
                   Adjust Hours
                 </button>
@@ -3754,7 +3966,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   type="button"
                   disabled={isSubmittingSchedule}
                   onClick={(e) => handleSaveSchedule(e as any, true)}
-                  className="px-3 py-1.5 rounded-lg bg-warning text-white text-xs font-semibold"
+                  className="px-3.5 py-2 rounded-lg bg-warning text-white text-sm font-semibold"
                 >
                   Confirm &amp; Save Anyway
                 </button>
@@ -3762,48 +3974,48 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
           )}
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
+          <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => setEditingScheduleDoctor(null)}
-              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+              className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingSchedule}
-              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
-              {isSubmittingSchedule && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              {isSubmittingSchedule && <RefreshCw className="w-4 h-4 animate-spin" />}
               <span>Save Schedule</span>
             </button>
           </div>
         </form>
-      </Modal>
+      </Drawer>
 
       {/* ============================================================== */}
       {/* MODAL 5: REGISTER SPECIALIST DOCTOR (Single-Hospital Ownership) */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={isAddDoctorOpen}
         onClose={() => setIsAddDoctorOpen(false)}
         title="Register New Specialist Doctor"
         subtitle={`Add a board-certified physician exclusively to ${currentHospital.name}`}
-        maxWidth="lg"
+        size="lg"
       >
-        <div className="space-y-4">
-          <div className="p-3 bg-accent-soft border border-accent-border rounded-xl text-xs text-accent flex items-start gap-2.5">
+        <div className="space-y-5">
+          <div className="p-3.5 bg-accent-soft border border-accent-border rounded-xl text-sm text-accent flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-accent shrink-0 mt-0.5" />
             <div>
               <span className="font-bold">Dedicated Hospital Roster:</span>
-              <p className="text-[11px] text-accent mt-0.5">
+              <p className="text-[13px] text-accent mt-0.5">
                 Each doctor belongs exclusively to {currentHospital.name}. After registration, use Edit Profile to assign them across multiple specialities and branches within your hospital.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleAddDoctor} className="space-y-4 text-xs">
+          <form onSubmit={handleAddDoctor} className="space-y-5 text-sm">
             <ImageFileUpload
               label="Profile Image"
               value={newDocAvatar}
@@ -3814,74 +4026,74 @@ export const HospitalAdminDashboard: React.FC = () => {
               helperText="Upload any PNG, JPG, or WebP image (max 2 MB)."
             />
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Doctor Full Name *</label>
+                <label className="font-semibold text-ink block mb-1.5">Doctor Full Name *</label>
                 <input
                   type="text"
                   required
                   value={newDocName}
                   onChange={(e) => setNewDocName(e.target.value)}
                   placeholder="e.g. Dr. K. Selvaraj"
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Medical License / Reg. No. *</label>
+                <label className="font-semibold text-ink block mb-1.5">Medical License / Reg. No. *</label>
                 <input
                   type="text"
                   required
                   value={newDocLicense}
                   onChange={(e) => setNewDocLicense(e.target.value)}
                   placeholder="e.g. KMC-54321"
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Email Address *</label>
+                <label className="font-semibold text-ink block mb-1.5">Email Address *</label>
                 <input
                   type="email"
                   required
                   value={newDocEmail}
                   onChange={(e) => setNewDocEmail(e.target.value)}
                   placeholder="dr.selvaraj@hospital.in"
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Phone Number</label>
+                <label className="font-semibold text-ink block mb-1.5">Phone Number</label>
                 <input
                   type="tel"
                   value={newDocPhone}
                   onChange={(e) => setNewDocPhone(e.target.value)}
                   placeholder="+91 98450 11223"
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
             </div>
 
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Designation</label>
+              <label className="font-semibold text-ink block mb-1.5">Designation</label>
               <input
                 type="text"
                 value={newDocDesignation}
                 onChange={(e) => setNewDocDesignation(e.target.value)}
                 placeholder="e.g. Senior Consultant Surgical Oncology"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Primary Speciality *</label>
+                <label className="font-semibold text-ink block mb-1.5">Primary Speciality *</label>
                 {specialitiesCatalog.filter((sp: any) => sp.is_active !== false).length > 0 && !/^\d+$/.test(String(currentHospital?.id || '')) ? (
                   <select
                     value={newDocSpecId || specialitiesCatalog.find((sp: any) => sp.is_active !== false)?.id || ''}
                     onChange={(e) => setNewDocSpecId(e.target.value)}
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                   >
                     {specialitiesCatalog
                       .filter((sp: any) => sp.is_active !== false)
@@ -3895,7 +4107,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                   <select
                     value={newDocDept}
                     onChange={(e) => setNewDocDept(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                   >
                     {departments.map((dept: any) => (
                       <option key={dept.ROWID || dept.id || dept.name} value={dept.ROWID || 1}>
@@ -3906,11 +4118,11 @@ export const HospitalAdminDashboard: React.FC = () => {
                 )}
               </div>
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Assigned Hospital Branch</label>
+                <label className="font-semibold text-ink block mb-1.5">Assigned Hospital Branch</label>
                 <select
                   value={newDocBranchId}
                   onChange={(e) => setNewDocBranchId(e.target.value)}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 >
                   {branches.map((b: any) => (
                     <option key={b.ROWID || b.id} value={b.ROWID || b.id}>
@@ -3922,30 +4134,30 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
 
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Qualifications *</label>
+              <label className="font-semibold text-ink block mb-1.5">Qualifications *</label>
               <input
                 type="text"
                 required
                 value={newDocQual}
                 onChange={(e) => setNewDocQual(e.target.value)}
                 placeholder="e.g. MBBS, MD (Cardiology), DM, FRCS"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Experience (Years)</label>
+                <label className="font-semibold text-ink block mb-1.5">Experience (Years)</label>
                 <input
                   type="number"
                   min="1"
                   value={newDocExp}
                   onChange={(e) => setNewDocExp(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
               <div>
-                <label className="font-bold text-ink-muted block mb-1">Consultation Fee (₹) <span className="font-normal">(Optional)</span></label>
+                <label className="font-semibold text-ink block mb-1.5">Consultation Fee (₹) <span className="font-normal text-ink-muted">(Optional)</span></label>
                 <input
                   type="number"
                   min="0"
@@ -3953,16 +4165,16 @@ export const HospitalAdminDashboard: React.FC = () => {
                   value={newDocFee}
                   onChange={(e) => setNewDocFee(e.target.value)}
                   placeholder="Optional"
-                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                  className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
             </div>
 
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Practice Days</label>
-              <div className="flex flex-wrap gap-2 pt-1">
+              <label className="font-semibold text-ink block mb-1.5">Practice Days</label>
+              <div className="flex flex-wrap gap-2.5 pt-1">
                 {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-                  <label key={day} className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <label key={day} className="inline-flex items-center gap-1.5 text-sm font-semibold cursor-pointer">
                     <input
                       type="checkbox"
                       checked={newDocDays.includes(day)}
@@ -3978,31 +4190,31 @@ export const HospitalAdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
+            <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
               <button
                 type="button"
                 onClick={() => setIsAddDoctorOpen(false)}
-                className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+                className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmittingDoctor}
-                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
               >
-                {isSubmittingDoctor && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                {isSubmittingDoctor && <RefreshCw className="w-4 h-4 animate-spin" />}
                 <span>Save Specialist</span>
               </button>
             </div>
           </form>
         </div>
-      </Modal>
+      </Drawer>
 
       {/* ============================================================== */}
       {/* MODAL 6: ADD / EDIT BRANCH                                     */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={isAddBranchOpen || !!editingBranch}
         onClose={() => {
           setIsAddBranchOpen(false);
@@ -4010,9 +4222,9 @@ export const HospitalAdminDashboard: React.FC = () => {
         }}
         title={editingBranch ? 'Edit Branch Details' : 'Add New Branch'}
         subtitle={`Branch belonging to ${currentHospital.name}`}
-        maxWidth="lg"
+        size="lg"
       >
-        <form onSubmit={editingBranch ? handleEditBranch : handleAddBranch} className="space-y-4 text-xs">
+        <form onSubmit={editingBranch ? handleEditBranch : handleAddBranch} className="space-y-5 text-sm">
           <ImageFileUpload
             label="Branch Profile Image"
             value={branchFormImage}
@@ -4023,117 +4235,117 @@ export const HospitalAdminDashboard: React.FC = () => {
           />
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Branch Name *</label>
+            <label className="font-semibold text-ink block mb-1.5">Branch Name *</label>
             <input
               type="text"
               required
               value={branchFormName}
               onChange={(e) => setBranchFormName(e.target.value)}
               placeholder="e.g. Central City / Main Branch"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
           </div>
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Branch Category Badge</label>
+            <label className="font-semibold text-ink block mb-1.5">Branch Category Badge</label>
             <input
               type="text"
               value={branchFormCategory}
               onChange={(e) => setBranchFormCategory(e.target.value)}
               placeholder="e.g. Multi-Speciality &amp; Critical Care"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
           </div>
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Physical Address *</label>
+            <label className="font-semibold text-ink block mb-1.5">Physical Address *</label>
             <input
               type="text"
               required
               value={branchFormAddress}
               onChange={(e) => setBranchFormAddress(e.target.value)}
               placeholder="108 Healthcare Blvd, Central City, Bengaluru"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Reception Phone *</label>
+              <label className="font-semibold text-ink block mb-1.5">Reception Phone *</label>
               <input
                 type="tel"
                 required
                 value={branchFormPhone}
                 onChange={(e) => setBranchFormPhone(e.target.value)}
                 placeholder="+91 80 4000 1111"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
             <div>
-              <label className="font-bold text-ink-muted block mb-1">Emergency Phone Line *</label>
+              <label className="font-semibold text-ink block mb-1.5">Emergency Phone Line *</label>
               <input
                 type="tel"
                 required
                 value={branchFormEmergency}
                 onChange={(e) => setBranchFormEmergency(e.target.value)}
                 placeholder="e.g. +91 80 4000 0911"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
           </div>
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Operating Hours</label>
+            <label className="font-semibold text-ink block mb-1.5">Operating Hours</label>
             <input
               type="text"
               value={branchFormHours}
               onChange={(e) => setBranchFormHours(e.target.value)}
               placeholder="24x7 Emergency &amp; Inpatient Care"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
           </div>
 
           <div>
-            <label className="font-bold text-ink-muted block mb-1">Location Map Link (Google Maps URL)</label>
+            <label className="font-semibold text-ink block mb-1.5">Location Map Link (Google Maps URL)</label>
             <input
               type="url"
               value={branchFormMapUrl}
               onChange={(e) => setBranchFormMapUrl(e.target.value)}
               placeholder="https://maps.google.com/?q=..."
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
-            <p className="text-[10px] text-ink-muted mt-1">
+            <p className="text-[13px] text-ink-muted mt-1.5">
               Paste the Google Maps link for this specific branch location. Patients will see a direct &quot;View on Map&quot; link during booking.
             </p>
           </div>
 
-          <div className="pt-4 flex justify-end gap-2 border-t border-ink-divider">
+          <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
             <button
               type="button"
               onClick={() => {
                 setIsAddBranchOpen(false);
                 setEditingBranch(null);
               }}
-              className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+              className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmittingBranch}
-              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
+              className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors"
             >
-              {isSubmittingBranch && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              {isSubmittingBranch && <RefreshCw className="w-4 h-4 animate-spin" />}
               <span>{editingBranch ? 'Save Branch Details' : 'Create Branch'}</span>
             </button>
           </div>
         </form>
-      </Modal>
+      </Drawer>
 
       {/* ============================================================== */}
-      {/* MODAL 7: ADD / EDIT SPECIALITY                                 */}
+      {/* DRAWER 7: ADD / EDIT SPECIALITY                                */}
       {/* ============================================================== */}
-      <Modal
+      <Drawer
         isOpen={isAddDeptOpen || !!editingDept}
         onClose={() => {
           setIsAddDeptOpen(false);
@@ -4141,29 +4353,29 @@ export const HospitalAdminDashboard: React.FC = () => {
         }}
         title={editingDept ? 'Edit Speciality' : 'Add New Speciality'}
         subtitle="Manage clinical speciality, active visibility, and assigned doctors"
-        maxWidth="2xl"
+        size="xl"
       >
-        <form onSubmit={editingDept ? handleEditDept : handleAddDept} className="space-y-4 text-xs">
+        <form onSubmit={editingDept ? handleEditDept : handleAddDept} className="space-y-5 text-sm">
           {/* Row 1: Name and Icon */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="font-bold text-ink block mb-1">Speciality Name *</label>
+              <label className="font-semibold text-ink block mb-1.5">Speciality Name *</label>
               <input
                 type="text"
                 required
                 value={deptFormName}
                 onChange={(e) => setDeptFormName(e.target.value)}
                 placeholder="e.g. Cardiology"
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
               />
             </div>
 
             <div>
-              <label className="font-bold text-ink block mb-1">Icon</label>
+              <label className="font-semibold text-ink block mb-1.5">Icon</label>
               <select
                 value={deptFormIcon}
                 onChange={(e) => setDeptFormIcon(e.target.value)}
-                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
               >
                 <option value="Heart">Heart (Cardiology, Gynaecology)</option>
                 <option value="Sparkles">Sparkles (Dermatology, Aesthetics)</option>
@@ -4178,10 +4390,10 @@ export const HospitalAdminDashboard: React.FC = () => {
           </div>
 
           {/* Row 2: Active / Inactive Visibility Switch */}
-          <div className="p-3 bg-canvas border border-ink-border rounded-xl flex items-center justify-between gap-3">
+          <div className="p-3.5 bg-canvas border border-ink-border rounded-xl flex items-center justify-between gap-3">
             <div>
               <p className="font-bold text-ink">Speciality Visibility Status</p>
-              <p className="text-[11px] text-ink-muted mt-0.5">
+              <p className="text-[13px] text-ink-muted mt-0.5">
                 {deptFormIsActive
                   ? 'Active — Speciality is visible on the public patient portal with eligible assigned doctors.'
                   : 'Inactive — Immediately hidden from public patient portal. Retained for hospital admins.'}
@@ -4200,26 +4412,26 @@ export const HospitalAdminDashboard: React.FC = () => {
 
           {/* Row 3: Description */}
           <div>
-            <label className="font-bold text-ink block mb-1">Speciality Description *</label>
+            <label className="font-semibold text-ink block mb-1.5">Speciality Description *</label>
             <textarea
               required
               rows={2}
               value={deptFormDesc}
               onChange={(e) => setDeptFormDesc(e.target.value)}
               placeholder="Clinical scope, diagnostic procedures, and specialized treatments..."
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
             />
           </div>
 
           {/* Row 4: Assigned Doctors Section */}
-          <div className="pt-2 border-t border-ink-divider space-y-3">
+          <div className="pt-3 border-t border-ink-divider space-y-3">
             <div className="flex items-center justify-between">
               <div>
-                <label className="font-bold text-ink text-xs flex items-center gap-1.5">
+                <label className="font-semibold text-ink text-sm flex items-center gap-1.5">
                   <Users className="w-4 h-4 text-accent" />
                   <span>Assigned Doctors ({deptFormDoctorIds.length})</span>
                 </label>
-                <p className="text-[11px] text-ink-muted">
+                <p className="text-[13px] text-ink-muted mt-0.5">
                   Only doctors with an active affiliation to this hospital are eligible for assignment.
                 </p>
               </div>
@@ -4227,7 +4439,7 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Selected Doctors Removable Chips */}
             {deptFormDoctorIds.length > 0 ? (
-              <div className="flex flex-wrap gap-2 p-2.5 bg-accent-soft border border-ink-border rounded-xl max-h-32 overflow-y-auto">
+              <div className="flex flex-wrap gap-2 p-3 bg-accent-soft border border-ink-border rounded-xl max-h-36 overflow-y-auto">
                 {deptFormDoctorIds.map((did) => {
                   const doc = (dashboardData?.doctors || []).find((d: any) => String(d.ROWID || d.id) === String(did));
                   const name = doc?.profile?.name || doc?.name || `Doctor #${did}`;
@@ -4237,16 +4449,16 @@ export const HospitalAdminDashboard: React.FC = () => {
                   return (
                     <span
                       key={String(did)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-accent text-ink text-xs font-medium rounded-lg shadow-2xs"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-accent text-ink text-sm font-medium rounded-lg shadow-2xs"
                     >
                       {avatar ? (
                         <img src={avatar} alt={name} className="w-4 h-4 rounded-full object-cover shrink-0" />
                       ) : (
-                        <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[9px] font-bold flex items-center justify-center shrink-0">
+                        <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[13px] font-bold flex items-center justify-center shrink-0">
                           {initials}
                         </span>
                       )}
-                      <span className="truncate max-w-[130px] font-semibold">{name}</span>
+                      <span className="truncate max-w-[140px] font-semibold">{name}</span>
                       <button
                         type="button"
                         onClick={() => setDeptFormDoctorIds((prev) => prev.filter((id) => String(id) !== String(did)))}
@@ -4260,7 +4472,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                 })}
               </div>
             ) : (
-              <div className="p-3 bg-status-warningBg border border-amber-200 rounded-xl text-amber-800 text-[11px] flex items-center gap-2">
+              <div className="p-3 bg-status-warningBg border border-amber-200 rounded-xl text-amber-800 text-[13px] flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
                 <span>No doctors assigned yet. Search and select doctors below to assign them to this speciality.</span>
               </div>
@@ -4268,18 +4480,18 @@ export const HospitalAdminDashboard: React.FC = () => {
 
             {/* Search Input for Doctors */}
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={deptDocSearch}
                 onChange={(e) => setDeptDocSearch(e.target.value)}
                 placeholder="Search hospital doctors by name, designation, or speciality..."
-                className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs text-ink focus:ring-1 focus:ring-accent outline-none"
+                className="w-full pl-9 pr-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent outline-none"
               />
             </div>
 
             {/* Candidate Doctors List */}
-            <div className="max-h-52 overflow-y-auto border border-ink-divider rounded-xl divide-y divide-ink-divider bg-white">
+            <div className="max-h-56 overflow-y-auto border border-ink-divider rounded-xl divide-y divide-ink-divider bg-white">
               {(dashboardData?.doctors || [])
                 .filter((doc: any) => {
                   if (!deptDocSearch.trim()) return true;
@@ -4298,36 +4510,36 @@ export const HospitalAdminDashboard: React.FC = () => {
                   const qual = doc.qualification || 'MBBS';
                   const primarySpec = doc.speciality_name || 'General';
                   const extraSpecs: string[] = doc.additional_specialities || [];
-                  const avatar = doc.profile?.avatar_url || doc.avatar_url;
+                  const avatar = doc.profile?.avatar_url || doc?.avatar_url;
                   const initials = name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase();
 
                   return (
                     <div
                       key={String(did)}
-                      className={`p-2.5 flex items-center justify-between gap-3 transition-colors ${
+                      className={`p-3 flex items-center justify-between gap-3 transition-colors ${
                         isAssigned ? 'bg-accent-soft' : 'hover:bg-canvas'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {avatar ? (
-                          <img src={avatar} alt={name} className="w-8 h-8 rounded-lg object-cover border border-ink-border shrink-0" />
+                          <img src={avatar} alt={name} className="w-9 h-9 rounded-lg object-cover border border-ink-border shrink-0" />
                         ) : (
-                          <div className="w-8 h-8 rounded-lg bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-xs shrink-0">
+                          <div className="w-9 h-9 rounded-lg bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-sm shrink-0">
                             {initials}
                           </div>
                         )}
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <p className="font-bold text-ink truncate">{name}</p>
-                            <span className="text-[10px] text-ink-muted shrink-0">{qual}</span>
+                            <span className="text-[13px] text-ink-muted shrink-0">{qual}</span>
                           </div>
-                          <p className="text-[11px] text-accent truncate">{designation}</p>
+                          <p className="text-[13px] text-accent truncate">{designation}</p>
                           <div className="flex items-center gap-1 mt-0.5">
-                            <span className="text-[9px] px-1.5 py-0.2 bg-gray-100 text-gray-700 rounded">
+                            <span className="text-[13px] px-1.5 py-0.5 bg-gray-100 text-gray-700 rounded">
                               {primarySpec}
                             </span>
                             {extraSpecs.slice(0, 2).map((s, idx) => (
-                              <span key={idx} className="text-[9px] px-1.5 py-0.2 bg-gray-100 text-gray-600 rounded">
+                              <span key={idx} className="text-[13px] px-1.5 py-0.5 bg-gray-100 text-gray-600 rounded">
                                 {s}
                               </span>
                             ))}
@@ -4344,7 +4556,7 @@ export const HospitalAdminDashboard: React.FC = () => {
                             setDeptFormDoctorIds((prev) => [...prev, did]);
                           }
                         }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
+                        className={`px-3 py-1.5 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors ${
                           isAssigned
                             ? 'bg-status-successBg text-status-successInk hover:bg-status-successBg border border-status-successBorder'
                             : 'bg-white hover:bg-accent-soft text-accent border border-ink-border'
@@ -4352,12 +4564,12 @@ export const HospitalAdminDashboard: React.FC = () => {
                       >
                         {isAssigned ? (
                           <>
-                            <Check className="w-3.5 h-3.5 shrink-0" />
+                            <Check className="w-4 h-4 shrink-0" />
                             <span>Assigned</span>
                           </>
                         ) : (
                           <>
-                            <Plus className="w-3.5 h-3.5 shrink-0" />
+                            <Plus className="w-4 h-4 shrink-0" />
                             <span>Assign</span>
                           </>
                         )}
@@ -4368,43 +4580,43 @@ export const HospitalAdminDashboard: React.FC = () => {
             </div>
           </div>
 
-          <div className="pt-4 flex items-center justify-between gap-2 border-t border-ink-divider">
+          <div className="sticky bottom-0 bg-white pt-4 pb-1 flex items-center justify-between gap-2 border-t border-ink-divider">
             <div>
               {editingDept && !/^\d+$/.test(String(currentHospital?.id || '')) && (
                 <button
                   type="button"
                   disabled={isSubmittingDept}
                   onClick={() => handleDeleteDept(false)}
-                  className="px-3.5 py-2 border border-status-dangerBorder bg-status-dangerBg text-status-dangerInk hover:opacity-90 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition-opacity"
+                  className="px-3.5 py-2 border border-status-dangerBorder bg-status-dangerBg text-status-dangerInk hover:opacity-90 text-sm font-semibold rounded-lg inline-flex items-center gap-1.5 transition-opacity"
                 >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <Trash2 className="w-4 h-4 shrink-0" />
                   <span>Delete Speciality</span>
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 onClick={() => {
                   setIsAddDeptOpen(false);
                   setEditingDept(null);
                 }}
-                className="px-4 py-2 border border-ink-border text-xs font-semibold rounded-lg text-ink-muted hover:bg-canvas"
+                className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isSubmittingDept}
-                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-xs font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
+                className="px-4 py-2 bg-accent hover:bg-accent-hover text-white text-sm font-semibold rounded-lg inline-flex items-center gap-2 transition-colors shadow-xs"
               >
-                {isSubmittingDept && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                {isSubmittingDept && <RefreshCw className="w-4 h-4 animate-spin" />}
                 <span>{editingDept ? 'Update Speciality' : 'Create Speciality'}</span>
               </button>
             </div>
           </div>
         </form>
-      </Modal>
+      </Drawer>
     </>
   );
 };

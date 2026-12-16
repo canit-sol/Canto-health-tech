@@ -8,7 +8,10 @@ import { HospitalComingSoon } from './HospitalComingSoon';
 import {
   HospitalLandingTemplate,
   HospitalLandingBranch,
+  HospitalLandingCounts,
   HospitalLandingData,
+  HospitalLandingDoctor,
+  HospitalLandingSpeciality,
 } from './HospitalLandingTemplate';
 
 interface HospitalPublicLandingProps {
@@ -28,13 +31,16 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
   const [retryCount, setRetryCount] = useState<number>(0);
   const [hospital, setHospital] = useState<HospitalLandingData | null>(null);
   const [branches, setBranches] = useState<HospitalLandingBranch[]>([]);
+  const [specialities, setSpecialities] = useState<HospitalLandingSpeciality[]>([]);
+  const [doctors, setDoctors] = useState<HospitalLandingDoctor[]>([]);
+  const [counts, setCounts] = useState<HospitalLandingCounts | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
     setStatus('loading');
     setErrorDetail('');
 
-    fetch(apiUrl(`/api/catalyst/public/flow/${encodeURIComponent(hospitalSlug)}`))
+    fetch(apiUrl(`/api/catalyst/public/flow/${encodeURIComponent(hospitalSlug)}/landing`))
       .then(async (res) => {
         if (cancelled) return;
         if (res.status === 404) {
@@ -67,6 +73,9 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
         }
         setHospital(data.hospital);
         setBranches(Array.isArray(data.branches) ? data.branches : []);
+        setSpecialities(Array.isArray(data.specialities) ? data.specialities : []);
+        setDoctors(Array.isArray(data.doctors) ? data.doctors : []);
+        setCounts(data.counts);
         setStatus('ready');
       })
       .catch(() => {
@@ -155,7 +164,14 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
     <HospitalLandingTemplate
       hospital={hospital}
       branches={branches}
+      specialities={specialities}
+      doctors={doctors}
+      counts={counts}
       onBookAppointment={() => navigate(`/${hospital.slug}/book`)}
+      onBookSpeciality={(specSlug) =>
+        navigate(`/${hospital.slug}/book?speciality=${encodeURIComponent(specSlug)}`)
+      }
+      onBookDoctor={(docSlug) => navigate(`/${hospital.slug}/${docSlug}/book`)}
     />
   );
 };

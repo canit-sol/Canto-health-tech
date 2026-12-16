@@ -171,25 +171,25 @@ def _validate_rule_fields(
 
     if slot_duration_minutes not in ALLOWED_SLOT_DURATIONS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"slot_duration_minutes must be one of {sorted(ALLOWED_SLOT_DURATIONS)}.",
         )
 
     if (break_start_time and not break_end_time) or (break_end_time and not break_start_time):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail="Both break_start_time and break_end_time must be provided together.",
         )
 
     if break_start_time and break_end_time:
         if break_start_time >= break_end_time:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail="break_start_time must be before break_end_time.",
             )
         if break_start_time < start_time or break_end_time > end_time:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=422,
                 detail="Break window must fall within the shift start_time and end_time.",
             )
 
@@ -249,7 +249,7 @@ def _check_doctor_rule_collisions(
             er_sess = _rule_session_type(er)
             if er.get("doctor_assignment_id") == target_assignment_id:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=422,
                     detail=(
                         f"Overlapping time range: Doctor already has an active {er_sess} shift "
                         f"from {er_start} to {er_end} on {DAY_NAMES[day_of_week]} at {b_name or 'this branch'}."
@@ -1033,7 +1033,7 @@ def bulk_save_schedule_rules(
             curr = day_items[i]
             if curr.start_time < prev.end_time:
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    status_code=422,
                     detail=(
                         f"Overlapping time ranges on {DAY_NAMES[dow]}: "
                         f"{prev.start_time}-{prev.end_time} overlaps with {curr.start_time}-{curr.end_time}."
@@ -1240,7 +1240,7 @@ def create_schedule_exception(req: ScheduleExceptionRequest, user: UserContext =
         raise HTTPException(status_code=400, detail="start_time must be before end_time.")
     if req.slot_duration_minutes is not None and req.slot_duration_minutes not in ALLOWED_SLOT_DURATIONS:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=422,
             detail=f"slot_duration_minutes must be one of {sorted(ALLOWED_SLOT_DURATIONS)}.",
         )
 

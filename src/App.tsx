@@ -1,11 +1,9 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ToastProvider } from './components/common/Toast';
 import { RouterProvider, useRouter } from './lib/router';
 import { PrivacyPolicyPage } from './components/public/PrivacyPolicyPage';
 import { DoctorWorkspace } from './components/doctor/DoctorWorkspace';
 import { AdminDashboard } from './components/admin/AdminDashboard';
-import { DeveloperSignIn } from './components/admin/DeveloperSignIn';
-import { HospitalAdminLogin } from './components/hospital-admin/HospitalAdminLogin';
 import { HospitalAdminSetupPassword } from './components/hospital-admin/HospitalAdminSetupPassword';
 import { HospitalAdminDashboard } from './components/hospital-admin/HospitalAdminDashboard';
 import { CommonLoginPage } from './components/auth/CommonLoginPage';
@@ -13,9 +11,49 @@ import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { HospitalPatientFlow } from './components/patient-flow/HospitalPatientFlow';
 import { HospitalPublicLanding } from './components/patient-flow/HospitalPublicLanding';
 import { PatientNotFound404 } from './components/patient-flow/PatientNotFound404';
+import { NoAccessPage } from './components/common/NoAccessPage';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 // TEMPORARY DEV PREVIEW — REMOVE BEFORE PRODUCTION
 import { DesignSystemShowcase } from './components/design-system';
+
+const RedirectToLogin: React.FC = () => {
+  const { navigate } = useRouter();
+  useEffect(() => {
+    navigate('/login', { replace: true });
+  }, [navigate]);
+  return <CommonLoginPage />;
+};
+
+function getActivePortalRole(): 'super_admin' | 'hospital_admin' | 'doctor' | 'other' | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const devRaw = sessionStorage.getItem('canto_developer_session');
+    if (devRaw) {
+      const d = JSON.parse(devRaw);
+      if (d?.token) return 'super_admin';
+    }
+    const haRaw =
+      sessionStorage.getItem('canto_hospital_admin_session') ||
+      localStorage.getItem('canto_hospital_admin_session');
+    if (haRaw) {
+      const ha = JSON.parse(haRaw);
+      if (ha?.token) return 'hospital_admin';
+    }
+    const docRaw = sessionStorage.getItem('canto_doctor_session');
+    if (docRaw) {
+      const doc = JSON.parse(docRaw);
+      if (doc?.token && doc?.user?.id) return 'doctor';
+    }
+    const patRaw = sessionStorage.getItem('canto_patient_session');
+    if (patRaw) {
+      const pat = JSON.parse(patRaw);
+      if (pat?.token) return 'other';
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export const AppContent: React.FC = () => {
   const { pathname, route, params, navigate } = useRouter();
@@ -28,7 +66,7 @@ export const AppContent: React.FC = () => {
     return <PrivacyPolicyPage />;
   }
 
-  if (route === 'login') {
+  if (route === 'login' || route === 'developer-login' || route === 'hospital-admin-login') {
     return <CommonLoginPage />;
   }
 
@@ -40,33 +78,62 @@ export const AppContent: React.FC = () => {
     return <ResetPasswordPage />;
   }
 
-  if (route === 'doctor-dashboard') {
-    return <DoctorWorkspace />;
+  if (route === 'hospital-admin-setup') {
+    return <HospitalAdminSetupPassword />;
   }
 
-  if (route === 'developer-login') {
-    return <DeveloperSignIn />;
-  }
-
-  if (route === 'developer-admin') {
+  if (
+    route === 'admin-root' ||
+    route === 'admin-hospital' ||
+    route === 'admin-hospital-branch' ||
+    route === 'admin-hospital-doctor' ||
+    route === 'developer-admin' ||
+    route === 'hospital-admin-dashboard' ||
+    route === 'doctor-dashboard'
+  ) {
+    const role = getActivePortalRole();
+    if (!role) {
+      return <RedirectToLogin />;
+    }
+    if (role === 'other') {
+      return <NoAccessPage />;
+    }
+    if (role === 'doctor') {
+      if (route === 'admin-hospital' || route === 'admin-hospital-branch') {
+        return <NoAccessPage />;
+      }
+      return (
+        <DoctorWorkspace
+          expectedHospitalSlug={params.hospitalSlug}
+          expectedDoctorSlug={params.doctorSlug}
+        />
+      );
+    }
+    if (role === 'hospital_admin') {
+      return (
+        <HospitalAdminDashboard
+          hospitalSlugProp={params.hospitalSlug}
+          branchSlugProp={params.branchSlug}
+          doctorSlugProp={params.doctorSlug}
+        />
+      );
+    }
+    // super_admin
+    if (route === 'admin-hospital' || route === 'admin-hospital-branch' || route === 'admin-hospital-doctor') {
+      return (
+        <HospitalAdminDashboard
+          hospitalSlugProp={params.hospitalSlug}
+          branchSlugProp={params.branchSlug}
+          doctorSlugProp={params.doctorSlug}
+        />
+      );
+    }
     return (
       <AdminDashboard
         activeSubTab="overview"
         onExitToPublic={() => navigate('/login')}
       />
     );
-  }
-
-  if (route === 'hospital-admin-login') {
-    return <HospitalAdminLogin />;
-  }
-
-  if (route === 'hospital-admin-setup') {
-    return <HospitalAdminSetupPassword />;
-  }
-
-  if (route === 'hospital-admin-dashboard') {
-    return <HospitalAdminDashboard />;
   }
 
   if (route === 'patient-hospital-landing') {
