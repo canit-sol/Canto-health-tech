@@ -13,6 +13,11 @@ import { useToast } from '../common/Toast';
 import { Drawer } from '../common/Drawer';
 import { MultiSelectPicker } from '../common/MultiSelectPicker';
 import { SpecialityChipsField } from '../common/SpecialityChipsField';
+import {
+  DoctorSocialLinks,
+  DOCTOR_SOCIAL_FIELD_DEFS,
+  validateHttpsSocialUrl,
+} from '../common/DoctorSocialLinks';
 import { NoAccessPage } from '../common/NoAccessPage';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { HospitalAdminSession } from '../../types/database';
@@ -20,6 +25,7 @@ import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { resolveDoctorBookingUrl } from '../../lib/slugUtils';
 import { DoctorProfileEditor, EditorTab } from '../doctor/DoctorProfileEditor';
 import { HospitalProfileForm } from './HospitalProfileForm';
+import { HospitalAdminsLicenseDrawer } from '../admin/HospitalAdminsLicenseDrawer';
 import { AdminShell, PageHeader } from './ui';
 import { DSButton, DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
 import { DayWiseScheduleEditor } from '../schedule/DayWiseScheduleEditor';
@@ -119,6 +125,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [isForbidden, setIsForbidden] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
+  const [superAdminDrawerTab, setSuperAdminDrawerTab] = useState<'admins' | 'license' | 'audit' | null>(null);
 
   const handleCopyBookingLink = (path: string, label: string) => {
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -903,7 +910,53 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocFee, setEditDocFee] = useState<string>('');
   const [editDocAvatar, setEditDocAvatar] = useState('');
   const [editDocDrawerView, setEditDocDrawerView] = useState<'form' | 'specialities'>('form');
+  const [editDocSocialUrls, setEditDocSocialUrls] = useState<Record<string, string>>({});
+  const [editDocInstagramBio, setEditDocInstagramBio] = useState('');
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
+  const [isDocLoginBusy, setIsDocLoginBusy] = useState(false);
+
+  const handleDoctorLoginAction = async (
+    docId: string,
+    action: 'enable-login' | 'resend-invite' | 'deactivate-login' | 'force-reset'
+  ) => {
+    if (!session?.token) return;
+    setIsDocLoginBusy(true);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/doctors/${encodeURIComponent(docId)}/${action}`),
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session.token}` },
+        }
+      );
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to update doctor login access.');
+      }
+      const data = await res.json();
+      const labelMap = {
+        'enable-login': 'Login enabled and invite email sent.',
+        'resend-invite': 'Invitation email resent.',
+        'deactivate-login': 'Doctor login deactivated.',
+        'force-reset': 'Password reset email sent.',
+      };
+      showToast({ type: 'success', title: 'Login Access Updated', message: labelMap[action] });
+      setEditingDoctorProfile((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              invite_status: data.invite_status ?? prev.invite_status,
+              login_active: data.login_active ?? prev.login_active,
+            }
+          : prev
+      );
+      fetchDashboardData();
+    } catch (err: any) {
+      showToast({ type: 'error', title: 'Action Failed', message: err.message });
+    } finally {
+      setIsDocLoginBusy(false);
+    }
+  };
 
   // Add Doctor Modal (Single-Hospital Ownership: register doctor exclusively into this hospital)
   const [isAddDoctorOpen, setIsAddDoctorOpen] = useState(false);
@@ -1124,11 +1177,25 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
     const docBranchIds = Array.from(
       new Set(
         ((doc.assignments || []) as any[])
-          .map((a) => String(a.branch_id || ''))
+          .map((a) => {
+            const rawBid = String(a.branch_id || '');
+            if (!rawBid) return '';
+            const matched = (branches || []).find(
+              (b: any) => String(b.id || '') === rawBid || String(b.ROWID || '') === rawBid
+            );
+            return matched ? String(matched.id || matched.ROWID) : rawBid;
+          })
           .filter(Boolean)
       )
     );
     setEditDocBranchIds(docBranchIds);
+    const sl = doc.social_links || {};
+    const nextSocial: Record<string, string> = {};
+    DOCTOR_SOCIAL_FIELD_DEFS.forEach((def) => {
+      nextSocial[def.key] = String(doc[def.key] || sl[def.slKey] || (def.slKey === 'x' ? sl.twitter : '') || '');
+    });
+    setEditDocSocialUrls(nextSocial);
+    setEditDocInstagramBio(String(doc.instagram_bio || ''));
   };
 
   // Edit Doctor Profile Handler (Hospital Admin field-level permission)
@@ -1157,6 +1224,17 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         if (editDocBranchIds.length === 0) {
           throw new Error('Please assign at least one hospital branch.');
         }
+        for (const def of DOCTOR_SOCIAL_FIELD_DEFS) {
+          const urlErr = validateHttpsSocialUrl(editDocSocialUrls[def.key] || '');
+          if (urlErr) {
+            throw new Error(`${def.label}: ${urlErr}`);
+          }
+        }
+        const socialPayload: Record<string, string | null> = {};
+        DOCTOR_SOCIAL_FIELD_DEFS.forEach((def) => {
+          const val = (editDocSocialUrls[def.key] || '').trim();
+          socialPayload[def.key] = val || null;
+        });
         const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
           method: 'PUT',
           headers: {
@@ -1169,6 +1247,8 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             experience_years: Number(editDocExp),
             bio: editDocBio,
             consultation_fee: String(editDocFee).trim() === '' ? null : Number(editDocFee),
+            instagram_bio: editDocInstagramBio.trim() || null,
+            ...socialPayload,
             ...(mergedSpecs.length > 0
               ? {
                   primary_speciality_id: editDocPrimarySpecId || mergedSpecs[0],
@@ -1367,13 +1447,15 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editingBranch, setEditingBranch] = useState<any | null>(null);
 
   const [branchFormName, setBranchFormName] = useState('');
-  const [branchFormCategory, setBranchFormCategory] = useState('Multi-Speciality & Critical Care');
   const [branchFormAddress, setBranchFormAddress] = useState('');
   const [branchFormPhone, setBranchFormPhone] = useState('');
   const [branchFormEmergency, setBranchFormEmergency] = useState('');
-  const [branchFormHours, setBranchFormHours] = useState('24x7 Emergency & Inpatient Care');
+  const [branchFormHours, setBranchFormHours] = useState('');
   const [branchFormImage, setBranchFormImage] = useState('');
   const [branchFormMapUrl, setBranchFormMapUrl] = useState('');
+  const [branchFormSpecialityIds, setBranchFormSpecialityIds] = useState<string[]>([]);
+  const [branchDrawerView, setBranchDrawerView] = useState<'form' | 'specialities'>('form');
+  const [branchSpecWarning, setBranchSpecWarning] = useState('');
   const [isSubmittingBranch, setIsSubmittingBranch] = useState(false);
 
   // Add Branch Handler
@@ -1403,13 +1485,13 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             },
             body: JSON.stringify({
               name: branchFormName,
-              category: branchFormCategory,
               address: branchFormAddress,
               phone: branchFormPhone,
-              emergency_phone: branchFormEmergency || branchFormPhone,
-              operating_hours: branchFormHours,
+              emergency_phone: branchFormEmergency.trim() || null,
+              operating_hours: branchFormHours.trim() || null,
               image_url: branchFormImage,
               map_url: branchFormMapUrl,
+              speciality_ids: branchFormSpecialityIds,
             }),
           })
         : await fetch(apiUrl('/api/branches'), {
@@ -1421,17 +1503,17 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             body: JSON.stringify({
               hospital_id: String(hospId),
               name: branchFormName.trim(),
-              category: branchFormCategory.trim(),
               address_line1: branchFormAddress.trim(),
               city: dashboardData?.hospital?.city || 'Bengaluru',
               state: dashboardData?.hospital?.state || 'Karnataka',
               postal_code: dashboardData?.hospital?.postal_code || '560001',
               phone: branchFormPhone.trim(),
               email: dashboardData?.hospital?.contact_email || '',
-              emergency_phone: (branchFormEmergency || branchFormPhone).trim(),
-              operating_hours: branchFormHours.trim(),
+              emergency_phone: branchFormEmergency.trim() || null,
+              operating_hours: branchFormHours.trim() || null,
               image_url: branchFormImage,
               map_url: branchFormMapUrl.trim(),
+              speciality_ids: branchFormSpecialityIds,
             }),
           });
 
@@ -1451,8 +1533,12 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
       setBranchFormAddress('');
       setBranchFormPhone('');
       setBranchFormEmergency('');
+      setBranchFormHours('');
       setBranchFormImage('');
       setBranchFormMapUrl('');
+      setBranchFormSpecialityIds([]);
+      setBranchSpecWarning('');
+      setBranchDrawerView('form');
       fetchDashboardData();
     } catch (err: any) {
       showToast({
@@ -1489,13 +1575,13 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             },
             body: JSON.stringify({
               name: branchFormName,
-              category: branchFormCategory,
               address: branchFormAddress,
               phone: branchFormPhone,
               emergency_phone: branchFormEmergency,
               operating_hours: branchFormHours,
               image_url: branchFormImage,
               map_url: branchFormMapUrl,
+              speciality_ids: branchFormSpecialityIds,
             }),
           })
         : await fetch(apiUrl(`/api/branches/${encodeURIComponent(String(branchId))}`), {
@@ -1506,13 +1592,13 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             },
             body: JSON.stringify({
               name: branchFormName.trim(),
-              category: branchFormCategory.trim(),
               address_line1: branchFormAddress.trim(),
               phone: branchFormPhone.trim(),
               emergency_phone: branchFormEmergency.trim(),
               operating_hours: branchFormHours.trim(),
               image_url: branchFormImage,
               map_url: branchFormMapUrl.trim(),
+              speciality_ids: branchFormSpecialityIds,
             }),
           });
 
@@ -1827,6 +1913,28 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const appointments = dashboardData?.appointments || [];
   const departments = dashboardData?.departments || [];
 
+  const branchDocCountBySpecId = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!editingBranch) return counts;
+    const targetBid = String(editingBranch.id || editingBranch.ROWID || '');
+    if (!targetBid) return counts;
+    for (const doc of doctors) {
+      if (doc.is_active === false) continue;
+      const isAtBranch = Array.isArray(doc.assignments)
+        ? doc.assignments.some((a: any) => String(a.branch_id || '') === targetBid && a.is_active !== false)
+        : false;
+      if (!isAtBranch) continue;
+      const specIds = new Set<string>();
+      if (doc.speciality_id) specIds.add(String(doc.speciality_id));
+      if (Array.isArray(doc.speciality_ids)) doc.speciality_ids.forEach((id: any) => specIds.add(String(id)));
+      if (Array.isArray(doc.specialities)) doc.specialities.forEach((s: any) => s?.id && specIds.add(String(s.id)));
+      specIds.forEach((sid) => {
+        counts[sid] = (counts[sid] || 0) + 1;
+      });
+    }
+    return counts;
+  }, [editingBranch, doctors]);
+
   // Filtered Appointments (uses server-paginated/sorted items when available)
   const filteredAppointments = useMemo(() => {
     const source = serverApptsData?.items ?? appointments;
@@ -1955,14 +2063,44 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               | Scoped audit: {dashboardData?.auditor_email || session.user?.email || 'Super Admin'}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate('/admin')}
-            className="text-amber-900 font-semibold hover:underline inline-flex items-center gap-1 whitespace-nowrap"
-          >
-            <span>Return to Platform Console</span>
-            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {currentHospital?.id && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSuperAdminDrawerTab('admins')}
+                  className="px-2.5 py-1 bg-white border border-ink-border hover:bg-canvas text-ink font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Users className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Admins</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSuperAdminDrawerTab('license')}
+                  className="px-2.5 py-1 bg-white border border-ink-border hover:bg-canvas text-ink font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Licenses</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSuperAdminDrawerTab('audit')}
+                  className="px-2.5 py-1 bg-white border border-ink-border hover:bg-canvas text-ink font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <FileText className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Audit Log</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              className="text-ink font-semibold hover:underline inline-flex items-center gap-1 whitespace-nowrap ml-1"
+            >
+              <span>Return to Platform Console</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
         </div>
       </div>
     ) : undefined;
@@ -2796,6 +2934,52 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               </div>
             </div>
 
+            {/* Read-only License Summary (Super Admin managed) */}
+            {(dashboardData as any)?.license && (() => {
+              const lic = (dashboardData as any).license;
+              if (!lic.has_license) {
+                return (
+                  <div className="p-4 rounded-2xl border bg-white border-ink-divider text-ink flex flex-wrap items-center justify-between gap-3 text-sm">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+                      <span className="font-semibold">No license configured</span>
+                      <span className="text-ink-muted">
+                        Unlimited doctor seats ({lic.seats_used ?? 0} active)
+                      </span>
+                    </div>
+                    <span className="text-sm text-ink-muted">Managed by Platform Super Admin</span>
+                  </div>
+                );
+              }
+              const isBlocked = lic.status === 'suspended' || lic.status === 'expired';
+              return (
+                <div
+                  className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-sm ${
+                    isBlocked
+                      ? 'bg-status-dangerBg border-status-dangerBorder text-status-dangerInk'
+                      : 'bg-white border-ink-divider text-ink'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <ShieldCheck className="w-4 h-4 text-accent shrink-0" />
+                    <span className="font-semibold">License: {lic.plan_name}</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-accent-soft text-accent border border-accent-border font-semibold capitalize">
+                      {lic.status}
+                    </span>
+                    <span className="text-ink-muted">
+                      Seats: <strong className="text-ink">{lic.seats_used} / {lic.max_doctors}</strong>
+                    </span>
+                    {lic.valid_until && (
+                      <span className="text-ink-muted">
+                        Valid until: <strong className="text-ink">{lic.valid_until}</strong>
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-sm text-ink-muted">Managed by Platform Super Admin</span>
+                </div>
+              );
+            })()}
+
             {/* Doctor Cards Grid (3 Columns) */}
             {filteredDoctors.length === 0 ? (
               <div className="bg-white border border-ink-divider rounded-2xl p-12 text-center space-y-3 shadow-xs">
@@ -2869,9 +3053,24 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                             </div>
                           </div>
 
-                          <span className="px-2.5 py-0.5 bg-status-successBg text-status-successInk text-[11px] font-semibold rounded-full border border-status-successBorder shrink-0">
-                            Active
-                          </span>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            <span className="px-2.5 py-0.5 bg-status-successBg text-status-successInk text-[11px] font-semibold rounded-full border border-status-successBorder">
+                              Active
+                            </span>
+                            {doc.invite_status && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                  doc.invite_status === 'Active'
+                                    ? 'bg-accent-soft text-accent border-accent-border'
+                                    : doc.invite_status === 'Pending'
+                                    ? 'bg-status-warningBg text-status-warningInk border-status-warningBorder'
+                                    : 'bg-status-dangerBg text-status-dangerInk border-status-dangerBorder'
+                                }`}
+                              >
+                                Login: {doc.invite_status}
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Specialities Badges */}
@@ -3051,13 +3250,15 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                   icon={<Plus className="w-4 h-4 shrink-0" />}
                   onClick={() => {
                     setBranchFormName('');
-                    setBranchFormCategory('Multi-Speciality & Critical Care');
                     setBranchFormAddress('');
-                    setBranchFormPhone(currentHospital.contact_phone || '+91 80 4000 0000');
-                    setBranchFormEmergency('+91 80 4000 0911');
-                    setBranchFormHours('24x7 Emergency & Inpatient Care');
+                    setBranchFormPhone('');
+                    setBranchFormEmergency('');
+                    setBranchFormHours('');
                     setBranchFormImage('');
                     setBranchFormMapUrl('');
+                    setBranchFormSpecialityIds([]);
+                    setBranchSpecWarning('');
+                    setBranchDrawerView('form');
                     setIsAddBranchOpen(true);
                   }}
                 >
@@ -3087,9 +3288,24 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {branches.map((b: any) => {
                   const bName = b.branch_name || b.name || 'Branch';
-                  const category = b.category || '';
+                  const assignedSpecIds: string[] = Array.isArray(b.speciality_ids)
+                    ? b.speciality_ids.map(String)
+                    : Array.isArray(b.specialities)
+                    ? b.specialities.map((s: any) => String(s.id))
+                    : [];
+                  const assignedSpecNames: string[] = Array.isArray(b.specialities) && b.specialities.length > 0
+                    ? b.specialities.map((s: any) => (s.name || '').trim()).filter(Boolean)
+                    : assignedSpecIds
+                        .map((sid) => specialitiesCatalog.find((sp: any) => String(sp.id) === sid)?.name || '')
+                        .filter(Boolean);
+                  const category =
+                    assignedSpecNames.length >= 2
+                      ? 'Multi-Speciality'
+                      : assignedSpecNames.length === 1
+                      ? assignedSpecNames[0]
+                      : '';
                   const address = b.address || b.address_line1 || '';
-                  const hours = b.operating_hours || (b.emergency24x7 ? '24x7 Emergency & Inpatient Care' : '');
+                  const hours = (b.operating_hours || '').trim();
                   const phone = b.phone || '';
                   const emergency = b.emergency_phone || '';
                   const img = b.image_url || '';
@@ -3182,13 +3398,15 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                           onClick={() => {
                             setEditingBranch(b);
                             setBranchFormName(bName);
-                            setBranchFormCategory(category);
                             setBranchFormAddress(address);
                             setBranchFormPhone(phone);
                             setBranchFormEmergency(emergency);
                             setBranchFormHours(hours);
                             setBranchFormImage(b.image_url || '');
                             setBranchFormMapUrl(b.map_url || '');
+                            setBranchFormSpecialityIds(assignedSpecIds);
+                            setBranchSpecWarning('');
+                            setBranchDrawerView('form');
                           }}
                           className="w-full py-2.5 bg-white hover:bg-canvas border border-ink-border text-sm font-semibold text-ink rounded-xl inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
                         >
@@ -3790,12 +4008,13 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               />
 
               <div>
-                <label className="font-semibold text-ink block mb-1.5">
-                  Assigned Hospital Branches ({editDocBranchIds.length} selected)
+                <label className="text-sm font-semibold text-ink block mb-1.5">
+                  Assigned Hospital Branches (
+                  {branches.filter((b: any) => editDocBranchIds.includes(String(b.id || b.ROWID))).length} selected)
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2.5 bg-canvas border border-ink-border rounded-lg">
                   {branches.map((b: any) => {
-                    const bid = String(b.ROWID || b.id);
+                    const bid = String(b.id || b.ROWID);
                     const isChecked = editDocBranchIds.includes(bid);
                     return (
                       <label
@@ -3821,9 +4040,58 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                     );
                   })}
                 </div>
-                <p className="text-[13px] text-ink-muted mt-1.5">
+                <p className="text-sm text-ink-muted mt-1.5">
                   Select every branch where this doctor consults. Configure branch timings under Manage Schedule.
                 </p>
+              </div>
+
+              <div className="space-y-3 pt-1">
+                <h4 className="text-sm font-semibold text-ink">Social &amp; Web Links</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {DOCTOR_SOCIAL_FIELD_DEFS.map((def) => {
+                    const val = editDocSocialUrls[def.key] || '';
+                    const urlErr = validateHttpsSocialUrl(val);
+                    return (
+                      <div key={def.key}>
+                        <label className="text-sm font-semibold text-ink block mb-1.5">{def.label}</label>
+                        <input
+                          type="url"
+                          value={val}
+                          onChange={(e) =>
+                            setEditDocSocialUrls((prev) => ({ ...prev, [def.key]: e.target.value }))
+                          }
+                          placeholder={def.placeholder}
+                          className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+                        />
+                        {urlErr && (
+                          <p className="text-sm text-status-dangerInk mt-1">{urlErr}</p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-sm font-semibold text-ink">Instagram Bio (Optional)</label>
+                    <span className="text-sm text-ink-muted tabular-nums">
+                      {editDocInstagramBio.length} / 150
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={150}
+                    value={editDocInstagramBio}
+                    onChange={(e) => setEditDocInstagramBio(e.target.value.slice(0, 150))}
+                    placeholder="e.g. Sharing heart-health tips and clinic updates."
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+                  />
+                </div>
+                {DOCTOR_SOCIAL_FIELD_DEFS.some((d) => (editDocSocialUrls[d.key] || '').trim()) && (
+                  <div className="p-3 bg-canvas border border-ink-divider rounded-xl flex items-center justify-between gap-3">
+                    <span className="text-sm text-ink-muted font-medium">Preview:</span>
+                    <DoctorSocialLinks doctor={editDocSocialUrls as any} />
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -3851,6 +4119,69 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               Doctor is active and accepting outpatient bookings
             </label>
           </div>
+
+          {editingDoctorProfile && (
+            <div className="p-4 bg-canvas border border-ink-divider rounded-xl space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-semibold text-ink">Login &amp; Access</h4>
+                  <p className="text-sm text-ink-muted">
+                    Username: {editingDoctorProfile.username || editingDoctorProfile.profile?.email || 'Not set'}
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full border text-sm font-semibold ${
+                    editingDoctorProfile.invite_status === 'Active'
+                      ? 'bg-status-successBg text-status-successInk border-status-successBorder'
+                      : editingDoctorProfile.invite_status === 'Deactivated'
+                      ? 'bg-status-dangerBg text-status-dangerInk border-status-dangerBorder'
+                      : 'bg-status-warningBg text-status-warningInk border-status-warningBorder'
+                  }`}
+                >
+                  {editingDoctorProfile.invite_status || 'Pending'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {editingDoctorProfile.invite_status === 'Deactivated' ? (
+                  <button
+                    type="button"
+                    disabled={isDocLoginBusy}
+                    onClick={() => handleDoctorLoginAction(String(editingDoctorProfile.id || editingDoctorProfile.ROWID), 'enable-login')}
+                    className="px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-semibold hover:bg-accent-hover disabled:opacity-50"
+                  >
+                    Enable Login
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isDocLoginBusy}
+                      onClick={() => handleDoctorLoginAction(String(editingDoctorProfile.id || editingDoctorProfile.ROWID), 'resend-invite')}
+                      className="px-3 py-1.5 rounded-lg border border-ink-border bg-white text-sm font-medium text-ink hover:bg-canvas disabled:opacity-50"
+                    >
+                      Resend Invite
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isDocLoginBusy}
+                      onClick={() => handleDoctorLoginAction(String(editingDoctorProfile.id || editingDoctorProfile.ROWID), 'force-reset')}
+                      className="px-3 py-1.5 rounded-lg border border-ink-border bg-white text-sm font-medium text-ink hover:bg-canvas disabled:opacity-50"
+                    >
+                      Force Reset
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isDocLoginBusy}
+                      onClick={() => handleDoctorLoginAction(String(editingDoctorProfile.id || editingDoctorProfile.ROWID), 'deactivate-login')}
+                      className="px-3 py-1.5 rounded-lg border border-status-dangerBorder bg-status-dangerBg text-sm font-medium text-status-dangerInk disabled:opacity-50"
+                    >
+                      Deactivate Login
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
             <button
@@ -4219,11 +4550,50 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         onClose={() => {
           setIsAddBranchOpen(false);
           setEditingBranch(null);
+          setBranchDrawerView('form');
+          setBranchSpecWarning('');
         }}
-        title={editingBranch ? 'Edit Branch Details' : 'Add New Branch'}
-        subtitle={`Branch belonging to ${currentHospital.name}`}
+        title={
+          branchDrawerView === 'specialities'
+            ? 'Assign Specialities'
+            : editingBranch
+            ? 'Edit Branch Details'
+            : 'Add New Branch'
+        }
+        subtitle={
+          branchDrawerView === 'specialities'
+            ? `Select specialities available at ${branchFormName || editingBranch?.name || 'this branch'}`
+            : `Branch belonging to ${currentHospital.name}`
+        }
         size="lg"
       >
+        {branchDrawerView === 'specialities' ? (
+          <MultiSelectPicker
+            title="Specialities at this branch"
+            subtitle="Specialities with active doctors at this branch cannot be removed until those doctors are reassigned."
+            items={specialitiesCatalog.map((sp: any) => {
+              const sid = String(sp.id);
+              const docCount = branchDocCountBySpecId[sid] || 0;
+              return {
+                id: sid,
+                label: sp.name,
+                description: sp.description || undefined,
+                badge: docCount > 0 ? `${docCount} doctor${docCount === 1 ? '' : 's'}` : undefined,
+              };
+            })}
+            selectedIds={branchFormSpecialityIds}
+            lockedIds={branchFormSpecialityIds.filter((sid) => (branchDocCountBySpecId[sid] || 0) > 0)}
+            searchPlaceholder="Search specialities..."
+            emptyMessage="No specialities configured for this hospital yet. Add specialities under the Specialities tab first."
+            onBack={() => setBranchDrawerView('form')}
+            onDone={(nextIds) => {
+              const locked = branchFormSpecialityIds.filter((sid) => (branchDocCountBySpecId[sid] || 0) > 0);
+              setBranchFormSpecialityIds(Array.from(new Set([...locked, ...nextIds])));
+              setBranchSpecWarning('');
+              setBranchDrawerView('form');
+            }}
+          />
+        ) : (
         <form onSubmit={editingBranch ? handleEditBranch : handleAddBranch} className="space-y-5 text-sm">
           <ImageFileUpload
             label="Branch Profile Image"
@@ -4235,7 +4605,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           />
 
           <div>
-            <label className="font-semibold text-ink block mb-1.5">Branch Name *</label>
+            <label className="text-sm font-semibold text-ink block mb-1.5">Branch Name *</label>
             <input
               type="text"
               required
@@ -4246,19 +4616,92 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             />
           </div>
 
-          <div>
-            <label className="font-semibold text-ink block mb-1.5">Branch Category Badge</label>
-            <input
-              type="text"
-              value={branchFormCategory}
-              onChange={(e) => setBranchFormCategory(e.target.value)}
-              placeholder="e.g. Multi-Speciality &amp; Critical Care"
-              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
-            />
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-sm font-semibold text-ink">
+                Specialities at this branch{' '}
+                <span className="font-normal text-ink-muted">
+                  ({branchFormSpecialityIds.length} selected)
+                </span>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setBranchSpecWarning('');
+                  setBranchDrawerView('specialities');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-ink-border bg-white text-sm font-semibold text-accent hover:bg-accent-soft transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>Assign Specialities</span>
+              </button>
+            </div>
+
+            {specialitiesCatalog.length === 0 ? (
+              <div className="p-3 bg-status-warningBg border border-status-warningBorder rounded-xl text-sm text-status-warningInk">
+                No specialities configured for this hospital yet. Add specialities under the Specialities tab first.
+              </div>
+            ) : branchFormSpecialityIds.length === 0 ? (
+              <div className="p-3.5 bg-canvas border border-ink-border rounded-xl text-sm text-ink-muted">
+                No specialities assigned yet. Click &ldquo;Assign Specialities&rdquo; to select.
+              </div>
+            ) : (
+              <div className="p-3 bg-canvas border border-ink-border rounded-xl flex flex-wrap gap-2">
+                {branchFormSpecialityIds.map((sid) => {
+                  const sp = specialitiesCatalog.find((item: any) => String(item.id) === String(sid));
+                  const label = sp?.name || sid;
+                  const docCount = branchDocCountBySpecId[String(sid)] || 0;
+                  return (
+                    <span
+                      key={sid}
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium border bg-white border-ink-border text-ink"
+                    >
+                      <span>{label}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-sm font-medium">
+                        {docCount} {docCount === 1 ? 'doctor' : 'doctors'}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${label}`}
+                        onClick={() => {
+                          if (docCount > 0) {
+                            setBranchSpecWarning(
+                              `Cannot remove ${label}: ${docCount} active ${
+                                docCount === 1 ? 'doctor' : 'doctors'
+                              } with this speciality ${
+                                docCount === 1 ? 'is' : 'are'
+                              } assigned to this branch. Reassign them first.`
+                            );
+                            return;
+                          }
+                          setBranchSpecWarning('');
+                          setBranchFormSpecialityIds((prev) =>
+                            prev.filter((id) => String(id) !== String(sid))
+                          );
+                        }}
+                        className="p-0.5 rounded-full text-ink-muted hover:text-status-dangerInk hover:bg-status-dangerBg transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {branchSpecWarning && (
+              <div
+                role="alert"
+                className="p-3 bg-status-warningBg border border-status-warningBorder rounded-xl text-sm text-status-warningInk flex items-start gap-2"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{branchSpecWarning}</span>
+              </div>
+            )}
           </div>
 
           <div>
-            <label className="font-semibold text-ink block mb-1.5">Physical Address *</label>
+            <label className="text-sm font-semibold text-ink block mb-1.5">Physical Address *</label>
             <input
               type="text"
               required
@@ -4271,7 +4714,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="font-semibold text-ink block mb-1.5">Reception Phone *</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Reception Phone *</label>
               <input
                 type="tel"
                 required
@@ -4282,10 +4725,9 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               />
             </div>
             <div>
-              <label className="font-semibold text-ink block mb-1.5">Emergency Phone Line *</label>
+              <label className="text-sm font-semibold text-ink block mb-1.5">Emergency Phone Line</label>
               <input
                 type="tel"
-                required
                 value={branchFormEmergency}
                 onChange={(e) => setBranchFormEmergency(e.target.value)}
                 placeholder="e.g. +91 80 4000 0911"
@@ -4295,18 +4737,18 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           </div>
 
           <div>
-            <label className="font-semibold text-ink block mb-1.5">Operating Hours</label>
+            <label className="text-sm font-semibold text-ink block mb-1.5">Operating Hours</label>
             <input
               type="text"
               value={branchFormHours}
               onChange={(e) => setBranchFormHours(e.target.value)}
-              placeholder="24x7 Emergency &amp; Inpatient Care"
+              placeholder="e.g. 24x7 Emergency & Inpatient Care"
               className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
           </div>
 
           <div>
-            <label className="font-semibold text-ink block mb-1.5">Location Map Link (Google Maps URL)</label>
+            <label className="text-sm font-semibold text-ink block mb-1.5">Location Map Link (Google Maps URL)</label>
             <input
               type="url"
               value={branchFormMapUrl}
@@ -4314,7 +4756,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               placeholder="https://maps.google.com/?q=..."
               className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
             />
-            <p className="text-[13px] text-ink-muted mt-1.5">
+            <p className="text-sm text-ink-muted mt-1.5">
               Paste the Google Maps link for this specific branch location. Patients will see a direct &quot;View on Map&quot; link during booking.
             </p>
           </div>
@@ -4325,6 +4767,8 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               onClick={() => {
                 setIsAddBranchOpen(false);
                 setEditingBranch(null);
+                setBranchDrawerView('form');
+                setBranchSpecWarning('');
               }}
               className="px-4 py-2 border border-ink-border text-sm font-semibold rounded-lg text-ink-muted hover:bg-canvas"
             >
@@ -4340,6 +4784,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             </button>
           </div>
         </form>
+        )}
       </Drawer>
 
       {/* ============================================================== */}
@@ -4617,6 +5062,22 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           </div>
         </form>
       </Drawer>
+
+      <HospitalAdminsLicenseDrawer
+        isOpen={Boolean(superAdminDrawerTab)}
+        initialTab={superAdminDrawerTab || 'admins'}
+        hospital={
+          currentHospital?.id
+            ? {
+                id: String(currentHospital.id),
+                name: currentHospital.name || 'Hospital',
+                slug: currentHospital.slug,
+              }
+            : null
+        }
+        authToken={session?.token}
+        onClose={() => setSuperAdminDrawerTab(null)}
+      />
     </>
   );
 };

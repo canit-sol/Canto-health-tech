@@ -5,6 +5,13 @@ import { useToast } from '../common/Toast';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { BranchSelectionStep } from './BranchSelectionStep';
 import { HospitalComingSoon } from './HospitalComingSoon';
+import { formatDeduplicatedAddress } from './HospitalLandingTemplate';
+import { DoctorSocialLinks as DoctorSocialIconLinks } from '../common/DoctorSocialLinks';
+import {
+  DoctorInstagramPip,
+  extractInstagramHandle,
+  getInstagramPipBio,
+} from '../common/DoctorInstagramPip';
 import { SocialLinkPills, DoctorSocialLinks } from '../ui/SocialLinkPills';
 import {
   DSButton,
@@ -77,6 +84,7 @@ interface BranchItem {
   code: string;
   address_line1: string;
   city: string;
+  state?: string | null;
   phone: string;
   image_url?: string | null;
   map_url?: string | null;
@@ -560,6 +568,16 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
           awards: Array.isArray(d?.awards) ? d.awards : [],
           memberships: Array.isArray(d?.memberships) ? d.memberships : [],
           qualifications_detail: Array.isArray(d?.qualifications_detail) ? d.qualifications_detail : [],
+          social_links: d?.social_links || match.social_links || undefined,
+          show_social_public: d?.show_social_public ?? match.show_social_public,
+          linkedin_url: d?.linkedin_url ?? (match as any).linkedin_url ?? null,
+          instagram_url: d?.instagram_url ?? (match as any).instagram_url ?? null,
+          instagram_bio: d?.instagram_bio ?? (match as any).instagram_bio ?? null,
+          instagram_handle: d?.instagram_handle ?? (match as any).instagram_handle ?? null,
+          facebook_url: d?.facebook_url ?? (match as any).facebook_url ?? null,
+          x_url: d?.x_url ?? (match as any).x_url ?? null,
+          youtube_url: d?.youtube_url ?? (match as any).youtube_url ?? null,
+          website_url: d?.website_url ?? (match as any).website_url ?? null,
         };
       }
     }
@@ -590,6 +608,16 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         awards: Array.isArray(d.awards) ? d.awards : [],
         memberships: Array.isArray(d.memberships) ? d.memberships : [],
         qualifications_detail: Array.isArray(d.qualifications_detail) ? d.qualifications_detail : [],
+        social_links: d.social_links || undefined,
+        show_social_public: d.show_social_public,
+        linkedin_url: d.linkedin_url ?? null,
+        instagram_url: d.instagram_url ?? null,
+        instagram_bio: d.instagram_bio ?? null,
+        instagram_handle: d.instagram_handle ?? null,
+        facebook_url: d.facebook_url ?? null,
+        x_url: d.x_url ?? null,
+        youtube_url: d.youtube_url ?? null,
+        website_url: d.website_url ?? null,
       };
     }
     return null;
@@ -1187,7 +1215,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   <div className="font-semibold text-ink">{confirmedReceipt.hospital?.name}</div>
                   {confirmedReceipt.branch?.name && (
                     <div className="text-[13px] text-ink-muted">
-                      {[confirmedReceipt.branch.name, confirmedReceipt.branch.address, confirmedReceipt.branch.city]
+                      {[confirmedReceipt.branch.name, formatDeduplicatedAddress([confirmedReceipt.branch.address, confirmedReceipt.branch.city])]
                         .filter(Boolean)
                         .join(', ')}
                     </div>
@@ -1281,9 +1309,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
-                  {hospital?.name}
-                </span>
+                {!hospital?.logo_url && (
+                  <span className="font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
+                    {hospital?.name}
+                  </span>
+                )}
                 {hospital?.accreditations && hospital.accreditations.length > 0 && (
                   <DSBadge variant="mint" size="sm" className="hidden sm:inline-flex">
                     <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1574,9 +1604,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   const displaySpeciality = doc.speciality_name || activeSpeciality?.name || null;
                   const displayBranchName = doc.branch_name || activeBranch?.name || null;
                   const displayBranchAddress =
-                    doc.branch_address ||
-                    [activeBranch?.address_line1, activeBranch?.city].filter(Boolean).join(', ') ||
-                    null;
+                    formatDeduplicatedAddress([
+                      doc.branch_address || activeBranch?.address_line1,
+                      doc.branch_address ? null : activeBranch?.city,
+                      doc.branch_address ? null : activeBranch?.state,
+                    ]) || null;
 
                   return (
                     <DSCard
@@ -1669,20 +1701,21 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         )}
                       </div>
 
-                      {/* Footer: Fee (when set) + Single Book CTA */}
-                      <div className="pt-3.5 border-t border-ink-divider flex items-center justify-between gap-3">
-                        {doc.consultation_fee != null ? (
-                          <div>
-                            <span className="text-[13px] text-ink-muted block leading-tight">
-                              Consultation Fee
-                            </span>
-                            <span className="font-semibold text-ds-h2 text-ink tabular-nums">
-                              ₹{doc.consultation_fee}
-                            </span>
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                      {/* Footer: Fee (when set) + Social Links + Single Book CTA */}
+                      <div className="pt-3.5 border-t border-ink-divider flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-3 min-w-0">
+                          {doc.consultation_fee != null && (
+                            <div>
+                              <span className="text-[13px] text-ink-muted block leading-tight">
+                                Consultation Fee
+                              </span>
+                              <span className="font-semibold text-ds-h2 text-ink tabular-nums">
+                                ₹{doc.consultation_fee}
+                              </span>
+                            </div>
+                          )}
+                          <DoctorSocialIconLinks doctor={doc as any} />
+                        </div>
 
                         <DSButton
                           variant="primary"
@@ -1827,10 +1860,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       </p>
                     )}
 
-                    <SocialLinkPills
-                      links={activeDoctor?.social_links}
-                      showIfHidden={activeDoctor?.show_social_public !== false}
-                    />
+                    <DoctorSocialIconLinks doctor={activeDoctor as any} />
 
                     {/* Accolades & Memberships (only if present in DB) */}
                     {((activeDoctor?.awards && activeDoctor.awards.length > 0) ||
@@ -1939,8 +1969,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                               <MapPin className="w-3.5 h-3.5 shrink-0 text-accent" aria-hidden="true" />
                               <span>
                                 <span className="font-semibold text-ink">{activeBranch.name}</span>
-                                {activeBranch.address_line1 ? ` · ${activeBranch.address_line1}` : ''}
-                                {activeBranch.city ? `, ${activeBranch.city}` : ''}
+                                {(() => {
+                                  const deduped = formatDeduplicatedAddress([activeBranch.address_line1, activeBranch.city]);
+                                  return deduped ? ` · ${deduped}` : '';
+                                })()}
                               </span>
                             </span>
                             {activeBranch.map_url && (
@@ -2591,8 +2623,11 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           </span>
                           {(activeBranch?.address_line1 || activeBranch?.city || activeDoctor?.branch_address) && (
                             <span className="text-[13px] text-ink-muted block leading-snug">
-                              {activeDoctor?.branch_address ||
-                                [activeBranch?.address_line1, activeBranch?.city].filter(Boolean).join(', ')}
+                              {formatDeduplicatedAddress([
+                                activeDoctor?.branch_address || activeBranch?.address_line1,
+                                activeDoctor?.branch_address ? null : activeBranch?.city,
+                                activeDoctor?.branch_address ? null : activeBranch?.state,
+                              ])}
                             </span>
                           )}
                         </div>
@@ -2691,6 +2726,21 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
           </section>
         )}
       </main>
+
+      {selectedDoctorSlug && activeDoctor && !isDetailsStep && !confirmedReceipt && (
+        <DoctorInstagramPip
+          photo={activeDoctor.avatar_url}
+          name={activeDoctor.name}
+          handle={
+            (activeDoctor as any).instagram_handle ||
+            extractInstagramHandle(
+              (activeDoctor as any).instagram_url || activeDoctor.social_links?.instagram
+            )
+          }
+          bio={getInstagramPipBio((activeDoctor as any).instagram_bio, activeDoctor.bio)}
+          sessionKey={activeDoctor.id}
+        />
+      )}
 
       {/* DB-DRIVEN HOSPITAL FOOTER (Zero Hardcoded Details) */}
       {hospital && (

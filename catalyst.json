@@ -1,7 +1,4 @@
 {
-  "client": {
-    "source": "dist"
-  },
   "appsail": [
     {
       "name": "canto-backend",

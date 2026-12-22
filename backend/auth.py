@@ -64,20 +64,32 @@ def validate_password_strength(password: str, email: Optional[str] = None) -> No
 
 
 def get_client_ip(request: Request) -> str:
+    """
+    Resolve client IP safely behind trusted reverse proxies.
+    Never trusts the leftmost X-Forwarded-For entry (client-spoofable).
+    Uses the entry at index -TRUSTED_PROXY_COUNT (default 1, appended by the edge proxy),
+    falling back to the socket peer address when absent or when TRUSTED_PROXY_COUNT <= 0.
+    """
     trust_proxy = (os.environ.get("CANTO_TRUST_PROXY_HEADERS") or os.environ.get("TRUST_PROXY_HEADERS", "true")).lower() in ("true", "1", "yes")
-    if trust_proxy:
+    try:
+        trusted_proxy_count = max(0, int(os.environ.get("TRUSTED_PROXY_COUNT", "1")))
+    except ValueError:
+        trusted_proxy_count = 1
+
+    if trust_proxy and trusted_proxy_count > 0:
         forwarded_for = request.headers.get("x-forwarded-for")
         if forwarded_for:
-            client_ip = forwarded_for.split(",")[0].strip()
-            if client_ip:
-                return client_ip
+            parts = [p.strip() for p in forwarded_for.split(",") if p.strip()]
+            if len(parts) >= trusted_proxy_count:
+                return parts[-trusted_proxy_count]
         real_ip = request.headers.get("x-real-ip")
-        if real_ip:
+        if real_ip and real_ip.strip():
             return real_ip.strip()
     return request.client.host if request.client else "127.0.0.1"
 
 
-# Sliding window rate limiter
+# Sliding-window rate-limit counters (in-memory per worker; reset on AppSail restart).
+# Durable per-account 5-attempt / 15-min lockout is stored in Catalyst Data Store `users` (`failed_login_attempts`, `locked_until`).
 _RATE_LIMIT_STORE: Dict[str, List[float]] = {}
 _FAILED_LOGIN_STORE: Dict[str, List[float]] = {}
 

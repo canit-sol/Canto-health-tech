@@ -3,11 +3,13 @@ CANTO Health Tech — Catalyst API Router
 Provides endpoints for the complete Catalyst vertical slice, background jobs,
 and Stratus document management.
 """
+import secrets
 from typing import Optional, List, Any, Dict
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Depends
 from pydantic import BaseModel, Field
 from catalyst_service import catalyst_service
-from config import CATALYST_CRON_SECRET
+from config import CANTO_CRON_SECRET
+from auth import get_client_ip
 from catalyst_auth import (
     get_current_hospital_admin,
     get_current_catalyst_user,
@@ -157,12 +159,6 @@ class HospitalAdminLoginRequest(BaseModel):
 class DeveloperAdminLoginRequest(BaseModel):
     email: str
     password: str
-
-def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
 
 class DeveloperAccessHospitalRequest(BaseModel):
     hospital_id: int
@@ -354,17 +350,34 @@ def get_upload_intent(req: DocumentUploadIntentRequest, user_ctx: CatalystUserCo
 # 8. Background Jobs (Protected by Catalyst Cron Secret)
 @router.post("/jobs/release-expired")
 def release_expired_reservations_job(request: Request, x_catalyst_cron_secret: Optional[str] = Header(None)):
-    if not x_catalyst_cron_secret or x_catalyst_cron_secret != CATALYST_CRON_SECRET:
+    if not CANTO_CRON_SECRET or not x_catalyst_cron_secret or not secrets.compare_digest(x_catalyst_cron_secret, CANTO_CRON_SECRET):
         raise HTTPException(status_code=401, detail="Unauthorized job trigger: Invalid cron secret.")
     freed = catalyst_service.release_expired_reservations()
     return {"success": True, "freed_slots_count": freed}
 
 @router.post("/jobs/whatsapp-dispatcher")
 def whatsapp_dispatcher_job(request: Request, x_catalyst_cron_secret: Optional[str] = Header(None)):
-    if not x_catalyst_cron_secret or x_catalyst_cron_secret != CATALYST_CRON_SECRET:
+    if not CANTO_CRON_SECRET or not x_catalyst_cron_secret or not secrets.compare_digest(x_catalyst_cron_secret, CANTO_CRON_SECRET):
         raise HTTPException(status_code=401, detail="Unauthorized job trigger: Invalid cron secret.")
     dispatched = catalyst_service.dispatch_whatsapp_notifications()
     return {"success": True, "dispatched_notifications_count": dispatched}
+
+
+@router.post("/jobs/license-warnings")
+def license_warnings_job(request: Request, x_catalyst_cron_secret: Optional[str] = Header(None)):
+    if not CANTO_CRON_SECRET or not x_catalyst_cron_secret or not secrets.compare_digest(x_catalyst_cron_secret, CANTO_CRON_SECRET):
+        raise HTTPException(status_code=401, detail="Unauthorized job trigger: Invalid cron secret.")
+    from catalyst_store import catalyst_store as _store
+    from licensing import check_and_send_license_warnings
+
+    licenses = _store.list_all("hospital_licenses")
+    checked = 0
+    for lic in licenses:
+        hid = lic.get("hospital_id")
+        if hid:
+            check_and_send_license_warnings(str(hid))
+            checked += 1
+    return {"success": True, "checked_hospitals": checked}
 
 # 9. Hospital Admin Portal & Multi-Tenant Access Endpoints
 @router.post("/hospitals/onboard")
@@ -589,8 +602,8 @@ class CreateHospitalBranchCustomRequest(BaseModel):
     city: Optional[str] = "Bengaluru"
     phone: str
     emergency_phone: Optional[str] = None
-    operating_hours: Optional[str] = "24x7 Emergency & Inpatient Care"
-    category: Optional[str] = "Multi-Speciality & Critical Care"
+    operating_hours: Optional[str] = None
+    category: Optional[str] = None
     image_url: Optional[str] = None
 
 class UpdateHospitalBranchCustomRequest(BaseModel):

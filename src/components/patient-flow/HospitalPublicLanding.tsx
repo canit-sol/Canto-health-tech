@@ -168,10 +168,24 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
       doctors={doctors}
       counts={counts}
       onBookAppointment={() => navigate(`/${hospital.slug}/book`)}
-      onBookSpeciality={(specSlug) =>
-        navigate(`/${hospital.slug}/book?speciality=${encodeURIComponent(specSlug)}`)
+      onBookBranch={(branchSlug) =>
+        navigate(`/${hospital.slug}/book?branch=${encodeURIComponent(branchSlug)}`)
       }
-      onBookDoctor={(docSlug) => navigate(`/${hospital.slug}/${docSlug}/book`)}
+      onBookSpeciality={(specSlug, branchSlug) => {
+        const qs = new URLSearchParams();
+        if (branchSlug) qs.set('branch', branchSlug);
+        qs.set('speciality', specSlug);
+        navigate(`/${hospital.slug}/book?${qs.toString()}`);
+      }}
+      onViewDoctor={(docSlug) => navigate(`/${hospital.slug}/${docSlug}`)}
+      onBookDoctor={(docSlug, branchSlug, specSlug) => {
+        const qs = new URLSearchParams();
+        if (branchSlug) qs.set('branch', branchSlug);
+        if (specSlug) qs.set('speciality', specSlug);
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        navigate(`/${hospital.slug}/${docSlug}/book${suffix}`);
+      }}
+      onNavigatePrivacy={() => navigate('/privacy')}
     />
   );
 };

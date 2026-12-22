@@ -28,6 +28,17 @@ from speciality_sync import (
     sync_doctor_specialities_from_doctor,
     ACTIVE_FUTURE_BOOKING_STATUSES,
 )
+from hospital_profile_utils import (
+    DOCTOR_SOCIAL_FIELDS,
+    extract_doctor_social_urls,
+    extract_doctor_instagram_pip_fields,
+    validate_https_url,
+    validate_instagram_bio,
+)
+from config import IS_TEST_MODE
+from email_service import send_email
+from licensing import check_and_send_license_warnings, enforce_doctor_seat_limit
+from routers.auth import create_one_time_token, frontend_base_url
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
 
@@ -72,6 +83,19 @@ class DoctorDetail(BaseModel):
     consultation_fee: Optional[float] = None
     follow_up_days: Optional[int] = None
     follow_up_fee: Optional[float] = None
+    linkedin_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    instagram_bio: Optional[str] = None
+    instagram_handle: Optional[str] = None
+    facebook_url: Optional[str] = None
+    x_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    website_url: Optional[str] = None
+    invite_status: Optional[str] = None
+    has_password: Optional[bool] = None
+    login_active: Optional[bool] = None
+    username: Optional[str] = None
+    last_login_at: Optional[str] = None
     is_verified: bool
     primary_speciality_id: Optional[str] = None
     speciality_ids: List[str] = []
@@ -682,6 +706,12 @@ def get_doctor_by_id(
         else int(doc.get("experience") or 0)
     )
 
+    social_urls = extract_doctor_social_urls(doc)
+    ig_pip = extract_doctor_instagram_pip_fields(doc)
+    has_pwd = bool(u.get("password_hash") and str(u["password_hash"]).strip())
+    login_active = u.get("is_active") is not False
+    inv_status = "Deactivated" if not login_active else ("Active" if has_pwd else "Pending")
+
     return DoctorDetail(
         id=doc["id"],
         hospital_id=resolved_hospital_id,
@@ -700,6 +730,13 @@ def get_doctor_by_id(
         consultation_fee=float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None,
         follow_up_days=doc.get("follow_up_days"),
         follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
+        **social_urls,
+        **ig_pip,
+        invite_status=inv_status,
+        has_password=has_pwd,
+        login_active=login_active,
+        username=u.get("username") or u.get("email") or "",
+        last_login_at=u.get("last_login_at"),
         is_verified=bool(doc.get("is_verified", True)),
         primary_speciality_id=primary_spec_id,
         speciality_ids=[s.id for s in specs],
@@ -900,6 +937,14 @@ class CreateDoctorRequest(BaseModel):
     primary_speciality_id: Optional[str] = None
     speciality_ids: Optional[List[str]] = None
     custom_slug: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    instagram_bio: Optional[str] = None
+    instagram_handle: Optional[str] = None
+    facebook_url: Optional[str] = None
+    x_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    website_url: Optional[str] = None
 
 
 @router.post("", status_code=201)
@@ -976,6 +1021,9 @@ def create_doctor(
             allow_empty=False,
         )
 
+    # Enforce hospital license seat limit before creating any rows
+    enforce_doctor_seat_limit(req.hospital_id, activating_new_doctor=True)
+
     # Reject duplicate email across entire platform with generic error (prevents enumeration)
     all_users = catalyst_store.list_all("users")
     if any((u.get("email") or "").strip().lower() == normalized_email for u in all_users):
@@ -1005,8 +1053,11 @@ def create_doctor(
                 "first_name": req.first_name.strip(),
                 "last_name": req.last_name.strip(),
                 "email": normalized_email,
+                "username": normalized_email,
                 "phone": req.phone.strip() if req.phone else None,
                 "avatar_url": clean_avatar,
+                "password_hash": None,
+                "failed_login_attempts": 0,
                 "is_active": True,
                 "created_at": now_iso,
                 "updated_at": now_iso,
@@ -1019,6 +1070,15 @@ def create_doctor(
         )
 
     # 2. Doctor credentials (strictly owned by a single hospital)
+    cleaned_social_cols: Dict[str, Optional[str]] = {}
+    cleaned_social_json: Dict[str, str] = {}
+    for col_name, sl_key in DOCTOR_SOCIAL_FIELDS:
+        val = getattr(req, col_name, None)
+        cleaned = validate_https_url(val, col_name) if val is not None else None
+        cleaned_social_cols[col_name] = cleaned
+        if cleaned:
+            cleaned_social_json[sl_key] = cleaned
+
     try:
         catalyst_store.insert(
             "doctors",
@@ -1039,7 +1099,10 @@ def create_doctor(
                 "status": "active",
                 "is_verified": True,
                 "registration_verified": False,
-                "show_social_public": False,
+                "social_links": json.dumps(cleaned_social_json) if cleaned_social_json else "{}",
+                "show_social_public": bool(cleaned_social_json),
+                "instagram_bio": validate_instagram_bio(req.instagram_bio),
+                **cleaned_social_cols,
                 "created_at": now_iso,
             },
         )
@@ -1119,21 +1182,25 @@ def create_doctor(
             None, doc_id, req.hospital_id, validated_spec_ids, primary_spec_id
         )
 
-    # 7. Generate 24h one-time set-password token
-    set_pwd_token = f"set_{secrets.token_urlsafe(32)}"
-    token_id = f"tok-{secrets.token_hex(6)}"
-    expires_at = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
-    catalyst_store.insert(
-        "password_reset_tokens",
+    # 7. Generate 48h single-use set-password token (stored hashed) & send account_invite email
+    raw_token, expires_at = create_one_time_token(doc_id, token_type="account_invite", ttl_hours=48)
+    base = frontend_base_url()
+    hosp_slug = hosp.get("slug") or req.hospital_id
+    send_email(
+        normalized_email,
+        "account_invite",
         {
-            "id": token_id,
-            "user_id": doc_id,
-            "token": set_pwd_token,
-            "token_type": "set_password",
-            "expires_at": expires_at,
-            "created_at": now_iso,
+            "name": full_name or normalized_email,
+            "hospital_name": hosp.get("name") or req.hospital_id,
+            "role": "Doctor",
+            "username": normalized_email,
+            "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{final_doc_slug}",
+            "login_url": f"{base}/login",
+            "action_url": f"{base}/set-password?token={raw_token}",
         },
     )
+
+    check_and_send_license_warnings(req.hospital_id)
 
     _write_audit_log(
         user.user_id,
@@ -1150,22 +1217,167 @@ def create_doctor(
         },
     )
 
-    return {
+    resp: Dict[str, Any] = {
         "success": True,
+        "invite_sent": True,
         "doctor": {
             "id": doc_id,
             "name": full_name,
             "email": normalized_email,
+            "username": normalized_email,
             "slug": final_doc_slug,
+            "invite_status": "Pending",
             "medical_license_number": clean_license,
             "qualification": req.qualification.strip(),
             "experience_years": req.experience_years,
             "consultation_fee": req.consultation_fee,
         },
-        "set_password_token": set_pwd_token,
-        "set_password_link": f"/set-password?token={set_pwd_token}",
         "expires_at": expires_at,
     }
+    if IS_TEST_MODE:
+        resp["set_password_token"] = raw_token
+        resp["set_password_link"] = f"/set-password?token={raw_token}"
+    return resp
+
+
+def _authorize_doctor_admin(doc_id: str, user: UserContext) -> tuple[Dict[str, Any], Dict[str, Any], str]:
+    doc = catalyst_store.find_one("doctors", id=doc_id)
+    u = catalyst_store.find_one("users", id=doc_id)
+    if not doc or not u:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+    doc_hosps = _get_doctor_hospital_ids(doc_id)
+    if not user.is_super_admin:
+        if not user.is_hospital_admin or not (doc_hosps & user.hospital_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You do not have permissions to access this page.",
+            )
+    hosp_id = doc.get("hospital_id") or (next(iter(sorted(doc_hosps))) if doc_hosps else "")
+    return doc, u, hosp_id
+
+
+@router.post("/{id}/enable-login")
+def enable_doctor_login(
+    id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Enables login for an existing doctor (username = email) and emails a 48h invite link."""
+    doc, u, hosp_id = _authorize_doctor_admin(id, user)
+    if u.get("is_active") is False and hosp_id:
+        enforce_doctor_seat_limit(hosp_id, activating_new_doctor=True)
+
+    clean_email = (u.get("email") or "").strip().lower()
+    if not clean_email:
+        raise HTTPException(status_code=422, detail="Doctor has no email address configured.")
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    catalyst_store.update_by_rowid(
+        "users",
+        str(u["ROWID"]),
+        {
+            "is_active": True,
+            "username": u.get("username") or clean_email,
+            "updated_at": now_iso,
+        },
+    )
+    hosp = catalyst_store.find_one("hospitals", id=hosp_id) or {}
+    raw_token, expires_at = create_one_time_token(id, token_type="account_invite", ttl_hours=48)
+    base = frontend_base_url()
+    hosp_slug = hosp.get("slug") or hosp_id
+    doc_slug = _doc.get("slug") or id
+    full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
+    send_email(
+        clean_email,
+        "account_invite",
+        {
+            "name": full_name,
+            "hospital_name": hosp.get("name") or hosp_id,
+            "role": "Doctor",
+            "username": u.get("username") or clean_email,
+            "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{doc_slug}",
+            "login_url": f"{base}/login",
+            "action_url": f"{base}/set-password?token={raw_token}",
+        },
+    )
+    _write_audit_log(user.user_id, "DOCTOR_ENABLE_LOGIN", "doctor", id, None, {"email": clean_email})
+    return {"success": True, "invite_sent": True, "invite_status": "Pending", "expires_at": expires_at}
+
+
+@router.post("/{id}/resend-invite")
+def resend_doctor_invite(
+    id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Resends a 48h single-use account_invite email to the doctor."""
+    _doc, u, hosp_id = _authorize_doctor_admin(id, user)
+    clean_email = (u.get("email") or "").strip().lower()
+    if not clean_email:
+        raise HTTPException(status_code=422, detail="Doctor has no email address configured.")
+    hosp = catalyst_store.find_one("hospitals", id=hosp_id) or {}
+    raw_token, expires_at = create_one_time_token(id, token_type="account_invite", ttl_hours=48)
+    base = frontend_base_url()
+    hosp_slug = hosp.get("slug") or hosp_id
+    doc_slug = _doc.get("slug") or id
+    full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
+    send_email(
+        clean_email,
+        "account_invite",
+        {
+            "name": full_name,
+            "hospital_name": hosp.get("name") or hosp_id,
+            "role": "Doctor",
+            "username": u.get("username") or clean_email,
+            "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{doc_slug}",
+            "login_url": f"{base}/login",
+            "action_url": f"{base}/set-password?token={raw_token}",
+        },
+    )
+    _write_audit_log(user.user_id, "DOCTOR_RESEND_INVITE", "doctor", id, None, {"email": clean_email})
+    return {"success": True, "message": "Invitation email sent.", "expires_at": expires_at}
+
+
+@router.post("/{id}/deactivate-login")
+def deactivate_doctor_login(
+    id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Deactivates a doctor's login and revokes active sessions."""
+    _doc, u, _hosp_id = _authorize_doctor_admin(id, user)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    catalyst_store.update_by_rowid(
+        "users",
+        str(u["ROWID"]),
+        {"is_active": False, "updated_at": now_iso},
+    )
+    catalyst_store.delete_where("user_sessions", {"user_id": id})
+    _write_audit_log(user.user_id, "DOCTOR_DEACTIVATE", "doctor", id, {"is_active": True}, {"is_active": False})
+    return {"success": True, "invite_status": "Deactivated", "login_active": False}
+
+
+@router.post("/{id}/force-reset")
+def force_doctor_password_reset(
+    id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Revokes doctor sessions and emails a single-use password reset link."""
+    _doc, u, _hosp_id = _authorize_doctor_admin(id, user)
+    clean_email = (u.get("email") or "").strip().lower()
+    if not clean_email:
+        raise HTTPException(status_code=422, detail="Doctor has no email address configured.")
+    catalyst_store.delete_where("user_sessions", {"user_id": id})
+    raw_token, expires_at = create_one_time_token(id, token_type="password_reset", ttl_hours=24)
+    base = frontend_base_url()
+    full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
+    send_email(
+        clean_email,
+        "password_reset",
+        {
+            "name": full_name,
+            "action_url": f"{base}/reset-password?token={raw_token}",
+        },
+    )
+    _write_audit_log(user.user_id, "DOCTOR_FORCE_RESET", "doctor", id, None, {"email": clean_email})
+    return {"success": True, "message": "Password reset email sent.", "expires_at": expires_at}
 
 
 class UpdateDoctorRequest(BaseModel):
@@ -1185,6 +1397,14 @@ class UpdateDoctorRequest(BaseModel):
     speciality_ids: Optional[List[str]] = None
     branch_ids: Optional[List[str]] = None
     hospital_id: Optional[str] = None
+    linkedin_url: Optional[str] = None
+    instagram_url: Optional[str] = None
+    instagram_bio: Optional[str] = None
+    instagram_handle: Optional[str] = None
+    facebook_url: Optional[str] = None
+    x_url: Optional[str] = None
+    youtube_url: Optional[str] = None
+    website_url: Optional[str] = None
 
 
 @router.put("/{id}")
@@ -1293,6 +1513,38 @@ def update_doctor_profile(
         doc_updates["medical_license_number"] = req.medical_license_number.strip()
     if clean_avatar_provided:
         doc_updates["avatar_url"] = clean_avatar_val
+
+    social_changed = False
+    existing_sl: Dict[str, Any] = {}
+    raw_sl = doc.get("social_links")
+    if isinstance(raw_sl, dict):
+        existing_sl = dict(raw_sl)
+    elif isinstance(raw_sl, str) and raw_sl.strip():
+        try:
+            parsed_sl = json.loads(raw_sl)
+            if isinstance(parsed_sl, dict):
+                existing_sl = parsed_sl
+        except Exception:
+            existing_sl = {}
+
+    for col_name, sl_key in DOCTOR_SOCIAL_FIELDS:
+        if col_name in req.model_fields_set:
+            social_changed = True
+            cleaned_url = validate_https_url(getattr(req, col_name), col_name)
+            doc_updates[col_name] = cleaned_url
+            if cleaned_url:
+                existing_sl[sl_key] = cleaned_url
+            else:
+                existing_sl.pop(sl_key, None)
+                if sl_key == "x":
+                    existing_sl.pop("twitter", None)
+
+    if social_changed:
+        doc_updates["social_links"] = json.dumps(existing_sl)
+        if any(existing_sl.get(k) for _, k in DOCTOR_SOCIAL_FIELDS):
+            doc_updates["show_social_public"] = True
+    if "instagram_bio" in req.model_fields_set:
+        doc_updates["instagram_bio"] = validate_instagram_bio(req.instagram_bio)
 
     if doc_updates:
         try:

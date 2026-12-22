@@ -33,6 +33,26 @@ export default {
           soft: '#E8EEFB',
           border: '#B8C8EC',
         },
+        editorial: {
+          navy: '#071B45',
+          navyMid: '#102D62',
+          ink: '#101828',
+          muted: '#667085',
+        },
+        clinical: {
+          DEFAULT: '#021245',
+          dark: '#071B45',
+          soft: '#E8EEFB',
+          border: '#B8C8EC',
+        },
+        pastel: {
+          rose: '#FDF2F4',
+          sky: '#EFF6FF',
+          violet: '#F5F3FF',
+          sand: '#FFF7ED',
+          sage: '#F0F9FF',
+          indigo: '#EEF2FF',
+        },
         ink: {
           DEFAULT: '#0B1220',   /* Primary headings & high-contrast ink */
           body: '#334155',      /* Standard body copy */

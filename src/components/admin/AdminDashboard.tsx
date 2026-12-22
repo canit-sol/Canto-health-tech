@@ -15,6 +15,7 @@ import { useRouter } from '../../lib/router';
 import { DSButton, DSCard, DSEmptyState, DSSkeletonCard, DSSkeletonTable } from '../design-system';
 import { AddHospitalModal } from './AddHospitalModal';
 import { EditHospitalModal } from './EditHospitalModal';
+import { HospitalAdminsLicenseDrawer } from './HospitalAdminsLicenseDrawer';
 import { DeveloperSignIn } from './DeveloperSignIn';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { resolveDoctorBookingUrl } from '../../lib/slugUtils';
@@ -218,6 +219,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [isVerifyingSession, setIsVerifyingSession] = useState<boolean>(true);
   const [sessionVerifyError, setSessionVerifyError] = useState<string>('');
   const [developerUser, setDeveloperUser] = useState<any>(null);
+  const [accessDrawerHospital, setAccessDrawerHospital] = useState<{ id: string; name: string; slug?: string } | null>(null);
+  const [accessDrawerTab, setAccessDrawerTab] = useState<'admins' | 'license'>('admins');
 
   const getStoredDevToken = (): string => {
     try {
@@ -1602,7 +1605,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           {/* Calm Right Actions */}
-                          <div className="flex items-center justify-end gap-2 shrink-0 action-menu-container relative">
+                          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 action-menu-container relative">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setAccessDrawerHospital({ id: hosp.id, name: hosp.name, slug: hosp.slug });
+                                setAccessDrawerTab('admins');
+                              }}
+                              className="h-10 px-3 text-sm font-semibold rounded-xl border border-ink-border bg-white hover:bg-canvas text-ink inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <Users className="w-3.5 h-3.5 shrink-0" />
+                              <span>Admins</span>
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => {
+                                setAccessDrawerHospital({ id: hosp.id, name: hosp.name, slug: hosp.slug });
+                                setAccessDrawerTab('license');
+                              }}
+                              className="h-10 px-3 text-sm font-semibold rounded-xl border border-ink-border bg-white hover:bg-canvas text-ink inline-flex items-center gap-1.5 whitespace-nowrap"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Licenses</span>
+                            </Button>
                             <Button
                               variant="primary"
                               size="sm"
@@ -1738,6 +1765,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           }
           fetchHospitals();
         }}
+      />
+
+      {/* 3. Hospital Admins & Licenses Drawer */}
+      <HospitalAdminsLicenseDrawer
+        isOpen={!!accessDrawerHospital}
+        initialTab={accessDrawerTab}
+        hospital={accessDrawerHospital}
+        authToken={(() => {
+          try {
+            const raw = sessionStorage.getItem('canto_developer_session');
+            return raw ? JSON.parse(raw)?.token : undefined;
+          } catch {
+            return undefined;
+          }
+        })()}
+        onClose={() => setAccessDrawerHospital(null)}
       />
     </div>
   );

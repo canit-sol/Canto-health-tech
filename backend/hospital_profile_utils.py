@@ -215,6 +215,116 @@ def validate_social_links(raw: Optional[Dict[str, Optional[str]]]) -> Dict[str, 
     return cleaned
 
 
+DOCTOR_SOCIAL_FIELDS = (
+    ("linkedin_url", "linkedin"),
+    ("instagram_url", "instagram"),
+    ("facebook_url", "facebook"),
+    ("x_url", "x"),
+    ("youtube_url", "youtube"),
+    ("website_url", "website"),
+)
+
+
+def extract_doctor_social_urls(doc_row: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """
+    Extracts the 6 doctor social/web URLs from explicit doctor columns,
+    falling back to legacy `social_links` JSON keys when a column is empty.
+    """
+    raw_sl = doc_row.get("social_links")
+    sl_dict: Dict[str, Any] = {}
+    if isinstance(raw_sl, dict):
+        sl_dict = raw_sl
+    elif isinstance(raw_sl, str) and raw_sl.strip():
+        try:
+            parsed = json.loads(raw_sl)
+            if isinstance(parsed, dict):
+                sl_dict = parsed
+        except Exception:
+            sl_dict = {}
+
+    out: Dict[str, Optional[str]] = {}
+    for col_name, sl_key in DOCTOR_SOCIAL_FIELDS:
+        val = doc_row.get(col_name)
+        if not val or not str(val).strip():
+            val = sl_dict.get(sl_key)
+            if not val and sl_key == "x":
+                val = sl_dict.get("twitter")
+        cleaned = str(val).strip() if val and str(val).strip() else None
+        out[col_name] = cleaned
+    return out
+
+
+_RESERVED_IG_SEGMENTS = {"p", "reel", "reels", "stories", "explore", "tv", "accounts", "direct"}
+
+
+def extract_instagram_handle(instagram_url: Optional[str]) -> Optional[str]:
+    """Derives the clean Instagram @handle (without @) from an https://instagram.com/<handle> URL."""
+    if not instagram_url or not str(instagram_url).strip():
+        return None
+    raw = str(instagram_url).strip()
+    if not raw.lower().startswith("https://"):
+        return None
+    without_proto = raw[8:]
+    host, _, path = without_proto.partition("/")
+    host_l = host.lower().split(":")[0]
+    if host_l not in ("instagram.com", "www.instagram.com", "m.instagram.com"):
+        return None
+    clean_path = path.split("?")[0].split("#")[0].strip("/")
+    if not clean_path:
+        return None
+    first_seg = clean_path.split("/")[0].lstrip("@").strip()
+    if not first_seg or first_seg.lower() in _RESERVED_IG_SEGMENTS:
+        return None
+    return first_seg
+
+
+def validate_instagram_bio(raw: Optional[str]) -> Optional[str]:
+    """Validates optional Instagram bio (plain text, max 150 chars)."""
+    if raw is None:
+        return None
+    cleaned = strip_html_preserve_breaks(raw)
+    if not cleaned:
+        return None
+    if len(cleaned) > 150:
+        raise HTTPException(
+            status_code=422,
+            detail="instagram_bio must be 150 characters or fewer.",
+        )
+    return cleaned
+
+
+def extract_doctor_instagram_pip_fields(doc_row: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """Returns instagram_handle and instagram_bio for a doctor row."""
+    urls = extract_doctor_social_urls(doc_row)
+    handle = extract_instagram_handle(urls.get("instagram_url"))
+    bio_val = str(doc_row.get("instagram_bio") or "").strip() or None
+    return {
+        "instagram_handle": handle,
+        "instagram_bio": bio_val,
+    }
+
+
+def dedupe_address_parts(parts: list) -> Optional[str]:
+    """Joins address parts while deduplicating comma-separated segments case-insensitively."""
+    seen = set()
+    out = []
+    for raw in parts:
+        val = str(raw or "").strip()
+        if not val:
+            continue
+        for seg in [s.strip() for s in val.split(",") if s.strip()]:
+            key = seg.lower()
+            if key in seen:
+                continue
+            existing = ", ".join(out).lower()
+            if existing and re.search(rf"(?:^|[,\s]){re.escape(key)}(?:$|[,\s])", existing):
+                seen.add(key)
+                continue
+            seen.add(key)
+            out.append(seg)
+    return ", ".join(out) or None
+
+
 def build_coming_soon_payload(hospital_row: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Standard Coming Soon payload returned by every public endpoint when a hospital

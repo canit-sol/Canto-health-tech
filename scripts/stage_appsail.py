@@ -55,6 +55,17 @@ def build(skip_vendor: bool) -> None:
     cfg.pop("env_variables", None)  # console owns every variable; never ship env_variables
     (OUT / "app-config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
 
+    dist_src = ROOT / "dist"
+    if not (dist_src / "index.html").is_file():
+        raise RuntimeError(
+            "Frontend dist/index.html is missing. Run `npm run build` (with VITE_API_BASE_URL unset) before staging AppSail."
+        )
+    shutil.copytree(
+        dist_src,
+        OUT / "dist",
+        ignore=shutil.ignore_patterns("*.map"),
+    )
+
     if not skip_vendor:
         subprocess.run(
             [
@@ -83,9 +94,11 @@ def verify() -> list:
             problems.append(f"forbidden directory in bundle: {rel}")
             continue
         if path.is_file():
+            if path.suffix.lower() == ".map":
+                problems.append(f"source map forbidden in bundle: {rel}")
             if any(fnmatch.fnmatch(path.name, g) for g in FORBIDDEN_GLOBS):
                 problems.append(f"forbidden file in bundle: {rel}")
-            if path.suffix in (".py", ".json", ".txt"):
+            if rel.parts[0] != "dist" and path.suffix in (".py", ".json", ".txt"):
                 text = path.read_text(encoding="utf-8", errors="ignore")
                 for pat in SECRET_PATTERNS:
                     hits = [m for m in pat.findall(text) if not any(ok in m for ok in ALLOWED_SECRET_LITERALS)]

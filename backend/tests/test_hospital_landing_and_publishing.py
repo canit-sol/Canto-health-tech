@@ -15,7 +15,7 @@ from pathlib import Path
 
 os.environ["CANTO_TEST_MODE"] = "1"
 os.environ.setdefault("CANTO_MASTER_KEY", "landing-publish-test-master-key-min-32!")
-os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+os.environ.setdefault("CANTO_CRON_SECRET", "canto-isolated-test-cron-secret-value")
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
@@ -773,7 +773,7 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
         self.assertEqual(self.client.get("/api/catalyst/public/flow/resolve/checklist-new/dr-meera-new/book").json()["type"], "doctor_book")
 
     def test_05_retired_public_routes_return_404_or_reserved(self):
-        """Old directory/public routes are no longer served on backend."""
+        """Old directory/public routes never return JSON API data (404 or SPA HTML shell only)."""
         for old_path in (
             "/directory",
             "/hospital/checklist-new",
@@ -783,7 +783,11 @@ class TestHospitalLandingAndPublishing(unittest.TestCase):
             "/book/date",
         ):
             r = self.client.get(old_path)
-            self.assertEqual(r.status_code, 404, f"Expected 404 for {old_path}, got {r.status_code}")
+            if r.status_code == 200:
+                self.assertIn("text/html", r.headers.get("content-type", ""))
+                self.assertIn("<div id=\"root\"", r.text)
+            else:
+                self.assertEqual(r.status_code, 404, f"Expected 404 or SPA HTML for {old_path}, got {r.status_code}")
 
         for retired_prefix in ("directory", "hospital", "hospitals", "doctors", "book"):
             r_res = self.client.get(f"/api/catalyst/public/flow/resolve/{retired_prefix}")

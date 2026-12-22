@@ -5,6 +5,7 @@ Zero SQLite, zero local database files, zero local upload directories, zero sile
 """
 
 import os
+import secrets
 import time
 import sys
 import threading
@@ -32,7 +33,8 @@ from typing import Optional
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from config import (
     PORT,
@@ -42,8 +44,7 @@ from config import (
     IS_TEST_MODE,
     STRATUS_MEDIA_BUCKET,
     CORS_ORIGINS,
-    CORS_ORIGIN_REGEX,
-    CATALYST_CRON_SECRET,
+    CANTO_CRON_SECRET,
     collect_startup_problems,
 )
 from catalyst_store import (
@@ -67,6 +68,7 @@ from routers import (
     patient_flow,
     crm,
     uploads,
+    admin_accounts,
 )
 
 
@@ -159,11 +161,22 @@ async def catalyst_duplicate_handler(request: Request, exc: CatalystDuplicateErr
     )
 
 
-# Enable Hardened CORS
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Ensure unhandled 500 errors stay inside CORSMiddleware and return CORS headers."""
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": "Internal server error."},
+    )
+
+
+# Outermost middleware: registered last so it wraps all other middleware,
+# handles OPTIONS preflight before auth/rate-limits, and adds CORS headers to 4xx/5xx responses.
+# Note: When the frontend is served from FastAPI's dist/ on AppSail, requests are same-origin
+# and do not require CORS; CORS_ORIGINS only permits explicitly configured external origins.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
-    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -183,6 +196,7 @@ app.include_router(notifications.router)
 app.include_router(patient_flow.router)
 app.include_router(crm.router)
 app.include_router(uploads.router)
+app.include_router(admin_accounts.router)
 
 
 _PROCESS_START_MONOTONIC = time.monotonic()
@@ -205,6 +219,7 @@ def _get_rss_mb() -> Optional[float]:
         return None
 
 
+@app.get("/health", include_in_schema=False)
 @app.get("/api/health")
 def public_health_check():
     """Minimal public health check endpoint for AppSail container health checks."""
@@ -228,9 +243,9 @@ def restricted_readiness_check(
 ):
     """
     Restricted diagnostic readiness probe verifying live Zoho Catalyst Data Store connectivity.
-    Requires header X-Catalyst-Health-Secret matching CATALYST_CRON_SECRET.
+    Requires header X-Catalyst-Health-Secret matching CANTO_CRON_SECRET.
     """
-    if not CATALYST_CRON_SECRET or not x_catalyst_health_secret or x_catalyst_health_secret != CATALYST_CRON_SECRET:
+    if not CANTO_CRON_SECRET or not x_catalyst_health_secret or not secrets.compare_digest(x_catalyst_health_secret, CANTO_CRON_SECRET):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized health diagnostic request.",
@@ -248,6 +263,71 @@ def restricted_readiness_check(
         "catalyst_appsail_ready": True,
         "tables_defined": ping["tables_defined"],
     }
+
+
+def _resolve_dist_dir() -> Optional[Path]:
+    for candidate in (_curr_dir / "dist", _curr_dir.parent / "dist"):
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate.resolve()
+    return None
+
+
+_DIST_DIR = _resolve_dist_dir()
+_NO_CACHE_HEADERS = {
+    "Cache-Control": "no-cache, no-store, must-revalidate",
+    "Pragma": "no-cache",
+    "Expires": "0",
+}
+
+
+class ImmutableAssetsStaticFiles(StaticFiles):
+    """Serves Vite hashed /assets/* files with long immutable cache headers and blocks .map files."""
+
+    async def get_response(self, path: str, scope):
+        if path.lower().endswith(".map"):
+            raise HTTPException(status_code=404, detail="Not found.")
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+if _DIST_DIR and (_DIST_DIR / "assets").is_dir():
+    app.mount(
+        "/assets",
+        ImmutableAssetsStaticFiles(directory=str(_DIST_DIR / "assets")),
+        name="frontend-assets",
+    )
+
+
+def _serve_index_html() -> FileResponse:
+    if not _DIST_DIR:
+        raise HTTPException(status_code=404, detail="Frontend bundle not found.")
+    return FileResponse(
+        _DIST_DIR / "index.html",
+        media_type="text/html",
+        headers=_NO_CACHE_HEADERS,
+    )
+
+
+@app.get("/", include_in_schema=False)
+def serve_spa_root():
+    return _serve_index_html()
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+def serve_spa_fallback(full_path: str):
+    clean = full_path.lstrip("/")
+    if clean == "api" or clean.startswith("api/"):
+        raise HTTPException(status_code=404, detail="API endpoint not found.")
+    if clean.lower().endswith(".map"):
+        raise HTTPException(status_code=404, detail="Not found.")
+    if _DIST_DIR and clean:
+        candidate = (_DIST_DIR / clean).resolve()
+        if candidate.is_file() and candidate.is_relative_to(_DIST_DIR):
+            cache_hdr = _NO_CACHE_HEADERS if candidate.name == "index.html" else {"Cache-Control": "public, max-age=3600"}
+            return FileResponse(candidate, headers=cache_hdr)
+    return _serve_index_html()
 
 
 if __name__ == "__main__":

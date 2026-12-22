@@ -3,14 +3,19 @@ CANTO Health Tech — Authentication, Session & Password Management Router
 100% backed by Zoho Catalyst Data Store (`users`, `user_roles`, `roles`, `user_sessions`, `password_reset_tokens`, `login_logs`).
 """
 
+import hashlib
+import json
+import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from pydantic import BaseModel, Field
 
 from catalyst_store import catalyst_store
+from config import IS_TEST_MODE
+from email_service import send_email
 from auth import (
     get_current_user,
     create_user_session,
@@ -29,6 +34,65 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication & Password Manageme
 
 _USERNAME_RE = re.compile(r"^[a-zA-Z0-9._-]{3,40}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+LOCKOUT_THRESHOLD = 5
+LOCKOUT_MINUTES = 15
+
+
+def hash_one_time_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def frontend_base_url() -> str:
+    return os.environ.get("CANTO_FRONTEND_URL", "").strip().rstrip("/") or "http://localhost:5173"
+
+
+def create_one_time_token(user_id: str, token_type: str = "account_invite", ttl_hours: int = 48) -> Tuple[str, str]:
+    """
+    Creates a single-use token, stores ONLY its SHA-256 hash in `password_reset_tokens`,
+    and returns `(raw_token, expires_at_iso)`.
+    """
+    prefix = "invite_" if token_type == "account_invite" else "reset_"
+    raw_token = f"{prefix}{secrets.token_urlsafe(32)}"
+    token_hash = hash_one_time_token(raw_token)
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(hours=ttl_hours)).isoformat()
+    catalyst_store.insert(
+        "password_reset_tokens",
+        {
+            "id": f"tok-{secrets.token_hex(6)}",
+            "user_id": user_id,
+            "token": token_hash,
+            "token_type": token_type,
+            "expires_at": expires_at,
+            "created_at": now.isoformat(),
+        },
+    )
+    return raw_token, expires_at
+
+
+def _write_auth_audit(
+    actor_user_id: Optional[str],
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    old_values: Optional[Dict[str, Any]] = None,
+    new_values: Optional[Dict[str, Any]] = None,
+) -> None:
+    try:
+        catalyst_store.insert(
+            "audit_logs",
+            {
+                "id": f"aud-{secrets.token_hex(6)}",
+                "user_id": actor_user_id,
+                "action": action[:20],
+                "entity_type": entity_type[:50],
+                "entity_id": str(entity_id)[:64],
+                "old_values": json.dumps(old_values, default=str) if old_values is not None else None,
+                "new_values": json.dumps(new_values, default=str) if new_values is not None else None,
+            },
+        )
+    except Exception:
+        pass
 
 
 class LoginRequest(BaseModel):
@@ -90,18 +154,42 @@ def login(req: LoginRequest, request: Request):
             detail="Invalid email or password.",
         )
 
+    if user.get("is_active") is False:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is deactivated. Contact your administrator.",
+        )
+
+    locked_until_raw = user.get("locked_until")
+    if locked_until_raw and str(locked_until_raw).strip() and _is_not_expired(str(locked_until_raw)):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Account locked for 15 minutes due to 5 failed login attempts. Please try again later.",
+        )
+
     pwd_hash = user.get("password_hash")
     if not pwd_hash or not str(pwd_hash).strip():
         record_failed_login(client_ip)
         record_failed_login(normalized_email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account password is not set. Please use your activation link or request a password reset.",
+            detail="Invalid email or password.",
         )
 
     if not verify_password(req.password, pwd_hash):
         record_failed_login(client_ip)
         record_failed_login(normalized_email)
+        failed_count = int(user.get("failed_login_attempts") or 0) + 1
+        lock_updates: Dict[str, Any] = {"failed_login_attempts": failed_count}
+        if failed_count >= LOCKOUT_THRESHOLD:
+            lock_updates["locked_until"] = (
+                datetime.now(timezone.utc) + timedelta(minutes=LOCKOUT_MINUTES)
+            ).isoformat()
+        if user.get("ROWID"):
+            try:
+                catalyst_store.update_by_rowid("users", str(user["ROWID"]), lock_updates)
+            except Exception:
+                pass
         try:
             catalyst_store.insert(
                 "login_logs",
@@ -110,7 +198,7 @@ def login(req: LoginRequest, request: Request):
                     "user_id": user["id"],
                     "ip_address": client_ip,
                     "status": "failed",
-                    "failure_reason": "invalid_password",
+                    "failure_reason": "account_locked" if failed_count >= LOCKOUT_THRESHOLD else "invalid_password",
                 },
             )
         except Exception:
@@ -122,6 +210,20 @@ def login(req: LoginRequest, request: Request):
 
     clear_failed_logins(client_ip)
     clear_failed_logins(normalized_email)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if user.get("ROWID"):
+        try:
+            catalyst_store.update_by_rowid(
+                "users",
+                str(user["ROWID"]),
+                {
+                    "failed_login_attempts": 0,
+                    "locked_until": None,
+                    "last_login_at": now_iso,
+                },
+            )
+        except Exception:
+            pass
 
     token = create_user_session(user["id"])
 
@@ -167,51 +269,48 @@ def login(req: LoginRequest, request: Request):
 
 @router.post("/forgot-password")
 def forgot_password(req: ForgotPasswordRequest):
-    """Generates a one-time 24-hour password reset token stored in Catalyst Data Store."""
+    """Generates a single-use password reset token (stored hashed) and sends it via email."""
     normalized_email = req.email.lower().strip()
-    now = datetime.now(timezone.utc)
-    expires_at = (now + timedelta(hours=24)).isoformat()
-    now_iso = now.isoformat()
-
     user = _find_user_by_email_or_username(normalized_email)
     if not user:
         return {
             "success": True,
-            "message": "If an account exists with this email address, a password reset link has been generated.",
+            "message": "If an account exists with this email address, a password reset link has been sent.",
         }
 
-    token = f"reset_{secrets.token_urlsafe(32)}"
-    token_id = f"tok-{secrets.token_hex(6)}"
-
-    catalyst_store.insert(
-        "password_reset_tokens",
+    raw_token, expires_at = create_one_time_token(user["id"], token_type="password_reset", ttl_hours=24)
+    action_url = f"{frontend_base_url()}/reset-password?token={raw_token}"
+    send_email(
+        user.get("email") or normalized_email,
+        "password_reset",
         {
-            "id": token_id,
-            "user_id": user["id"],
-            "token": token,
-            "token_type": "password_reset",
-            "expires_at": expires_at,
-            "created_at": now_iso,
+            "name": user.get("name") or user.get("first_name") or "there",
+            "action_url": action_url,
         },
     )
 
-    return {
+    resp: Dict[str, Any] = {
         "success": True,
-        "message": "If an account exists with this email address, a password reset link has been generated.",
-        "reset_token": token,
-        "expires_at": expires_at,
-        "reset_url": f"/reset-password?token={token}",
+        "message": "If an account exists with this email address, a password reset link has been sent.",
     }
+    if IS_TEST_MODE:
+        resp["reset_token"] = raw_token
+        resp["expires_at"] = expires_at
+        resp["reset_url"] = f"/reset-password?token={raw_token}"
+    return resp
 
 
 @router.post("/set-password")
 @router.post("/reset-password")
 def set_or_reset_password(req: SetPasswordRequest):
-    """Sets or resets user password using a verified 24-hour token in Catalyst Data Store."""
+    """Sets or resets user password using a single-use token (stored SHA-256 hashed)."""
     validate_password_strength(req.new_password)
     now_iso = datetime.now(timezone.utc).isoformat()
 
-    token_row = catalyst_store.find_one("password_reset_tokens", token=req.token)
+    token_hash = hash_one_time_token(req.token)
+    token_row = catalyst_store.find_one("password_reset_tokens", token=token_hash)
+    if not token_row:
+        token_row = catalyst_store.find_one("password_reset_tokens", token=req.token)
     if not token_row or token_row.get("used_at") or not _is_not_expired(token_row.get("expires_at")):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -229,7 +328,12 @@ def set_or_reset_password(req: SetPasswordRequest):
         catalyst_store.update_by_rowid(
             "users",
             str(profile_row["ROWID"]),
-            {"password_hash": hashed, "updated_at": now_iso},
+            {
+                "password_hash": hashed,
+                "failed_login_attempts": 0,
+                "locked_until": None,
+                "updated_at": now_iso,
+            },
         )
 
     catalyst_store.update_by_rowid(
@@ -239,6 +343,7 @@ def set_or_reset_password(req: SetPasswordRequest):
     )
 
     catalyst_store.delete_where("user_sessions", {"user_id": user_id})
+    _write_auth_audit(user_id, "PASSWORD_SET", "user", user_id, None, {"password_reset": True})
 
     return {
         "success": True,
@@ -370,6 +475,14 @@ def update_account_security(
     if updates:
         updates["updated_at"] = now_iso
         refreshed = catalyst_store.update_by_rowid("users", str(profile["ROWID"]), updates) or profile
+        _write_auth_audit(
+            user.user_id,
+            "ACCOUNT_UPDATED",
+            "user",
+            user.user_id,
+            {"email": profile.get("email"), "username": profile.get("username")},
+            {"email": refreshed.get("email"), "username": refreshed.get("username"), "password_changed": password_changed},
+        )
     else:
         refreshed = profile
 
@@ -393,3 +506,17 @@ def update_account_security(
 def logout(user: UserContext = Depends(get_current_user)):
     catalyst_store.delete_where("user_sessions", {"user_id": user.user_id})
     return {"success": True, "message": "Logged out successfully."}
+
+
+@router.post("/logout-all")
+def logout_all_sessions(user: UserContext = Depends(get_current_user)):
+    catalyst_store.delete_where("user_sessions", {"user_id": user.user_id})
+    _write_auth_audit(
+        user.user_id,
+        "LOGOUT_ALL",
+        "user",
+        user.user_id,
+        None,
+        {"revoked_all": True},
+    )
+    return {"success": True, "message": "Signed out from all devices and sessions."}

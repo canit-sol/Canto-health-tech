@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, CheckCircle2, Clock, Calendar, Stethoscope, 
-  FileText, Play, Check, X, AlertCircle, Sparkles, Plus, Settings,
+  FileText, Play, Check, X, AlertCircle, Sparkles, Plus, Settings, Lock,
   ExternalLink, Globe, Share2, ShieldCheck, Building2, ChevronRight, RefreshCw
 } from 'lucide-react';
 import { Doctor, Appointment } from '../../types/database';
@@ -870,6 +870,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       {subTab === 'profile' && (
         <div className="space-y-6">
           <DoctorProfileEditor doctorId={doctor.id} />
+          <DoctorAccountSecurityCard email={doctor.profile?.email || ''} />
         </div>
       )}
 
@@ -927,6 +928,142 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           </div>
         </Drawer>
       )}
+    </div>
+  );
+};
+
+const DoctorAccountSecurityCard: React.FC<{ email: string }> = ({ email }) => {
+  const { showToast } = useToast();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 8) {
+      showToast({ type: 'error', title: 'Password Too Short', message: 'Minimum 8 characters required.' });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      showToast({ type: 'error', title: 'Mismatch', message: 'New passwords do not match.' });
+      return;
+    }
+    const token =
+      localStorage.getItem('canto_auth_token') ||
+      (() => {
+        try {
+          const raw = localStorage.getItem('canto_doctor_session');
+          return raw ? JSON.parse(raw)?.token : '';
+        } catch {
+          return '';
+        }
+      })();
+    setIsSaving(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/account'), {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      if (!res.ok) throw new Error((await extractApiError(res, 'Failed to change password.')).message);
+      showToast({ type: 'success', title: 'Password Updated', message: 'Your password has been changed.' });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err: any) {
+      showToast({ type: 'error', title: 'Update Failed', message: err.message });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleForgotPassword = async () => {
+    if (!email) return;
+    setIsSendingReset(true);
+    try {
+      const res = await fetch(apiUrl('/api/auth/forgot-password'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      if (!res.ok) throw new Error((await extractApiError(res, 'Failed to send reset link.')).message);
+      showToast({ type: 'success', title: 'Reset Link Sent', message: `If ${email} is registered, a reset email has been sent.` });
+    } catch (err: any) {
+      showToast({ type: 'error', title: 'Error', message: err.message });
+    } finally {
+      setIsSendingReset(false);
+    }
+  };
+
+  return (
+    <div className="bg-white border border-ink-divider rounded-2xl p-6 shadow-card space-y-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-ink-divider">
+        <div className="flex items-center gap-2">
+          <Lock className="w-4 h-4 text-accent" />
+          <h3 className="text-base font-semibold text-ink">Account Security &amp; Password</h3>
+        </div>
+        {email && (
+          <button
+            type="button"
+            disabled={isSendingReset}
+            onClick={handleForgotPassword}
+            className="text-sm font-semibold text-accent hover:underline disabled:opacity-50"
+          >
+            {isSendingReset ? 'Sending reset link...' : 'Forgot password? Email reset link'}
+          </button>
+        )}
+      </div>
+
+      <form onSubmit={handleChangePassword} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <div>
+          <label className="block text-sm font-semibold text-ink mb-1.5">Current Password *</label>
+          <input
+            type="password"
+            required
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Current password"
+            className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-semibold text-ink mb-1.5">New Password *</label>
+          <input
+            type="password"
+            required
+            minLength={8}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Min 8 characters"
+            className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+          />
+        </div>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <div className="flex-1">
+            <label className="block text-sm font-semibold text-ink mb-1.5">Confirm *</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Confirm password"
+              className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+            />
+          </div>
+          <Button type="submit" variant="primary" size="md" isLoading={isSaving} className="shrink-0">
+            Update Password
+          </Button>
+        </div>
+      </form>
     </div>
   );
 };

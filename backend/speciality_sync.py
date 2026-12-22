@@ -590,6 +590,145 @@ def list_hospital_specialities_with_doctors(
     return result
 
 
+def compute_branch_category_badge(speciality_names: List[str]) -> Optional[str]:
+    """
+    Computes the branch category badge from its assigned specialities:
+    2+ -> 'Multi-Speciality', 1 -> that speciality's name, 0 -> None.
+    """
+    cleaned = [n.strip() for n in speciality_names if n and n.strip()]
+    if len(cleaned) >= 2:
+        return "Multi-Speciality"
+    if len(cleaned) == 1:
+        return cleaned[0]
+    return None
+
+
+def get_branch_assigned_specialities_map(hospital_id: str) -> Dict[str, List[Dict[str, Any]]]:
+    """
+    Returns {branch_id: [{id, name, slug}, ...]} for all active branch_specialities
+    in the given hospital.
+    """
+    hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hospital_id, "is_active": True})
+    hs_by_sid = {
+        hs["speciality_id"]: hs
+        for hs in hs_rows
+        if hs.get("speciality_id")
+    }
+    bs_rows = catalyst_store.select("branch_specialities", where={"hospital_id": hospital_id, "is_active": True})
+    by_branch: Dict[str, List[Dict[str, Any]]] = {}
+    seen: Dict[str, Set[str]] = {}
+    for bs in bs_rows:
+        bid = bs.get("branch_id")
+        sid = bs.get("speciality_id")
+        if not bid or not sid or sid not in hs_by_sid:
+            continue
+        if sid in seen.setdefault(bid, set()):
+            continue
+        seen[bid].add(sid)
+        hs = hs_by_sid[sid]
+        by_branch.setdefault(bid, []).append({
+            "id": sid,
+            "name": (hs.get("name") or "").strip(),
+            "slug": (hs.get("slug") or "").strip(),
+        })
+    for bid in by_branch:
+        by_branch[bid].sort(key=lambda x: x["name"].lower())
+    return by_branch
+
+
+def sync_branch_specialities(
+    hospital_id: str,
+    branch_id: str,
+    speciality_ids: List[str],
+) -> List[str]:
+    """
+    Replaces branch-speciality assignments for (hospital_id, branch_id).
+    Validates hospital ownership and blocks removing a speciality if active doctors
+    at this branch still have that speciality.
+    Returns the sorted list of assigned speciality names.
+    """
+    hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hospital_id})
+    hs_by_sid = {hs["speciality_id"]: hs for hs in hs_rows if hs.get("speciality_id")}
+
+    cleaned_ids: List[str] = []
+    seen_ids: Set[str] = set()
+    for raw_sid in speciality_ids:
+        sid = str(raw_sid or "").strip()
+        if not sid or sid in seen_ids:
+            continue
+        if sid not in hs_by_sid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Speciality '{sid}' does not belong to this hospital.",
+            )
+        seen_ids.add(sid)
+        cleaned_ids.append(sid)
+
+    existing_rows = catalyst_store.select("branch_specialities", where={"branch_id": branch_id})
+    existing_by_sid = {r["speciality_id"]: r for r in existing_rows if r.get("speciality_id")}
+    target_set = set(cleaned_ids)
+
+    # Check if any active speciality being removed still has active doctors at this branch
+    removed_sids = [
+        sid for sid, row in existing_by_sid.items()
+        if bool(row.get("is_active", True)) and sid not in target_set
+    ]
+    if removed_sids:
+        active_bds = {
+            bd["id"]
+            for bd in catalyst_store.select("branch_departments", where={"branch_id": branch_id, "is_active": True})
+        }
+        branch_assignments = [
+            da for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
+            if da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds
+        ]
+        if branch_assignments:
+            active_ds = catalyst_store.select("doctor_specialities", where={"is_active": True})
+            doc_specs: Dict[str, Set[str]] = {}
+            for ds in active_ds:
+                if ds.get("hospital_id") in (hospital_id, None, "") and ds.get("doctor_id") and ds.get("speciality_id"):
+                    doc_specs.setdefault(ds["doctor_id"], set()).add(ds["speciality_id"])
+            for sid in removed_sids:
+                matched_docs: Set[str] = set()
+                for da in branch_assignments:
+                    did = da.get("doctor_id")
+                    if not did:
+                        continue
+                    if da.get("speciality_id") == sid or sid in doc_specs.get(did, set()):
+                        matched_docs.add(did)
+                if matched_docs:
+                    spec_name = (hs_by_sid.get(sid) or {}).get("name") or sid
+                    count = len(matched_docs)
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Cannot remove {spec_name}: {count} active doctor{'s' if count != 1 else ''} with this speciality {'are' if count != 1 else 'is'} assigned to this branch. Reassign them first.",
+                    )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for sid in cleaned_ids:
+        row = existing_by_sid.get(sid)
+        if row:
+            if not bool(row.get("is_active", True)):
+                catalyst_store.update_by_rowid("branch_specialities", str(row["ROWID"]), {"is_active": True})
+        else:
+            catalyst_store.insert("branch_specialities", {
+                "id": f"bs-{secrets.token_hex(5)}",
+                "hospital_id": hospital_id,
+                "branch_id": branch_id,
+                "speciality_id": sid,
+                "composite_key": f"{branch_id}_{sid}",
+                "is_active": True,
+                "created_at": now_iso,
+            })
+
+    for sid, row in existing_by_sid.items():
+        if sid not in target_set and bool(row.get("is_active", True)):
+            catalyst_store.update_by_rowid("branch_specialities", str(row["ROWID"]), {"is_active": False})
+
+    names = sorted([((hs_by_sid[sid].get("name") or "").strip()) for sid in cleaned_ids if (hs_by_sid[sid].get("name") or "").strip()])
+    return names
+
+
 def get_branch_active_specialities(
     _conn: Any,
     hospital_id: str,
@@ -597,11 +736,19 @@ def get_branch_active_specialities(
 ) -> List[Dict[str, Any]]:
     """
     Rule 4: Returns ONLY active `hospital_specialities` for `hospital_id`
-    that have at least one active doctor assigned to `branch_id`.
+    that are assigned to `branch_id` (when branch_specialities is configured)
+    and have at least one active doctor assigned to `branch_id`.
     """
     hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hospital_id, "is_active": True})
     if not hs_rows:
         return []
+
+    all_bs_for_branch = catalyst_store.select("branch_specialities", where={"branch_id": branch_id})
+    if all_bs_for_branch:
+        allowed_bs_sids = {r["speciality_id"] for r in all_bs_for_branch if r.get("is_active") and r.get("speciality_id")}
+        hs_rows = [hs for hs in hs_rows if hs.get("speciality_id") in allowed_bs_sids]
+        if not hs_rows:
+            return []
 
     spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
     active_bds = {

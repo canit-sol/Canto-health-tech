@@ -24,7 +24,7 @@ from pathlib import Path
 os.environ["CANTO_TEST_MODE"] = "1"
 os.environ["TRUST_PROXY_HEADERS"] = "true"
 os.environ.setdefault("CANTO_MASTER_KEY", "canto-isolated-test-master-key-min-32-chars!")
-os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+os.environ.setdefault("CANTO_CRON_SECRET", "canto-isolated-test-cron-secret-value")
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
@@ -541,6 +541,9 @@ class TestProductionReadiness(unittest.TestCase):
                         all_routes.append((list(sub.methods), sub.path))
 
         public_patterns = [
+            r"^/$",
+            r"^/health$",
+            r"^/\{full_path:path\}$",
             r"^/api/health$",
             r"^/api/catalyst/health$",
             r"^/api/auth/login$",
@@ -830,37 +833,57 @@ class TestProductionReadiness(unittest.TestCase):
     def test_04_rate_limiting(self):
         """
         - 5 failed login attempts per 5 minutes per IP -> 6th attempt returns HTTP 429.
-        - Respects X-Forwarded-For client IP when behind proxy.
+        - Never trusts spoofed leftmost X-Forwarded-For values; uses trusted-proxy-appended IP (TRUSTED_PROXY_COUNT=1).
+        - Supports configurable TRUSTED_PROXY_COUNT and falls back to socket address when TRUSTED_PROXY_COUNT=0.
         - Different client IP is not blocked.
         """
         test_ip = "198.51.100.1"
         alt_ip = "198.51.100.2"
-        headers_proxy = {"X-Forwarded-For": f"{test_ip}, 10.0.0.1"}
 
-        # 5 failed login attempts
+        # 5 failed login attempts with DIFFERENT spoofed leftmost X-Forwarded-For IPs
+        # All must resolve to the trusted-proxy-appended IP (test_ip)
         for i in range(5):
             res = self.client.post(
                 "/api/auth/login",
-                headers=headers_proxy,
+                headers={"X-Forwarded-For": f"203.0.113.{10 + i}, {test_ip}"},
                 json={"email": "admin@apollo.test", "password": "WrongPassword999!"},
             )
             self.assertEqual(res.status_code, 401, f"Attempt {i+1} should return 401")
 
-        # 6th attempt from the same client IP must be rate-limited (HTTP 429)
+        # 6th attempt from the same real client IP (even with a new spoofed leftmost IP) must be rate-limited (HTTP 429)
         res_blocked = self.client.post(
             "/api/auth/login",
-            headers=headers_proxy,
+            headers={"X-Forwarded-For": f"203.0.113.99, {test_ip}"},
             json={"email": "admin@apollo.test", "password": "WrongPassword999!"},
         )
         self.assertEqual(res_blocked.status_code, 429)
 
-        # A different client IP is NOT blocked
+        # A different client IP at the trusted proxy position is NOT blocked
         res_alt = self.client.post(
             "/api/auth/login",
-            headers={"X-Forwarded-For": f"{alt_ip}, 10.0.0.1"},
+            headers={"X-Forwarded-For": f"203.0.113.99, {alt_ip}"},
             json={"email": "alt.doctor@apollo.test", "password": "WrongPassword999!"},
         )
         self.assertEqual(res_alt.status_code, 401)
+
+        # Verify TRUSTED_PROXY_COUNT=2 picks the second-from-right IP and TRUSTED_PROXY_COUNT=0 falls back to socket
+        from types import SimpleNamespace
+        from auth import get_client_ip
+        fake_req = SimpleNamespace(
+            headers={"x-forwarded-for": "1.1.1.1, 198.51.100.77, 10.0.0.2"},
+            client=SimpleNamespace(host="127.0.0.9"),
+        )
+        old_val = os.environ.get("TRUSTED_PROXY_COUNT")
+        try:
+            os.environ["TRUSTED_PROXY_COUNT"] = "2"
+            self.assertEqual(get_client_ip(fake_req), "198.51.100.77")
+            os.environ["TRUSTED_PROXY_COUNT"] = "0"
+            self.assertEqual(get_client_ip(fake_req), "127.0.0.9")
+        finally:
+            if old_val is None:
+                os.environ.pop("TRUSTED_PROXY_COUNT", None)
+            else:
+                os.environ["TRUSTED_PROXY_COUNT"] = old_val
 
     # =========================================================================
     # TEST 5: FULL BOOKING JOURNEY & CRM ISOLATION

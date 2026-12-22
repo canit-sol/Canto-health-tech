@@ -14,7 +14,7 @@ export function updatePageMeta({
   image = '/canto-tab-logo.png',
   path = '',
 }: PageMetaConfig) {
-  document.title = title;
+  document.title = 'Canto Health';
 
   const setMeta = (attrName: 'name' | 'property', attrVal: string, content: string) => {
     let el = document.querySelector(`meta[${attrName}="${attrVal}"]`) as HTMLMetaElement | null;

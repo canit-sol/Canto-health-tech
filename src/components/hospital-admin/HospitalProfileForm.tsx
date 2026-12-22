@@ -10,12 +10,14 @@ import {
   Globe,
   KeyRound,
   Lock,
+  LogOut,
   Mail,
   Phone,
   Shield,
   User,
 } from 'lucide-react';
 import { apiUrl } from '../../lib/apiConfig';
+import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
 import { DSButton, DSFormGrid, DSInput, DSSkeletonCard, DSTextarea } from '../design-system';
 import {
@@ -428,7 +430,13 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
           : 'Profile saved. Page currently shows Coming Soon until published.',
       });
     } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to save hospital profile.');
+      const msg = err.message || 'Failed to save hospital profile.';
+      setErrorMsg(msg);
+      showToast({
+        type: 'error',
+        title: 'Save Failed',
+        message: msg,
+      });
     } finally {
       setIsSaving(false);
     }
@@ -505,6 +513,36 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
       setSecurityError(err.message || 'Failed to update security settings.');
     } finally {
       setIsSavingSecurity(false);
+    }
+  };
+
+  const { navigate } = useRouter();
+  const [isSigningOutAll, setIsSigningOutAll] = useState(false);
+
+  const handleSignOutEverywhere = async () => {
+    setIsSigningOutAll(true);
+    setSecurityError('');
+    try {
+      await fetch(apiUrl('/api/auth/logout-all'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (typeof window !== 'undefined') {
+        sessionStorage.removeItem('canto_hospital_admin_session');
+        sessionStorage.removeItem('canto_super_admin_session');
+        sessionStorage.removeItem('canto_doctor_session');
+        localStorage.removeItem('canto_session');
+      }
+      showToast({
+        type: 'success',
+        title: 'Signed Out Everywhere',
+        message: 'All active sessions have been revoked.',
+      });
+      navigate('/login');
+    } catch (err: any) {
+      setSecurityError(err.message || 'Failed to sign out from all sessions.');
+    } finally {
+      setIsSigningOutAll(false);
     }
   };
 
@@ -1097,7 +1135,17 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
                   </DSFormGrid>
                 </div>
 
-                <div className="flex justify-end pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <DSButton
+                    type="button"
+                    variant="secondary"
+                    size="md"
+                    isLoading={isSigningOutAll}
+                    onClick={handleSignOutEverywhere}
+                    icon={<LogOut className="w-4 h-4" />}
+                  >
+                    {isSigningOutAll ? 'Signing out...' : 'Sign out everywhere'}
+                  </DSButton>
                   <DSButton
                     type="submit"
                     variant="secondary"

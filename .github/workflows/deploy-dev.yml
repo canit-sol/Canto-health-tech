@@ -1,0 +1,83 @@
+name: Deploy CANTO to Catalyst Development
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-test-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install frontend dependencies and build (same-origin)
+        env:
+          VITE_API_BASE_URL: ""
+        run: |
+          npm ci
+          npm run build
+
+      - name: Install backend test dependencies and run pytest
+        env:
+          CANTO_TEST_MODE: "1"
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-lock.txt pytest
+          python -m pytest backend/tests -v
+
+      - name: Stage and verify AppSail bundle
+        run: python scripts/stage_appsail.py
+
+      - name: Install Zoho Catalyst CLI
+        run: npm install -g zcatalyst-cli
+
+      - name: Verify target Catalyst project is Canto-health
+        env:
+          CATALYST_TOKEN: ${{ secrets.CATALYST_TOKEN }}
+          CATALYST_PROJECT_ID: ${{ secrets.CATALYST_PROJECT_ID }}
+          CATALYST_ORG_ID: ${{ secrets.CATALYST_ORG_ID }}
+        run: |
+          TARGET_PROJECT_ID="${CATALYST_PROJECT_ID:-102908000000021001}"
+          if [ -z "$CATALYST_TOKEN" ]; then
+            echo "ERROR: CATALYST_TOKEN secret must be configured."
+            exit 1
+          fi
+          if [ "$TARGET_PROJECT_ID" != "102908000000021001" ]; then
+            echo "ERROR: Target Project ID ($TARGET_PROJECT_ID) does not match Canto-health (102908000000021001)."
+            exit 1
+          fi
+          echo "Target Catalyst Project: Canto-health ($TARGET_PROJECT_ID)"
+          echo "Expected AppSail URL: https://canto-backend-50047883962.development.catalystappsail.in"
+
+      - name: Deploy canto-backend to Catalyst Development
+        env:
+          CATALYST_TOKEN: ${{ secrets.CATALYST_TOKEN }}
+          CATALYST_PROJECT_ID: ${{ secrets.CATALYST_PROJECT_ID }}
+          CATALYST_ORG_ID: ${{ secrets.CATALYST_ORG_ID }}
+        run: |
+          TARGET_PROJECT_ID="${CATALYST_PROJECT_ID:-102908000000021001}"
+          DEPLOY_LOG=$(catalyst deploy --only appsail:canto-backend \
+            --project "$TARGET_PROJECT_ID" \
+            ${CATALYST_ORG_ID:+--org "$CATALYST_ORG_ID"} \
+            --token "$CATALYST_TOKEN" 2>&1 | tee /dev/stderr)
+          APP_URL=$(echo "$DEPLOY_LOG" | grep -Eo 'https://[a-zA-Z0-9.-]+\.catalystappsail\.(in|com)' | head -n1 || true)
+          echo "Deployed AppSail URL: ${APP_URL:-https://canto-backend-50047883962.development.catalystappsail.in}"
+          if [ -n "$APP_URL" ] && ! echo "$APP_URL" | grep -q "50047883962"; then
+            echo "ERROR: Deployed AppSail URL ($APP_URL) does not contain expected host 50047883962!"
+            exit 1
+          fi

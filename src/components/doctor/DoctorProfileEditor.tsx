@@ -16,6 +16,10 @@ import { MultiSelectPicker } from '../common/MultiSelectPicker';
 import { SpecialityChipsField } from '../common/SpecialityChipsField';
 import { ImageFileUpload } from '../common/ImageFileUpload';
 import { SocialLinkPills } from '../ui/SocialLinkPills';
+import {
+  DoctorSocialLinks as DoctorSocialIconLinks,
+  validateHttpsSocialUrl,
+} from '../common/DoctorSocialLinks';
 import { HospitalAdminSession } from '../../types/database';
 
 export type EditorTab = 
@@ -169,7 +173,9 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   // Section H: Public Presence & Media
   const [website, setWebsite] = useState('');
   const [instagram, setInstagram] = useState('');
+  const [instagramBio, setInstagramBio] = useState('');
   const [instagramPost, setInstagramPost] = useState('');
+  const [facebook, setFacebook] = useState('');
   const [youtube, setYoutube] = useState('');
   const [youtubeVideo, setYoutubeVideo] = useState('');
   const [linkedin, setLinkedin] = useState('');
@@ -339,14 +345,16 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       // Populate public profile
       const pub = data.public_profile || {};
       const sl = pub.social_links || {};
-      setWebsite(sl.website || pub.website || '');
-      setInstagram(sl.instagram || '');
+      setWebsite(pub.website_url || sl.website || pub.website || '');
+      setInstagram(pub.instagram_url || sl.instagram || '');
+      setInstagramBio(pub.instagram_bio || '');
       setInstagramPost(sl.instagram_post || '');
-      setYoutube(sl.youtube || '');
+      setFacebook(pub.facebook_url || sl.facebook || '');
+      setYoutube(pub.youtube_url || sl.youtube || '');
       setYoutubeVideo(sl.youtube_video || '');
-      setLinkedin(sl.linkedin || '');
+      setLinkedin(pub.linkedin_url || sl.linkedin || '');
       setLinkedinEmbed(sl.linkedin_embed || '');
-      setTwitterX(sl.x || '');
+      setTwitterX(pub.x_url || sl.x || '');
       setShowSocialPublic(pub.show_social_public !== false);
       setPublicContactEmail(pub.contact?.email || p.email || '');
       setPublicContactPhone(pub.contact?.phone || p.phone || '');
@@ -524,6 +532,26 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
   // Save All Changes to Catalyst API
   const handleSaveAll = async () => {
+    const urlChecks: Array<[string, string]> = [
+      ['LinkedIn', linkedin],
+      ['Instagram', instagram],
+      ['Facebook', facebook],
+      ['X (Twitter)', twitterX],
+      ['YouTube', youtube],
+      ['Website', website],
+    ];
+    for (const [label, val] of urlChecks) {
+      const err = validateHttpsSocialUrl(val);
+      if (err) {
+        showToast({
+          type: 'error',
+          title: 'Invalid URL',
+          message: `${label}: ${err}`,
+        });
+        return;
+      }
+    }
+
     setIsSaving(true);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -585,10 +613,18 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         },
         public_profile: {
           website: website,
+          linkedin_url: linkedin.trim() || null,
+          instagram_url: instagram.trim() || null,
+          instagram_bio: instagramBio.trim() || null,
+          facebook_url: facebook.trim() || null,
+          x_url: twitterX.trim() || null,
+          youtube_url: youtube.trim() || null,
+          website_url: website.trim() || null,
           social_links: {
             website: website,
             instagram: instagram,
             instagram_post: instagramPost,
+            facebook: facebook,
             youtube: youtube,
             youtube_video: youtubeVideo,
             linkedin: linkedin,
@@ -2090,60 +2126,68 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                 </label>
               </div>
 
-              {/* Website & Social URLs */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-bold text-ink mb-1">Doctor Website</label>
-                  <input
-                    type="url"
-                    value={website}
-                    onChange={e => { setWebsite(e.target.value); markDirty(); }}
-                    placeholder="https://drananyasharma.in"
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
-                  />
+              {/* Social & Web Links */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-ink">Social &amp; Web Links</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[
+                    { label: 'LinkedIn', val: linkedin, set: setLinkedin, placeholder: 'https://www.linkedin.com/in/dr-ananya-sharma' },
+                    { label: 'Instagram', val: instagram, set: setInstagram, placeholder: 'https://www.instagram.com/drananyasharma' },
+                    { label: 'Facebook', val: facebook, set: setFacebook, placeholder: 'https://www.facebook.com/drananyasharma' },
+                    { label: 'X (Twitter)', val: twitterX, set: setTwitterX, placeholder: 'https://x.com/drananyasharma' },
+                    { label: 'YouTube', val: youtube, set: setYoutube, placeholder: 'https://www.youtube.com/@drananyasharma' },
+                    { label: 'Website', val: website, set: setWebsite, placeholder: 'https://drananyasharma.in' },
+                  ].map((field) => {
+                    const urlErr = validateHttpsSocialUrl(field.val);
+                    return (
+                      <div key={field.label}>
+                        <label className="block text-sm font-semibold text-ink mb-1.5">{field.label}</label>
+                        <input
+                          type="url"
+                          value={field.val}
+                          onChange={e => { field.set(e.target.value); markDirty(); }}
+                          placeholder={field.placeholder}
+                          className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+                        />
+                        {urlErr && (
+                          <p className="text-sm text-status-dangerInk mt-1">{urlErr}</p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">LinkedIn Profile</label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-sm font-semibold text-ink">Instagram Bio (Optional)</label>
+                    <span className="text-sm text-ink-muted tabular-nums">
+                      {instagramBio.length} / 150
+                    </span>
+                  </div>
                   <input
-                    type="url"
-                    value={linkedin}
-                    onChange={e => { setLinkedin(e.target.value); markDirty(); }}
-                    placeholder="https://www.linkedin.com/in/drananya"
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-ink mb-1">Instagram Profile</label>
-                  <input
-                    type="url"
-                    value={instagram}
-                    onChange={e => { setInstagram(e.target.value); markDirty(); }}
-                    placeholder="https://www.instagram.com/drananyasharma"
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-ink mb-1">YouTube Channel</label>
-                  <input
-                    type="url"
-                    value={youtube}
-                    onChange={e => { setYoutube(e.target.value); markDirty(); }}
-                    placeholder="https://www.youtube.com/@drananya"
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-xs"
+                    type="text"
+                    maxLength={150}
+                    value={instagramBio}
+                    onChange={e => { setInstagramBio(e.target.value.slice(0, 150)); markDirty(); }}
+                    placeholder="e.g. Sharing heart-health tips and clinic updates."
+                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                   />
                 </div>
               </div>
 
-              {(website || linkedin || instagram || youtube) && (
+              {(website || linkedin || instagram || facebook || twitterX || youtube) && (
                 <div className="p-3.5 rounded-xl bg-canvas border border-ink-divider space-y-2">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                    Public Social Pill Preview (Patient View)
+                  <p className="text-sm font-semibold text-ink-muted">
+                    Public Social Links Preview
                   </p>
-                  <SocialLinkPills
-                    links={{ website, linkedin, instagram, youtube }}
+                  <DoctorSocialIconLinks
+                    doctor={{
+                      linkedin_url: linkedin,
+                      instagram_url: instagram,
+                      facebook_url: facebook,
+                      x_url: twitterX,
+                      youtube_url: youtube,
+                      website_url: website,
+                    }}
                   />
                 </div>
               )}

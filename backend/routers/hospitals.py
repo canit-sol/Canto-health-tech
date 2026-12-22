@@ -22,6 +22,8 @@ from speciality_sync import (
     sync_speciality_doctors_two_way,
     check_speciality_deactivate_or_delete_guards,
     list_hospital_specialities_with_doctors,
+    compute_branch_category_badge,
+    get_branch_assigned_specialities_map,
 )
 from hospital_profile_utils import (
     strip_html_preserve_breaks,
@@ -33,6 +35,8 @@ from hospital_profile_utils import (
     validate_landing_template,
     validate_https_image_url,
     validate_https_url,
+    extract_doctor_social_urls,
+    extract_doctor_instagram_pip_fields,
     validate_social_links,
     parse_social_links,
     _format_checklist_result,
@@ -234,7 +238,17 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
     # Active branches sorted by name
     all_hosp_branches = catalyst_store.select("branches", where={"hospital_id": hosp_id})
     branch_by_id = {b["id"]: b for b in all_hosp_branches if b.get("id")}
-    active_branches = [b for b in all_hosp_branches if bool(b.get("is_active", True))]
+    branch_specs_map = get_branch_assigned_specialities_map(hosp_id)
+    active_branches = []
+    for b in all_hosp_branches:
+        if not bool(b.get("is_active", True)):
+            continue
+        b_copy = dict(b)
+        b_specs = branch_specs_map.get(b["id"], [])
+        b_copy["specialities"] = b_specs
+        b_copy["speciality_ids"] = [s["id"] for s in b_specs]
+        b_copy["category"] = compute_branch_category_badge([s["name"] for s in b_specs])
+        active_branches.append(b_copy)
     active_branches.sort(key=lambda b: (b.get("name") or ""))
 
     # Hospital-scoped specialities strictly from hospital_specialities (never global catalog)
@@ -302,6 +316,20 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                 "experience_years": doc.get("experience_years"),
                 "bio": doc.get("bio"),
                 "medical_license_number": doc.get("medical_license_number"),
+                "social_urls": {**extract_doctor_social_urls(doc), **extract_doctor_instagram_pip_fields(doc)},
+                "invite_status": (
+                    "Deactivated"
+                    if prof.get("is_active") is False
+                    else (
+                        "Active"
+                        if (prof.get("password_hash") and str(prof["password_hash"]).strip())
+                        else "Pending"
+                    )
+                ),
+                "has_password": bool(prof.get("password_hash") and str(prof["password_hash"]).strip()),
+                "login_active": prof.get("is_active") is not False,
+                "username": prof.get("username") or prof.get("email") or "",
+                "last_login_at": prof.get("last_login_at"),
                 "consultation_fee": fee,
                 "consultation_mode": da.get("consultation_mode"),
                 "branch_id": br["id"],
@@ -370,6 +398,12 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                 ],
                 "speciality_ids": [sp["id"] for sp in spec_list],
                 "specialities": spec_list,
+                "invite_status": row.get("invite_status") or "Pending",
+                "has_password": bool(row.get("has_password")),
+                "login_active": row.get("login_active", True),
+                "username": row.get("username") or row.get("email") or "",
+                "last_login_at": row.get("last_login_at"),
+                **(row.get("social_urls") or {}),
                 "assignments": [],
             }
         elif row["assignment_speciality_id"] and not any(
@@ -425,6 +459,7 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
         "specialities": specialities_list,
         "departments": specialities_list,
         "doctors": list(doc_map.values()),
+        "license": __import__("licensing").get_hospital_license_summary(hosp_id),
     }
 
 
@@ -437,9 +472,9 @@ class CreateHospitalRequest(BaseModel):
     description: Optional[str] = None
     contact_email: str
     contact_phone: str
-    city: str = "Bengaluru"
-    state: str = "Karnataka"
-    postal_code: Optional[str] = "560001"
+    city: str = ""
+    state: str = ""
+    postal_code: Optional[str] = ""
     timezone: str = "Asia/Kolkata"
     logo_url: Optional[str] = None
     cover_image_url: Optional[str] = None
@@ -1126,28 +1161,45 @@ def update_hospital_profile_sqlite(
     final_email = updated_contact_email or h_dict.get("contact_email") or ""
     final_phone = updated_contact_phone or h_dict.get("contact_phone") or h_dict.get("phone") or ""
 
+    update_fields: Dict[str, Any] = {
+        "quote": updated_quote or None,
+        "about": updated_about or None,
+        "hero_image_url": updated_hero_image,
+        "logo_url": updated_logo,
+        "contact_email": final_email,
+        "contact_phone": final_phone,
+        "phone": final_phone,
+        "social_links": updated_social_json,
+        "website_url": updated_website,
+        "hero_layout": updated_layout,
+        "landing_template": updated_template,
+        "is_published": updated_published,
+        "updated_at": now_iso,
+    }
+    optional_new_cols = {
+        "subtitle": updated_subtitle or None,
+        "highlights": updated_highlights_json,
+        "focus_text": updated_focus_text or None,
+        "focus_image_url": updated_focus_image,
+    }
+    has_new_cols = catalyst_store.is_test_mode or all(k in h_dict for k in optional_new_cols)
+    if has_new_cols:
+        update_fields.update(optional_new_cols)
+    else:
+        missing_cols = [k for k in optional_new_cols if k not in h_dict]
+        sending_new_data = any(
+            v not in (None, "", "[]") for v in optional_new_cols.values()
+        )
+        if sending_new_data:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Catalyst table 'hospitals' is missing columns: {', '.join(missing_cols)}. Please add them in Catalyst Data Store first.",
+            )
+
     updated_row = catalyst_store.update_by_rowid(
         "hospitals",
         str(h_dict["ROWID"]),
-        {
-            "quote": updated_quote or None,
-            "subtitle": updated_subtitle or None,
-            "about": updated_about or None,
-            "hero_image_url": updated_hero_image,
-            "highlights": updated_highlights_json,
-            "focus_text": updated_focus_text or None,
-            "focus_image_url": updated_focus_image,
-            "logo_url": updated_logo,
-            "contact_email": final_email,
-            "contact_phone": final_phone,
-            "phone": final_phone,
-            "social_links": updated_social_json,
-            "website_url": updated_website,
-            "hero_layout": updated_layout,
-            "landing_template": updated_template,
-            "is_published": updated_published,
-            "updated_at": now_iso,
-        },
+        update_fields,
     )
     try:
         from routers.patient_flow import invalidate_landing_cache

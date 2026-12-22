@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, Link } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
+import { DoctorSocialLinks } from '../common/DoctorSocialLinks';
 import { useToast } from '../common/Toast';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { Doctor } from '../../types/database';
@@ -1005,29 +1006,23 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
             </section>
 
             {/* 7. SOCIAL MEDIA & PUBLIC LINKS (ONLY WHEN PROVIDED) */}
-            {socialLinks.length > 0 && (
+            {(socialLinks.length > 0 ||
+              Boolean(
+                (doctor as any)?.linkedin_url ||
+                  (doctor as any)?.instagram_url ||
+                  (doctor as any)?.facebook_url ||
+                  (doctor as any)?.x_url ||
+                  (doctor as any)?.youtube_url ||
+                  (doctor as any)?.website_url
+              )) && (
               <section className="bg-white rounded-2xl border border-ink-divider p-6 sm:p-7 shadow-sm">
                 <h2 className="text-lg font-bold text-ink mb-2">
                   Public Links &amp; Verified Profiles
                 </h2>
-                <p className="text-xs sm:text-sm text-ink-muted mb-4">
+                <p className="text-sm text-ink-muted mb-4">
                   Official public profiles and verified links provided by {formattedDoctorName}.
                 </p>
-                <div className="flex flex-wrap gap-3">
-                  {socialLinks.map((link, idx) => (
-                    <a
-                      key={idx}
-                      href={link.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-ink-border bg-white text-xs sm:text-sm font-semibold text-ink hover:text-accent-hover hover:border-accent transition-all shadow-subtle"
-                    >
-                      <Globe className="w-4 h-4 text-accent" />
-                      <span>{link.label}</span>
-                      <ExternalLink className="w-3.5 h-3.5 text-ink-icon" />
-                    </a>
-                  ))}
-                </div>
+                <DoctorSocialLinks doctor={doctor as any} />
               </section>
             )}
 

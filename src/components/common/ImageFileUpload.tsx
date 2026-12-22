@@ -136,8 +136,8 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
             <img
               src={value}
               alt="Uploaded preview"
-              className={`w-14 h-14 object-cover border border-ink-divider bg-white shrink-0 ${
-                aspect === 'avatar' ? 'rounded-full' : 'rounded-xl'
+              className={`w-14 h-14 border border-ink-divider bg-white shrink-0 ${
+                aspect === 'avatar' ? 'rounded-full object-cover' : 'rounded-xl object-contain p-1.5'
               }`}
             />
             <div className="min-w-0">

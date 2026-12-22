@@ -1836,7 +1836,7 @@ class CatalystHealthService:
                 if branch_res
                 else branch_name_map.get(a.get("branch_id"), "Branch")
             )
-            enriched_appt["branch_type"] = "Multi-Speciality & Critical Care"
+            enriched_appt["branch_type"] = (branch_res.get("category") or "") if branch_res else ""
             enriched_appt.setdefault("sheets_sync_status", "synced" if a.get("status") == "completed" else "pending")
             enriched_appt.setdefault("sheets_retry_count", 0)
             enriched_appt.setdefault("whatsapp_status", "sent" if a.get("status") == "booked" else "queued")
@@ -2076,7 +2076,7 @@ class CatalystHealthService:
                 if branch_res
                 else branch_name_map.get(appt.get("branch_id"), "Branch")
             )
-            enriched_appt["branch_type"] = "Multi-Speciality & Critical Care"
+            enriched_appt["branch_type"] = (branch_res.get("category") or "") if branch_res else ""
             
             # Default sheets and whatsapp statuses if not set
             if "sheets_sync_status" not in enriched_appt or not enriched_appt["sheets_sync_status"]:
@@ -2697,10 +2697,10 @@ class CatalystHealthService:
             "address": branch_data["address"],
             "city": branch_data.get("city", "Bengaluru"),
             "phone": branch_data["phone"],
-            "emergency_phone": branch_data.get("emergency_phone", branch_data["phone"]),
-            "operating_hours": branch_data.get("operating_hours", "24x7 Emergency & Inpatient Care"),
-            "category": branch_data.get("category", "Multi-Speciality & Critical Care"),
-            "image_url": branch_data.get("image_url") or "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&q=80&w=800",
+            "emergency_phone": branch_data.get("emergency_phone") or None,
+            "operating_hours": branch_data.get("operating_hours") or None,
+            "category": branch_data.get("category") or None,
+            "image_url": branch_data.get("image_url") or None,
             "emergency24x7": True,
             "status": "active",
             "is_active": True
@@ -3587,7 +3587,7 @@ class CatalystHealthService:
             "experience": int(doc.get("experience", 0)),
             "registration_number": doc.get("registration_number") or doc.get("medical_license_number") or "",
             "medical_license_number": doc.get("medical_license_number") or doc.get("registration_number") or "",
-            "registration_council": doc.get("registration_council") or "Karnataka Medical Council",
+            "registration_council": doc.get("registration_council") or "",
             "registration_year": int(doc.get("registration_year", 2018)) if doc.get("registration_year") else 2018,
             "registration_verified": bool(doc.get("registration_verified", False)),
             "items": qual_items,
@@ -3735,15 +3735,30 @@ class CatalystHealthService:
         })
 
         # 8. Public Profile Information (Section H)
+        from hospital_profile_utils import extract_doctor_social_urls, extract_doctor_instagram_pip_fields
         social_links = safe_json(doc.get("social_links"), {})
+        explicit_social = extract_doctor_social_urls(doc)
+        ig_pip = extract_doctor_instagram_pip_fields(doc)
+        for col_name, sl_key in (
+            ("linkedin_url", "linkedin"),
+            ("instagram_url", "instagram"),
+            ("facebook_url", "facebook"),
+            ("x_url", "x"),
+            ("youtube_url", "youtube"),
+            ("website_url", "website"),
+        ):
+            if explicit_social.get(col_name) and not social_links.get(sl_key):
+                social_links[sl_key] = explicit_social[col_name]
         public_contact = safe_json(doc.get("public_contact"), {
             "email": user_row.get("email") or "",
             "phone": user_row.get("phone") or ""
         })
 
         public_profile = {
-            "website": social_links.get("website", ""),
+            "website": explicit_social.get("website_url") or social_links.get("website", ""),
             "social_links": social_links,
+            **explicit_social,
+            **ig_pip,
             "show_social_public": bool(doc.get("show_social_public", False)),
             "contact": public_contact
         }
@@ -4027,9 +4042,22 @@ class CatalystHealthService:
             doc_payload["follow_up_policy"] = json.dumps(payload["follow_up"])
 
         # Public Profile (Section H)
+        from hospital_profile_utils import DOCTOR_SOCIAL_FIELDS, validate_https_url, validate_instagram_bio
         pub = payload.get("public_profile", {})
-        if "social_links" in pub:
-            doc_payload["social_links"] = json.dumps(pub["social_links"])
+        sl_in = dict(pub.get("social_links") or {}) if isinstance(pub.get("social_links"), dict) else {}
+        for col_name, sl_key in DOCTOR_SOCIAL_FIELDS:
+            raw_val = pub.get(col_name) if col_name in pub else sl_in.get(sl_key)
+            if raw_val is not None:
+                cleaned = validate_https_url(str(raw_val), col_name)
+                doc_payload[col_name] = cleaned
+                if cleaned:
+                    sl_in[sl_key] = cleaned
+                else:
+                    sl_in.pop(sl_key, None)
+        if "instagram_bio" in pub:
+            doc_payload["instagram_bio"] = validate_instagram_bio(pub.get("instagram_bio"))
+        if "social_links" in pub or any(col_name in pub for col_name, _ in DOCTOR_SOCIAL_FIELDS):
+            doc_payload["social_links"] = json.dumps(sl_in)
         if "show_social_public" in pub:
             doc_payload["show_social_public"] = bool(pub["show_social_public"])
         if "contact" in pub:
@@ -4402,7 +4430,7 @@ class CatalystHealthService:
             "procedures_offered": safe_json(doc.get("procedures_offered"), []),
             "languages": safe_json(doc.get("languages"), ["English", "Hindi"]),
             "registration_number": doc.get("registration_number") or doc.get("medical_license_number") or "",
-            "registration_council": doc.get("registration_council") or "Karnataka Medical Council",
+            "registration_council": doc.get("registration_council") or "",
             "registration_year": doc.get("registration_year") or 2018,
             "registration_verified": bool(doc.get("registration_verified", False)),
             "awards": safe_json(doc.get("awards"), []),
@@ -4598,7 +4626,7 @@ class CatalystHealthService:
             "procedures_offered": safe_json(doc.get("procedures_offered"), []),
             "languages": safe_json(doc.get("languages"), ["English", "Hindi"]),
             "registration_number": doc.get("registration_number") or doc.get("medical_license_number") or "",
-            "registration_council": doc.get("registration_council") or "Karnataka Medical Council",
+            "registration_council": doc.get("registration_council") or "",
             "registration_year": doc.get("registration_year") or 2018,
             "registration_verified": bool(doc.get("registration_verified", False)),
             "awards": safe_json(doc.get("awards"), []),

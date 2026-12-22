@@ -24,6 +24,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from catalyst_store import catalyst_store, CatalystDuplicateError
+from hospital_profile_utils import (
+    extract_doctor_social_urls,
+    extract_doctor_instagram_pip_fields,
+    dedupe_address_parts,
+)
 
 _LANDING_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 _LANDING_CACHE_TTL_SECONDS = 60.0
@@ -640,11 +645,17 @@ def get_hospital_public_landing(hospital_slug: str):
     doctors_list: List[Dict[str, Any]] = []
     if hosp_id:
         active_branch_ids = {str(b.get("id") or "") for b in branches}
-        assigns = catalyst_store.select("doctor_assignments", where={"hospital_id": hosp_id})
+        active_bd_ids = {
+            str(bd.get("id") or "")
+            for bd in catalyst_store.select("branch_departments", where={"is_active": True})
+            if str(bd.get("branch_id") or "") in active_branch_ids
+        }
+        assigns = catalyst_store.select("doctor_assignments", where={"is_active": True})
         active_doc_ids = {
             str(a.get("doctor_id") or "")
             for a in assigns
-            if bool(a.get("is_active", True)) and str(a.get("branch_id") or "") in active_branch_ids
+            if str(a.get("branch_id") or "") in active_branch_ids
+            or str(a.get("branch_department_id") or "") in active_bd_ids
         }
         if active_doc_ids:
             all_docs = {str(d.get("id") or ""): d for d in catalyst_store.list_all("doctors") if d.get("id")}
@@ -653,6 +664,35 @@ def get_hospital_public_landing(hospital_slug: str):
             slug_by_doc = {str(s.get("doctor_id") or ""): s.get("slug") for s in slug_rows if s.get("doctor_id")}
             hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hosp_id})
             spec_name_by_id = {str(hs.get("speciality_id") or ""): hs.get("name") for hs in hs_rows if hs.get("speciality_id")}
+            branch_name_by_id = {str(b.get("id") or ""): b.get("name") or "" for b in branches if b.get("id")}
+            branch_slug_by_id = {
+                str(b.get("id") or ""): (b.get("slug") or (b.get("code") or "").lower())
+                for b in branches
+                if b.get("id")
+            }
+            bd_to_branch = {
+                str(bd.get("id") or ""): str(bd.get("branch_id") or "")
+                for bd in catalyst_store.select("branch_departments", where={"is_active": True})
+                if str(bd.get("branch_id") or "") in active_branch_ids
+            }
+            doc_branch_names: Dict[str, List[str]] = {}
+            doc_branch_slugs: Dict[str, List[str]] = {}
+            for a in assigns:
+                did_a = str(a.get("doctor_id") or "")
+                if not did_a:
+                    continue
+                bid = str(a.get("branch_id") or "") or bd_to_branch.get(str(a.get("branch_department_id") or ""), "")
+                bname = branch_name_by_id.get(bid, "")
+                bslug = branch_slug_by_id.get(bid, "")
+                if bname:
+                    existing = doc_branch_names.setdefault(did_a, [])
+                    if bname not in existing:
+                        existing.append(bname)
+                if bslug:
+                    existing_s = doc_branch_slugs.setdefault(did_a, [])
+                    if bslug not in existing_s:
+                        existing_s.append(bslug)
+            spec_slug_by_id = {str(hs.get("speciality_id") or ""): (hs.get("slug") or "") for hs in hs_rows if hs.get("speciality_id")}
             for did in active_doc_ids:
                 d = all_docs.get(did)
                 if not d or not bool(d.get("is_active", True)):
@@ -666,10 +706,24 @@ def get_hospital_public_landing(hospital_slug: str):
                     "slug": doc_slug,
                     "avatar_url": u.get("avatar_url") or d.get("avatar_url") or "",
                     "speciality_name": spec_name_by_id.get(str(d.get("speciality_id") or "")) or "",
+                    "speciality_slug": spec_slug_by_id.get(str(d.get("speciality_id") or "")) or "",
                     "experience_years": d.get("experience_years"),
                     "qualification": d.get("qualification") or "",
+                    "branch_names": doc_branch_names.get(did, []),
+                    "branch_slugs": doc_branch_slugs.get(did, []),
+                    "social_links": _parse_json_field(d.get("social_links"), {}),
+                    **extract_doctor_social_urls(d),
                 })
             doctors_list.sort(key=lambda x: (x.get("name") or "").lower())
+
+    spec_doc_counts: Dict[str, int] = {}
+    for doc_item in doctors_list:
+        sname = (doc_item.get("speciality_name") or "").strip().lower()
+        if sname:
+            spec_doc_counts[sname] = spec_doc_counts.get(sname, 0) + 1
+    for sp in specialities:
+        sp_key = (sp.get("name") or "").strip().lower()
+        sp["doctor_count"] = spec_doc_counts.get(sp_key, 0)
 
     payload = {
         **base_payload,
@@ -745,6 +799,7 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
     batch = catalyst_store.fetch_parallel(
         [
             "branch_departments",
+            "branch_specialities",
             "doctors",
             "users",
             "hospital_doctor_slugs",
@@ -755,6 +810,21 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
             "appointments",
         ]
     )
+    bs_for_branch = [
+        bs for bs in batch["branch_specialities"] if bs.get("branch_id") == b["id"]
+    ]
+    if bs_for_branch:
+        allowed_bs_sids = {
+            bs["speciality_id"]
+            for bs in bs_for_branch
+            if bs.get("is_active") and bs.get("speciality_id")
+        }
+        if s["id"] not in allowed_bs_sids:
+            return {
+                "branch": {"id": b["id"], "name": _branch_name(b), "slug": b.get("slug")},
+                "speciality": {"id": s["id"], "name": s.get("name"), "slug": s.get("slug")},
+                "doctors": [],
+            }
     branch_bd_ids = {
         bd["id"]
         for bd in batch["branch_departments"]
@@ -806,6 +876,7 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "consultation_mode": da.get("consultation_mode"),
                 "social_links": _parse_json_field(d.get("social_links"), {}),
                 "show_social_public": bool(d.get("show_social_public", True)),
+                **extract_doctor_social_urls(d),
             }
         )
 
@@ -817,9 +888,7 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
     all_appts = batch["appointments"]
 
     addr_line1 = _branch_address_line1(b)
-    branch_address = ", ".join(
-        [str(part).strip() for part in (addr_line1, b.get("city")) if part and str(part).strip()]
-    ) or None
+    branch_address = dedupe_address_parts([addr_line1, b.get("city")])
     branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
     day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
 
@@ -872,6 +941,12 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
                 "next_available": next_available,
                 "social_links": r.get("social_links") or {},
                 "show_social_public": r.get("show_social_public", True),
+                "linkedin_url": r.get("linkedin_url"),
+                "instagram_url": r.get("instagram_url"),
+                "facebook_url": r.get("facebook_url"),
+                "x_url": r.get("x_url"),
+                "youtube_url": r.get("youtube_url"),
+                "website_url": r.get("website_url"),
             }
         )
 
@@ -986,9 +1061,7 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
         )
 
         addr_line1 = _branch_address_line1(b)
-        full_branch_address = ", ".join(
-            [str(part).strip() for part in (addr_line1, b.get("city")) if part and str(part).strip()]
-        ) or None
+        full_branch_address = dedupe_address_parts([addr_line1, b.get("city")])
 
         da_spec_id = da.get("speciality_id")
         hs = active_hs_by_spec.get(da_spec_id or "") if da_spec_id else None
@@ -1083,6 +1156,8 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
             "qualifications_detail": _parse_json_field(d.get("qualifications_detail"), []),
             "social_links": _parse_json_field(d.get("social_links"), {}),
             "show_social_public": bool(d.get("show_social_public", True)),
+            **extract_doctor_social_urls(d),
+            **extract_doctor_instagram_pip_fields(d),
         },
         "hospital": {
             "id": h["id"],

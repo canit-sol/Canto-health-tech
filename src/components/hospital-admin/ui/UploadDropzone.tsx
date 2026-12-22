@@ -163,14 +163,14 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
         <div className="rounded-2xl border border-ink-divider bg-white p-3.5 space-y-3">
           <div className="flex items-center gap-3.5 min-w-0">
             <div
-              className={`shrink-0 overflow-hidden border border-ink-divider bg-white flex items-center justify-center ${
+              className={`shrink-0 overflow-hidden border border-ink-divider bg-white p-1.5 flex items-center justify-center ${
                 aspect === 'banner' ? 'w-24 h-16 rounded-xl' : 'w-16 h-16 rounded-xl'
               }`}
             >
               <img
                 src={value}
                 alt={`${label} preview`}
-                className="w-full h-full object-cover"
+                className="w-full h-full object-contain"
               />
             </div>
 

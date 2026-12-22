@@ -12,7 +12,7 @@ from pathlib import Path
 
 os.environ["CANTO_TEST_MODE"] = "1"
 os.environ.setdefault("CANTO_MASTER_KEY", "slug-test-master-key-min-32-characters!")
-os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+os.environ.setdefault("CANTO_CRON_SECRET", "canto-isolated-test-cron-secret-value")
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"

@@ -32,7 +32,7 @@ from pathlib import Path
 
 os.environ["CANTO_TEST_MODE"] = "1"
 os.environ.setdefault("CANTO_MASTER_KEY", "canto-isolated-test-master-key-min-32-chars!")
-os.environ.setdefault("CATALYST_CRON_SECRET", "canto-isolated-test-cron-secret-value")
+os.environ.setdefault("CANTO_CRON_SECRET", "canto-isolated-test-cron-secret-value")
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = ROOT / "backend"
@@ -425,7 +425,7 @@ class TestCatalystFullMigration(unittest.TestCase):
 
     def test_05_catalyst_schema_obeys_two_unique_column_limit(self):
         """Every single table in catalyst_schema.py obeys Catalyst's max-2-unique-columns limit."""
-        self.assertEqual(len(TABLES_TOPOLOGICAL_ORDER), 41)
+        self.assertEqual(len(TABLES_TOPOLOGICAL_ORDER), 44)
         for t in TABLES_TOPOLOGICAL_ORDER:
             cols = CATALYST_TABLE_SCHEMAS[t]["columns"]
             uniques = [c["name"] for c in cols if c.get("is_unique")]

@@ -95,9 +95,9 @@ CATALYST_CLIENT_SECRET = _env("CANTO_ZOHO_CLIENT_SECRET", "CATALYST_CLIENT_SECRE
 CATALYST_REFRESH_TOKEN = _env("CANTO_ZOHO_REFRESH_TOKEN", "CATALYST_REFRESH_TOKEN")
 CANTO_ZOHO_MAIL_FROM = _env("CANTO_ZOHO_MAIL_FROM", "ZOHO_MAIL_FROM")
 
-# Job Scheduling & Diagnostic Authorization Secret (no hardcoded fallback)
-CANTO_CRON_SECRET = _env("CANTO_CRON_SECRET", "CATALYST_CRON_SECRET")
-CATALYST_CRON_SECRET = CANTO_CRON_SECRET
+# Job Scheduling & Diagnostic Authorization Secret (single env var, no fallback)
+CANTO_CRON_SECRET = _env("CANTO_CRON_SECRET")
+TRUSTED_PROXY_COUNT = max(0, int(_env("TRUSTED_PROXY_COUNT", default="1") or "1"))
 
 # Zoho Catalyst is the ONLY application data source in Development and Production.
 # Never falls back to SQLite or local disk.
@@ -193,34 +193,34 @@ def get_master_key() -> str:
 
 
 # ---------------------------------------------------------------------------
-# CORS Configuration
+# CORS Configuration (single env var: CANTO_ALLOWED_ORIGINS)
 # ---------------------------------------------------------------------------
-APPROVED_PRODUCTION_ORIGINS = [
-    "https://cantohealth.io",
-    "https://app.cantohealth.io",
-    "https://admin.cantohealth.io",
-]
-
 LOCAL_DEV_ORIGINS = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     "http://localhost:3000",
     "http://localhost:4173",
-    "https://canto-health-tech-pckatzjm.onslate.in",
 ]
 
-_raw_origins = _env("CANTO_ALLOWED_ORIGINS", "ALLOWED_ORIGINS")
-_env_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 
-if IS_PRODUCTION:
-    CORS_ORIGINS = list(dict.fromkeys(APPROVED_PRODUCTION_ORIGINS + _env_origins))
-else:
-    CORS_ORIGINS = list(dict.fromkeys(LOCAL_DEV_ORIGINS + APPROVED_PRODUCTION_ORIGINS + _env_origins))
+def parse_allowed_origins(raw: str, include_local_defaults: bool = True) -> list[str]:
+    """
+    Parse comma-separated exact origins from CANTO_ALLOWED_ORIGINS.
+    - Strips whitespace and trailing slashes.
+    - Rejects wildcard '*' (invalid with allow_credentials=True).
+    - Includes localhost dev origins by default outside Production.
+    """
+    origins: list[str] = list(LOCAL_DEV_ORIGINS) if include_local_defaults else []
+    for item in (raw or "").split(","):
+        cleaned = item.strip().rstrip("/")
+        if not cleaned or cleaned == "*" or "*" in cleaned:
+            continue
+        if cleaned.startswith(("http://", "https://")) and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
 
-# Strictly restricted origin regex for authorized Zoho Catalyst Slate and AppSail deployments
-CORS_ORIGIN_REGEX = (
-    r"^https:\/\/([a-zA-Z0-9-]+\.)*"
-    r"(catalystslate\.com|catalystslate\.in|onslate\.com|onslate\.in|"
-    r"catalystserverless\.com|catalystserverless\.in|"
-    r"zohocatalyst\.com|zohocatalyst\.in)$"
+
+CORS_ORIGINS = parse_allowed_origins(
+    _env("CANTO_ALLOWED_ORIGINS"),
+    include_local_defaults=not IS_PRODUCTION,
 )
