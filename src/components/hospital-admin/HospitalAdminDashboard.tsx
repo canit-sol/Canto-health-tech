@@ -1048,6 +1048,12 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         const lastName = parts.slice(1).join(' ') || '';
         const targetBranchId = String(newDocBranchId || branches[0]?.ROWID || branches[0]?.id || '');
         const targetSpecId = String(newDocSpecId || specialitiesCatalog[0]?.id || '');
+        if (!targetBranchId) {
+          throw new Error('Please select a hospital branch so patients can book appointments.');
+        }
+        if (!targetSpecId) {
+          throw new Error('Please select a primary speciality for this doctor.');
+        }
         const licenseNo = newDocLicense.trim() || undefined;
 
         const res = await fetch(apiUrl('/api/doctors'), {

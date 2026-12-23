@@ -433,6 +433,72 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
             }
         )
 
+    # Include doctors belonging to this hospital who do not have a branch assignment yet
+    for doc_id, doc in docs_by_id.items():
+        if doc.get("hospital_id") != hosp_id or doc_id in doc_map:
+            continue
+        prof = users_by_id.get(doc_id)
+        if not prof:
+            continue
+        ds_rows = ds_by_doc.get(doc_id, [])
+        spec_list = []
+        primary_spec_name = ""
+        primary_spec_id = None
+        addl_specs = []
+        for ds in ds_rows:
+            sp = _resolve_spec_dict(ds["speciality_id"])
+            if sp:
+                sp["is_primary"] = bool(ds.get("is_primary"))
+                spec_list.append(sp)
+                if sp["is_primary"] and not primary_spec_name:
+                    primary_spec_name = sp["name"]
+                    primary_spec_id = sp["id"]
+                else:
+                    addl_specs.append(sp["name"])
+        if not primary_spec_name and doc.get("speciality_id") and doc.get("speciality_id") != "unassigned":
+            sp = _resolve_spec_dict(doc["speciality_id"])
+            if sp:
+                sp["is_primary"] = True
+                spec_list.insert(0, sp)
+                primary_spec_name = sp["name"]
+                primary_spec_id = sp["id"]
+        doc_map[doc_id] = {
+            "id": doc_id,
+            "first_name": prof.get("first_name") or "",
+            "last_name": prof.get("last_name") or "",
+            "email": prof.get("email"),
+            "phone": prof.get("phone"),
+            "avatar_url": prof.get("avatar_url") or doc.get("avatar_url"),
+            "qualification": doc.get("qualification"),
+            "experience_years": doc.get("experience_years"),
+            "bio": doc.get("bio"),
+            "medical_license_number": doc.get("medical_license_number"),
+            "consultation_fee": doc.get("consultation_fee"),
+            "slug": hds_by_doc.get(doc_id),
+            "speciality_id": primary_spec_id,
+            "speciality_name": primary_spec_name,
+            "additional_specialities": addl_specs,
+            "speciality_ids": [sp["id"] for sp in spec_list],
+            "specialities": spec_list,
+            "invite_status": (
+                "Deactivated"
+                if prof.get("is_active") is False
+                else (
+                    "Active"
+                    if (prof.get("password_hash") and str(prof["password_hash"]).strip())
+                    else "Pending"
+                )
+            ),
+            "has_password": bool(prof.get("password_hash") and str(prof["password_hash"]).strip()),
+            "login_active": prof.get("is_active") is not False,
+            "username": prof.get("username") or prof.get("email") or "",
+            "last_login_at": prof.get("last_login_at"),
+            **extract_doctor_social_urls(doc),
+            **extract_doctor_instagram_pip_fields(doc),
+            "assignments": [],
+            "needs_branch_assignment": True,
+        }
+
     return {
         "hospital": {
             "id": hosp_id,

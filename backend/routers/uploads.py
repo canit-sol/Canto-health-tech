@@ -353,3 +353,89 @@ def delete_uploaded_media(
 
     catalyst_stratus.delete_object(target_key, bucket=target_bucket)
     return {"success": True, "deleted": filename, "storage_key": target_key}
+
+
+@router.get("/api/uploads/document/{doc_id}/signed-url")
+def get_patient_document_signed_url(
+    doc_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """
+    Returns a short-lived (5-minute) HMAC-signed download URL for a private patient document
+    in `canto-patient-dev`, strictly enforcing tenant & role authorization.
+    """
+    from auth_utils import create_signed_token
+    from config import get_master_key
+
+    user = get_current_user_optional(authorization)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    doc = catalyst_store.find_one("patient_documents", id=doc_id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    doc_hosp_id = doc.get("hospital_id") or ""
+    doc_patient_id = doc.get("patient_id") or ""
+    if not user.is_super_admin:
+        if user.is_hospital_admin and doc_hosp_id and doc_hosp_id in user.hospital_ids:
+            pass
+        elif user.is_doctor and doc_hosp_id and doc_hosp_id in user.doctor_hospital_ids:
+            pass
+        elif user.is_patient and doc_patient_id == user.user_id:
+            pass
+        else:
+            raise HTTPException(status_code=403, detail="Forbidden: Cannot access this patient document.")
+
+    token = create_signed_token(
+        {
+            "doc_id": doc_id,
+            "storage_key": doc.get("storage_key") or doc.get("storage_path"),
+            "bucket": doc.get("bucket_name") or catalyst_stratus.patient_bucket_name(),
+            "sub": user.user_id,
+        },
+        get_master_key(),
+        expires_in_seconds=300,
+    )
+    return {
+        "success": True,
+        "document_id": doc_id,
+        "expires_in_seconds": 300,
+        "signed_url": f"/api/uploads/document/download?token={token}",
+    }
+
+
+@router.get("/api/uploads/document/download")
+def download_patient_document_signed(token: Optional[str] = None):
+    """Streams a private patient document from Stratus after verifying the short-lived signed token."""
+    from auth_utils import verify_signed_token
+    from config import get_master_key
+
+    if not token or not token.strip():
+        raise HTTPException(status_code=401, detail="Invalid or expired document download link.")
+    payload = verify_signed_token(token.strip(), get_master_key())
+    if not payload or not payload.get("storage_key"):
+        raise HTTPException(status_code=401, detail="Invalid or expired document download link.")
+
+    obj = catalyst_stratus.get_object(
+        payload["storage_key"],
+        bucket=payload.get("bucket") or catalyst_stratus.patient_bucket_name(),
+    )
+    if obj is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    raw_bytes, media_type = obj
+    return Response(
+        content=raw_bytes,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "private, no-store, max-age=0",
+            "X-Content-Type-Options": "nosniff",
+            "X-Robots-Tag": "noindex, nofollow",
+            "X-Storage-Provider": "zoho-catalyst-stratus",
+        },
+    )

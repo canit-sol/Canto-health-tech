@@ -58,6 +58,35 @@ function getActivePortalRole(): 'super_admin' | 'hospital_admin' | 'doctor' | 'o
 export const AppContent: React.FC = () => {
   const { pathname, route, params, navigate } = useRouter();
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isPrivateOrAuth =
+      route === 'login' ||
+      route === 'developer-login' ||
+      route === 'hospital-admin-login' ||
+      route === 'forgot-password' ||
+      route === 'reset-password' ||
+      route === 'hospital-admin-setup' ||
+      route === 'admin-root' ||
+      route === 'admin-hospital' ||
+      route === 'admin-hospital-branch' ||
+      route === 'admin-hospital-doctor' ||
+      route === 'developer-admin' ||
+      route === 'hospital-admin-dashboard' ||
+      route === 'doctor-dashboard';
+    let meta = document.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+    if (isPrivateOrAuth) {
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.name = 'robots';
+        document.head.appendChild(meta);
+      }
+      meta.content = 'noindex, nofollow';
+    } else if (meta) {
+      meta.content = 'index, follow';
+    }
+  }, [route]);
+
   if (route === 'design-system') {
     return <DesignSystemShowcase />;
   }

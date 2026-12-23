@@ -28,9 +28,11 @@ from auth import (
     is_login_rate_limited,
     record_failed_login,
     clear_failed_logins,
+    verify_turnstile_token,
     write_security_audit,
     _is_not_expired,
 )
+from totp_utils import build_otpauth_uri, generate_totp_secret, verify_totp_code
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication & Password Management"])
 
@@ -112,10 +114,17 @@ def _write_auth_audit(
 class LoginRequest(BaseModel):
     email: str = Field(..., description="Registered user email or username")
     password: str = Field(..., min_length=1, description="Account password")
+    totp_code: Optional[str] = Field(None, description="Optional 6-digit TOTP two-factor code")
+    cf_turnstile_token: Optional[str] = Field(None, description="Cloudflare Turnstile token")
 
 
 class ForgotPasswordRequest(BaseModel):
     email: str = Field(..., description="Registered account email or username")
+    cf_turnstile_token: Optional[str] = Field(None, description="Cloudflare Turnstile token")
+
+
+class TOTPVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=8)
 
 
 class SetPasswordRequest(BaseModel):
@@ -150,6 +159,7 @@ def login(req: LoginRequest, request: Request):
     and applies sliding-window IP & account rate limiting.
     """
     client_ip = get_client_ip(request)
+    verify_turnstile_token(req.cf_turnstile_token, remote_ip=client_ip)
     normalized_email = req.email.lower().strip()
 
     if is_login_rate_limited(client_ip) or is_login_rate_limited(normalized_email):
@@ -287,30 +297,6 @@ def login(req: LoginRequest, request: Request):
         except Exception:
             pass
 
-    token = create_user_session(user["id"])
-
-    try:
-        catalyst_store.insert(
-            "login_logs",
-            {
-                "id": f"ll-{secrets.token_hex(6)}",
-                "user_id": user["id"],
-                "ip_address": client_ip,
-                "status": "success",
-            },
-        )
-    except Exception:
-        pass
-    _write_auth_audit(
-        user["id"],
-        "LOGIN_SUCCESS",
-        "user",
-        user["id"],
-        None,
-        {"status": "success"},
-        ip_address=client_ip,
-    )
-
     role_defs = {r["id"]: r.get("description") or "" for r in catalyst_store.list_all("roles")}
     user_role_rows = catalyst_store.select("user_roles", where={"user_id": user["id"]})
     roles = [
@@ -322,6 +308,20 @@ def login(req: LoginRequest, request: Request):
         }
         for ur in user_role_rows
     ]
+
+    # TOTP Two-Factor verification when enabled on the account
+    salt_val = str(user.get("salt") or "")
+    if salt_val.startswith("totp:"):
+        totp_secret = salt_val[5:]
+        if not req.totp_code or not verify_totp_code(totp_secret, req.totp_code):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Two-factor authentication code required or invalid.",
+                headers={"X-TOTP-Required": "true"},
+            )
+
+    is_admin_login = any(r["role_id"] in ("super_admin", "hospital_admin", "branch_admin") for r in roles)
+    token = create_user_session(user["id"], duration_hours=8 if is_admin_login else 24)
 
     return {
         "success": True,
@@ -342,6 +342,7 @@ def login(req: LoginRequest, request: Request):
 def forgot_password(req: ForgotPasswordRequest, request: Request, background_tasks: BackgroundTasks):
     """Generates a single-use password reset token (1h expiry, stored SHA-256 hashed) and sends it via email."""
     client_ip = get_client_ip(request)
+    verify_turnstile_token(req.cf_turnstile_token, remote_ip=client_ip)
     normalized_email = req.email.lower().strip()
     if not check_rate_limit(f"forgot_ip:{client_ip}", max_requests=10, window_seconds=300) or (
         normalized_email and not check_rate_limit(f"forgot_email:{normalized_email}", max_requests=3, window_seconds=300)
@@ -398,6 +399,7 @@ def public_resend_invite(req: ForgotPasswordRequest, request: Request):
     Always returns the same generic message (no user enumeration) and is rate-limited per IP and per email.
     """
     client_ip = get_client_ip(request)
+    verify_turnstile_token(req.cf_turnstile_token, remote_ip=client_ip)
     normalized_email = req.email.lower().strip()
     if not check_rate_limit(f"resend_ip:{client_ip}", max_requests=10, window_seconds=300) or (
         normalized_email and not check_rate_limit(f"resend_email:{normalized_email}", max_requests=3, window_seconds=300)
@@ -791,3 +793,37 @@ def logout_all_sessions(user: UserContext = Depends(get_current_user)):
         {"revoked_all": True},
     )
     return {"success": True, "message": "Signed out from all devices and sessions."}
+
+
+@router.post("/totp/setup")
+def setup_totp_2fa(user: UserContext = Depends(get_current_user)):
+    """Generates a TOTP secret and otpauth:// URI for Super Admin or Hospital Admin 2FA enrollment."""
+    if not (user.is_super_admin or user.is_hospital_admin):
+        raise HTTPException(status_code=403, detail="Two-factor setup is restricted to administrators.")
+    secret = generate_totp_secret()
+    profile = catalyst_store.find_one("users", id=user.user_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="User not found.")
+    catalyst_store.update_by_rowid("users", str(profile["ROWID"]), {"salt": f"totp_pending:{secret}"})
+    return {
+        "success": True,
+        "secret": secret,
+        "otpauth_uri": build_otpauth_uri(secret, user.email),
+    }
+
+
+@router.post("/totp/verify")
+def verify_and_enable_totp_2fa(req: TOTPVerifyRequest, user: UserContext = Depends(get_current_user)):
+    """Verifies a 6-digit TOTP code and activates two-factor authentication on the admin account."""
+    profile = catalyst_store.find_one("users", id=user.user_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="User not found.")
+    salt_val = str(profile.get("salt") or "")
+    if not salt_val.startswith("totp_pending:"):
+        raise HTTPException(status_code=400, detail="No pending two-factor setup found. Start setup first.")
+    secret = salt_val[len("totp_pending:") :]
+    if not verify_totp_code(secret, req.code):
+        raise HTTPException(status_code=400, detail="Invalid verification code. Please try again.")
+    catalyst_store.update_by_rowid("users", str(profile["ROWID"]), {"salt": f"totp:{secret}"})
+    _write_auth_audit(user.user_id, "TOTP_ENABLED", "user", user.user_id, None, {"totp_enabled": True})
+    return {"success": True, "totp_enabled": True}

@@ -115,6 +115,10 @@ async def lifespan(app: FastAPI):
     yield
 
 
+ENABLE_API_DOCS = (
+    os.environ.get("CANTO_ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
+)
+
 app = FastAPI(
     title="CANTO Health Tech — Zoho Catalyst Backend",
     description=(
@@ -122,6 +126,9 @@ app = FastAPI(
         "Catalyst Data Store, Catalyst Stratus, and Catalyst Job Scheduling."
     ),
     version="2.0.0",
+    docs_url=None if (IS_PRODUCTION and not ENABLE_API_DOCS) else "/docs",
+    redoc_url=None if (IS_PRODUCTION and not ENABLE_API_DOCS) else "/redoc",
+    openapi_url=None if (IS_PRODUCTION and not ENABLE_API_DOCS) else "/openapi.json",
     lifespan=lifespan,
 )
 
@@ -157,6 +164,19 @@ _SECURITY_CSP = (
 )
 
 
+_NOINDEX_PREFIXES = (
+    "/admin",
+    "/login",
+    "/set-password",
+    "/reset-password",
+    "/forgot-password",
+    "/developer",
+    "/hospital-admin",
+    "/doctor",
+    "/api/",
+)
+
+
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
     response = await call_next(request)
@@ -166,6 +186,9 @@ async def security_headers_middleware(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("Content-Security-Policy", _SECURITY_CSP)
+    path_lower = request.url.path.lower()
+    if any(path_lower.startswith(p) for p in _NOINDEX_PREFIXES):
+        response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
     # Harden any Set-Cookie header if ever emitted
     set_cookies = response.headers.getlist("set-cookie") if hasattr(response.headers, "getlist") else []
     if set_cookies:

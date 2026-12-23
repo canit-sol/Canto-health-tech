@@ -283,11 +283,44 @@ class UserContext(BaseModel):
         return {r.hospital_id for r in self.roles if r.role_id == "doctor" and r.hospital_id}
 
 
-def create_user_session(user_id: str, duration_days: int = 30) -> str:
+def verify_turnstile_token(token: Optional[str], remote_ip: Optional[str] = None) -> None:
+    """
+    Verifies Cloudflare Turnstile bot-protection token when TURNSTILE_SECRET_KEY is configured.
+    When TURNSTILE_SECRET_KEY is unset (local/test), allows requests cleanly.
+    """
+    secret = os.environ.get("TURNSTILE_SECRET_KEY", "").strip()
+    if not secret:
+        return
+    if not token or not token.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bot verification is required. Please complete the security check.",
+        )
+    try:
+        import requests
+        resp = requests.post(
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+            data={"secret": secret, "response": token.strip(), "remoteip": remote_ip or ""},
+            timeout=5,
+        )
+        ok = resp.status_code == 200 and bool(resp.json().get("success"))
+    except Exception:
+        ok = False
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Bot verification failed. Please try again.",
+        )
+
+
+def create_user_session(user_id: str, duration_days: int = 30, duration_hours: Optional[int] = None) -> str:
     """Creates a new persistent session token in Zoho Catalyst Data Store (`user_sessions`)."""
     token = f"canto_sess_{secrets.token_hex(24)}"
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(days=duration_days)
+    if duration_hours is not None:
+        expires_at = now + timedelta(hours=duration_hours)
+    else:
+        expires_at = now + timedelta(days=duration_days)
     catalyst_store.insert(
         "user_sessions",
         {
@@ -297,7 +330,12 @@ def create_user_session(user_id: str, duration_days: int = 30) -> str:
             "expires_at": expires_at.isoformat(),
         },
     )
+    _SESSION_LAST_ACTIVE[token] = time.time()
     return token
+
+
+_SESSION_LAST_ACTIVE: Dict[str, float] = {}
+ADMIN_IDLE_TIMEOUT_SECONDS = int(os.environ.get("CANTO_ADMIN_IDLE_TIMEOUT_SECONDS", "1800"))
 
 
 def _is_not_expired(expires_at: Optional[str]) -> bool:
@@ -343,6 +381,16 @@ def get_current_user_optional(authorization: Optional[str] = Header(None)) -> Op
         )
         for r in role_rows
     ]
+
+    is_admin_role = any(r.role_id in ("super_admin", "hospital_admin", "branch_admin") for r in roles)
+    if is_admin_role and ADMIN_IDLE_TIMEOUT_SECONDS > 0:
+        now_ts = time.time()
+        last_ts = _SESSION_LAST_ACTIVE.get(token)
+        if last_ts is not None and (now_ts - last_ts) > ADMIN_IDLE_TIMEOUT_SECONDS:
+            catalyst_store.delete_where("user_sessions", {"token": token})
+            _SESSION_LAST_ACTIVE.pop(token, None)
+            return None
+        _SESSION_LAST_ACTIVE[token] = now_ts
 
     return UserContext(
         user_id=user_id,

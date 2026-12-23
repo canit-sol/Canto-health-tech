@@ -1607,6 +1607,8 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
     """
     client_ip = get_client_ip(request)
     check_ip_rate_limit(client_ip)
+    from auth import check_rate_limit, verify_turnstile_token
+    verify_turnstile_token(getattr(req, "cf_turnstile_token", None), remote_ip=client_ip)
 
     now_iso = datetime.now(timezone.utc).isoformat()
 
@@ -1626,6 +1628,12 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
         )
 
     validated = _validate_and_normalize_booking(req, now_iso)
+    phone_key = re.sub(r"\D+", "", validated.get("phone") or req.patient_phone or "")[-10:]
+    if phone_key and not check_rate_limit(f"book_phone:{phone_key}", max_requests=5, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many booking attempts for this phone number. Please wait a few minutes.",
+        )
 
     b = _find_active_branch(h["id"], req.branch_slug)
     if not b:

@@ -232,6 +232,12 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return undefined;
   };
 
+  const isDoctorSessionMode =
+    mode === 'doctor' ||
+    (!adminSession?.token &&
+      typeof window !== 'undefined' &&
+      Boolean(sessionStorage.getItem('canto_doctor_session') || localStorage.getItem('canto_doctor_session')));
+
   // Load complete doctor profile
   const fetchCompleteProfile = async () => {
     setIsLoading(true);
@@ -241,6 +247,77 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       const token = getAuthToken();
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
+      }
+
+      if (isDoctorSessionMode) {
+        const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), { headers });
+        if (!res.ok) {
+          throw await extractApiError(res, `Failed to load doctor profile (HTTP ${res.status})`);
+        }
+        const doc = await res.json();
+        const prof = doc.profile || {};
+        const fullName = `${prof.first_name || ''} ${prof.last_name || ''}`.trim() || prof.email || '';
+        setPersonalName(fullName);
+        setPersonalTitle('Dr.');
+        setPersonalDesignation('Consultant Specialist');
+        setPersonalAvatar(prof.avatar_url || '');
+        setPersonalEmail(prof.email || '');
+        setPersonalPhone(prof.phone || '');
+        setPersonalIsActive(doc.login_active !== false);
+        setQualHeadline(doc.qualification || '');
+        setQualExperience(doc.experience_years ?? 5);
+        setQualRegNumber(doc.medical_license_number || '');
+        setOriginalRegNumber(doc.medical_license_number || '');
+        setBio(doc.bio || '');
+        const specs: any[] = Array.isArray(doc.specialities) ? doc.specialities : [];
+        const primary = specs[0];
+        setPrimarySpecId(primary?.id || null);
+        setPrimarySpecName(primary?.name || '');
+        setLinkedin(doc.linkedin_url || '');
+        setInstagram(doc.instagram_url || '');
+        setInstagramBio(doc.instagram_bio || '');
+        setFacebook(doc.facebook_url || '');
+        setTwitterX(doc.x_url || '');
+        setYoutube(doc.youtube_url || '');
+        setWebsite(doc.website_url || '');
+        setFollowUpDays(doc.follow_up_days ?? 7);
+        setFollowUpFeeAmount(doc.follow_up_fee ?? 0);
+        setIsLoading(false);
+        return;
+      }
+
+      if (isDoctorSessionMode) {
+        const nameParts = personalName.trim().replace(/^Dr\.?\s+/i, '').split(/\s+/).filter(Boolean);
+        const docRes = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            first_name: nameParts[0] || undefined,
+            last_name: nameParts.slice(1).join(' ') || undefined,
+            phone: personalPhone.trim() || undefined,
+            avatar_url: personalAvatar || undefined,
+            qualification: qualHeadline.trim() || undefined,
+            experience_years: Number(qualExperience) || 0,
+            bio: bio.trim() || undefined,
+            medical_license_number: qualRegNumber.trim() || undefined,
+            follow_up_days: Number(followUpDays) || undefined,
+            follow_up_fee: Number(followUpFeeAmount) || undefined,
+            linkedin_url: linkedin.trim() || null,
+            instagram_url: instagram.trim() || null,
+            instagram_bio: instagramBio.trim() || null,
+            facebook_url: facebook.trim() || null,
+            x_url: twitterX.trim() || null,
+            youtube_url: youtube.trim() || null,
+            website_url: website.trim() || null,
+          }),
+        });
+        if (!docRes.ok) {
+          const errJson = await docRes.json().catch(() => ({}));
+          throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);
+        }
+        showToast({ type: 'success', title: 'Profile Saved', message: 'Your clinical profile has been updated.' });
+        setIsSaving(false);
+        return;
       }
 
       const res = await fetch(apiUrl(`/api/catalyst/doctor-editor/${doctorId}`), { headers });
@@ -638,6 +715,40 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           }
         }
       };
+
+      if (isDoctorSessionMode) {
+        const nameParts = personalName.trim().replace(/^Dr\.?\s+/i, '').split(/\s+/).filter(Boolean);
+        const docRes = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({
+            first_name: nameParts[0] || undefined,
+            last_name: nameParts.slice(1).join(' ') || undefined,
+            phone: personalPhone.trim() || undefined,
+            avatar_url: personalAvatar || undefined,
+            qualification: qualHeadline.trim() || undefined,
+            experience_years: Number(qualExperience) || 0,
+            bio: bio.trim() || undefined,
+            medical_license_number: qualRegNumber.trim() || undefined,
+            follow_up_days: Number(followUpDays) || undefined,
+            follow_up_fee: Number(followUpFeeAmount) || undefined,
+            linkedin_url: linkedin.trim() || null,
+            instagram_url: instagram.trim() || null,
+            instagram_bio: instagramBio.trim() || null,
+            facebook_url: facebook.trim() || null,
+            x_url: twitterX.trim() || null,
+            youtube_url: youtube.trim() || null,
+            website_url: website.trim() || null,
+          }),
+        });
+        if (!docRes.ok) {
+          const errJson = await docRes.json().catch(() => ({}));
+          throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);
+        }
+        showToast({ type: 'success', title: 'Profile Saved', message: 'Your clinical profile has been updated.' });
+        setIsSaving(false);
+        return;
+      }
 
       const res = await fetch(apiUrl(`/api/catalyst/doctor-editor/${doctorId}`), {
         method: 'PUT',
