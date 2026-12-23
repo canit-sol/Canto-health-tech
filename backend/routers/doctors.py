@@ -999,8 +999,8 @@ def create_doctor(
         target_branch_ids.insert(0, req.branch_id.strip())
 
     for bid in target_branch_ids:
-        br = catalyst_store.find_one("branches", id=bid, is_active=True)
-        if not br:
+        br = catalyst_store.find_one("branches", id=bid) or catalyst_store.find_one("branches", ROWID=bid)
+        if not br or br.get("is_active") is False:
             raise HTTPException(status_code=404, detail="Branch not found.")
         if br.get("hospital_id") != req.hospital_id:
             raise HTTPException(

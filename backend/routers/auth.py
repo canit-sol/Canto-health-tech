@@ -10,7 +10,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, Tuple
-from fastapi import APIRouter, Depends, HTTPException, status, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Request
 from pydantic import BaseModel, Field
 
 from catalyst_store import catalyst_store
@@ -339,7 +339,7 @@ def login(req: LoginRequest, request: Request):
 
 
 @router.post("/forgot-password")
-def forgot_password(req: ForgotPasswordRequest, request: Request):
+def forgot_password(req: ForgotPasswordRequest, request: Request, background_tasks: BackgroundTasks):
     """Generates a single-use password reset token (1h expiry, stored SHA-256 hashed) and sends it via email."""
     client_ip = get_client_ip(request)
     normalized_email = req.email.lower().strip()
@@ -361,7 +361,8 @@ def forgot_password(req: ForgotPasswordRequest, request: Request):
 
     raw_token, expires_at = create_one_time_token(user["id"], token_type="password_reset", ttl_hours=1)
     action_url = f"{frontend_base_url()}/reset-password?token={raw_token}"
-    email_res = send_email(
+    background_tasks.add_task(
+        send_email,
         user.get("email") or normalized_email,
         "password_reset",
         {
@@ -375,7 +376,7 @@ def forgot_password(req: ForgotPasswordRequest, request: Request):
         "user",
         user["id"],
         None,
-        {"email_status": email_res.get("status")},
+        {"email_status": "queued"},
         ip_address=client_ip,
     )
 

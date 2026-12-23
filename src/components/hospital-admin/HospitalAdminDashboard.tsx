@@ -1154,7 +1154,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           designation: newDocDesignation,
           experience: Number(newDocExp),
           consultation_fee: String(newDocFee).trim() === '' ? null : Number(newDocFee),
-          branch_id: newDocBranchId ? Number(newDocBranchId) : undefined,
+          branch_id: newDocBranchId || undefined,
           practice_days: newDocDays,
           start_time: newDocStartTime,
           end_time: newDocEndTime,
