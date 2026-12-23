@@ -4,6 +4,8 @@ Backed 100% by Zoho Catalyst Data Store (`users`, `user_roles`, `user_sessions`,
 Zero SQLite or local persistence.
 """
 
+import contextvars
+import json
 import os
 import time
 import secrets
@@ -17,6 +19,92 @@ from catalyst_store import catalyst_store
 from common_passwords import COMMON_PASSWORDS
 
 MIN_PASSWORD_LENGTH = 8
+
+_CURRENT_CLIENT_IP: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "canto_current_client_ip",
+    default=None,
+)
+
+_AUDIT_REDACT_KEYS = frozenset(
+    {
+        "password",
+        "new_password",
+        "current_password",
+        "password_hash",
+        "salt",
+        "token",
+        "raw_token",
+        "set_password_token",
+        "reset_token",
+        "action_url",
+        "set_password_link",
+        "reset_url",
+        "secret",
+        "smtp_password",
+    }
+)
+
+
+def set_current_client_ip(ip: Optional[str]):
+    return _CURRENT_CLIENT_IP.set((ip or "").strip()[:45] or None)
+
+
+def reset_current_client_ip(token) -> None:
+    if token is not None:
+        _CURRENT_CLIENT_IP.reset(token)
+
+
+def get_current_client_ip() -> Optional[str]:
+    return _CURRENT_CLIENT_IP.get()
+
+
+def _scrub_audit_dict(payload: Any) -> Any:
+    if isinstance(payload, dict):
+        cleaned: Dict[str, Any] = {}
+        for k, v in payload.items():
+            if str(k).strip().lower() in _AUDIT_REDACT_KEYS:
+                continue
+            cleaned[k] = _scrub_audit_dict(v)
+        return cleaned
+    if isinstance(payload, list):
+        return [_scrub_audit_dict(x) for x in payload]
+    return payload
+
+
+def write_security_audit(
+    actor_user_id: Optional[str],
+    action: str,
+    entity_type: str,
+    entity_id: str,
+    old_values: Optional[Dict[str, Any]] = None,
+    new_values: Optional[Dict[str, Any]] = None,
+    ip_address: Optional[str] = None,
+) -> None:
+    """
+    Writes a secret-free audit log row recording actor, target, IP, and timestamp.
+    """
+    try:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        safe_old = _scrub_audit_dict(old_values) if old_values is not None else None
+        safe_new = _scrub_audit_dict(dict(new_values)) if isinstance(new_values, dict) else {"timestamp": now_iso}
+        if isinstance(safe_new, dict) and "timestamp" not in safe_new:
+            safe_new["timestamp"] = now_iso
+        resolved_ip = (ip_address or get_current_client_ip() or "").strip()[:45] or None
+        catalyst_store.insert(
+            "audit_logs",
+            {
+                "id": f"aud-{secrets.token_hex(6)}",
+                "user_id": actor_user_id,
+                "action": (action or "AUDIT")[:20],
+                "entity_type": (entity_type or "entity")[:50],
+                "entity_id": (str(entity_id) if entity_id else "unknown")[:64],
+                "old_values": json.dumps(safe_old, default=str) if safe_old is not None else None,
+                "new_values": json.dumps(safe_new, default=str) if safe_new is not None else None,
+                "ip_address": resolved_ip,
+            },
+        )
+    except Exception:
+        pass
 
 
 def check_password_rules(password: str, email: Optional[str] = None) -> Optional[str]:
@@ -243,7 +331,7 @@ def get_current_user_optional(authorization: Optional[str] = Header(None)) -> Op
 
     user_id = session_row["user_id"]
     profile = catalyst_store.find_one("users", id=user_id)
-    if not profile:
+    if not profile or profile.get("is_active") is False:
         return None
 
     role_rows = catalyst_store.select("user_roles", where={"user_id": user_id})

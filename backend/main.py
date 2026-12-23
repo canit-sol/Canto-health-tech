@@ -36,6 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from auth import get_client_ip, reset_current_client_ip, set_current_client_ip
 from config import (
     PORT,
     HOST,
@@ -97,9 +98,12 @@ def _background_catalyst_ping() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if not IS_TEST_MODE:
+        from field_crypto import validate_encrypted_column_capacities
         problems = collect_startup_problems()
         STARTUP_PROBLEMS[:] = problems
         _startup_log(f"environment={ENVIRONMENT} production={IS_PRODUCTION} port={PORT}")
+        encrypted_fields = validate_encrypted_column_capacities()
+        _startup_log(f"Field encryption (AES-256-GCM) active for {len(encrypted_fields)} fields: {', '.join(encrypted_fields)}")
         for problem in problems:
             _startup_log(f"CONFIG ERROR: {problem}")
         if problems and IS_PRODUCTION:
@@ -125,6 +129,7 @@ app = FastAPI(
 @app.middleware("http")
 async def appsail_request_context_middleware(request: Request, call_next):
     ctx_token = set_appsail_request_context(dict(request.headers))
+    ip_token = set_current_client_ip(get_client_ip(request))
     if not IS_TEST_MODE:
         try:
             from zcatalyst_sdk._util import parse_headers_from_request
@@ -132,9 +137,53 @@ async def appsail_request_context_middleware(request: Request, call_next):
         except Exception:
             pass
     try:
-        return await call_next(request)
+        response = await call_next(request)
     finally:
+        reset_current_client_ip(ip_token)
         reset_appsail_request_context(ctx_token)
+    return response
+
+
+_SECURITY_CSP = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' https: data: blob:; "
+    "connect-src 'self' https://*.catalystappsail.in https://*.onslate.in https://app.cantohealthtech.com; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", _SECURITY_CSP)
+    # Harden any Set-Cookie header if ever emitted
+    set_cookies = response.headers.getlist("set-cookie") if hasattr(response.headers, "getlist") else []
+    if set_cookies:
+        hardened = []
+        for raw_cookie in set_cookies:
+            lower = raw_cookie.lower()
+            c = raw_cookie
+            if "httponly" not in lower:
+                c += "; HttpOnly"
+            if "samesite" not in lower:
+                c += "; SameSite=Lax"
+            if (IS_PRODUCTION or request.url.scheme == "https") and "secure" not in lower:
+                c += "; Secure"
+            hardened.append(c)
+        del response.headers["set-cookie"]
+        for c in hardened:
+            response.headers.append("set-cookie", c)
+    return response
 
 
 @app.exception_handler(CatalystUnavailableError)

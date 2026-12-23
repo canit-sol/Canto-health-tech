@@ -4,16 +4,20 @@ CANTO Health Tech — Super Admin Hospital Admin Accounts & License Management R
 """
 
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from auth import (
     UserContext,
+    check_rate_limit,
+    get_client_ip,
     get_current_user,
     require_super_admin,
+    write_security_audit,
 )
 from catalyst_store import CatalystDuplicateError, catalyst_store
 from email_service import send_email
@@ -21,9 +25,10 @@ from licensing import (
     check_and_send_license_warnings,
     get_hospital_license_summary,
 )
-from routers.auth import create_one_time_token, frontend_base_url
+from routers.auth import create_one_time_token, frontend_base_url, invalidate_user_tokens
 
 router = APIRouter(prefix="/api/admin/hospitals", tags=["Super Admin Accounts & Licensing"])
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _write_audit(
@@ -33,22 +38,17 @@ def _write_audit(
     entity_id: str,
     old_values: Optional[Dict[str, Any]] = None,
     new_values: Optional[Dict[str, Any]] = None,
+    ip_address: Optional[str] = None,
 ) -> None:
-    try:
-        catalyst_store.insert(
-            "audit_logs",
-            {
-                "id": f"aud-{secrets.token_hex(6)}",
-                "user_id": actor_id,
-                "action": action[:20],
-                "entity_type": entity_type[:50],
-                "entity_id": str(entity_id)[:64],
-                "old_values": json.dumps(old_values, default=str) if old_values is not None else None,
-                "new_values": json.dumps(new_values, default=str) if new_values is not None else None,
-            },
-        )
-    except Exception:
-        pass
+    write_security_audit(
+        actor_user_id=actor_id,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        old_values=old_values,
+        new_values=new_values,
+        ip_address=ip_address,
+    )
 
 
 def _admin_invite_status(user_row: Dict[str, Any]) -> str:
@@ -129,14 +129,16 @@ def create_hospital_admin(
 
     clean_email = req.email.strip().lower()
     clean_name = req.name.strip()
-    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+    if not clean_name:
+        raise HTTPException(status_code=422, detail="Please provide the administrator's full name.")
+    if not _EMAIL_RE.match(clean_email):
         raise HTTPException(status_code=422, detail="Please provide a valid email address.")
 
     existing_user = catalyst_store.find_one("users", email=clean_email)
     if existing_user:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This email cannot be used. An account with this email already exists.",
+            detail="This email is already in use by another account.",
         )
 
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -197,12 +199,14 @@ def create_hospital_admin(
     raw_token, expires_at = create_one_time_token(user_id, token_type="account_invite", ttl_hours=48)
     base = frontend_base_url()
     hosp_slug = hosp.get("slug") or hospital_id
-    send_email(
+    email_res = send_email(
         clean_email,
         "account_invite",
         {
             "name": clean_name,
             "hospital_name": hosp.get("name") or hospital_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
             "role": "Hospital Admin",
             "username": clean_email,
             "dashboard_url": f"{base}/admin/hospital/{hosp_slug}",
@@ -217,11 +221,14 @@ def create_hospital_admin(
         "hospital_admin",
         user_id,
         None,
-        {"hospital_id": hospital_id, "email": clean_email, "name": clean_name},
+        {"hospital_id": hospital_id, "email": clean_email, "name": clean_name, "email_status": email_res.get("status")},
     )
 
     return {
         "success": True,
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
         "admin": {
             "id": user_id,
             "name": clean_name,
@@ -268,10 +275,28 @@ def update_hospital_admin_status(
     )
     if not req.is_active:
         catalyst_store.delete_where("user_sessions", {"user_id": user_id})
+        invalidate_user_tokens(user_id)
+        try:
+            catalyst_store.update_where(
+                "hospital_admins",
+                {"user_id": user_id, "hospital_id": hospital_id},
+                {"status": "inactive"},
+            )
+        except Exception:
+            pass
+    else:
+        try:
+            catalyst_store.update_where(
+                "hospital_admins",
+                {"user_id": user_id, "hospital_id": hospital_id},
+                {"status": "active"},
+            )
+        except Exception:
+            pass
 
     _write_audit(
         super_admin.user_id,
-        "ADMIN_STATUS",
+        "ADMIN_DEACTIVATED" if not req.is_active else "ADMIN_REACTIVATED",
         "hospital_admin",
         user_id,
         {"is_active": old_active},
@@ -284,20 +309,35 @@ def update_hospital_admin_status(
 def resend_hospital_admin_invite(
     hospital_id: str,
     user_id: str,
+    request: Request,
     super_admin: UserContext = Depends(require_super_admin),
 ):
     """Sends a fresh 48-hour single-use account_invite email to the Hospital Admin."""
+    client_ip = get_client_ip(request)
+    if not check_rate_limit(f"admin_resend_ip:{client_ip}", max_requests=20, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invite resend requests. Please wait a few minutes.",
+        )
     hosp = catalyst_store.find_one("hospitals", id=hospital_id) or {}
     u = _resolve_hospital_admin(hospital_id, user_id)
+    target_email = (u.get("email") or "").strip().lower()
+    if target_email and not check_rate_limit(f"resend_email:{target_email}", max_requests=5, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invite resend requests for this email. Please wait a few minutes.",
+        )
     raw_token, expires_at = create_one_time_token(user_id, token_type="account_invite", ttl_hours=48)
     base = frontend_base_url()
     hosp_slug = hosp.get("slug") or hospital_id
-    send_email(
+    email_res = send_email(
         u["email"],
         "account_invite",
         {
             "name": u.get("name") or "Administrator",
             "hospital_name": hosp.get("name") or hospital_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
             "role": "Hospital Admin",
             "username": u.get("username") or u["email"],
             "dashboard_url": f"{base}/admin/hospital/{hosp_slug}",
@@ -311,23 +351,37 @@ def resend_hospital_admin_invite(
         "hospital_admin",
         user_id,
         None,
-        {"hospital_id": hospital_id, "email": u.get("email")},
+        {"hospital_id": hospital_id, "email": u.get("email"), "email_status": email_res.get("status")},
+        ip_address=client_ip,
     )
-    return {"success": True, "message": "Invitation email sent.", "expires_at": expires_at}
+    return {
+        "success": email_res.get("status") != "failed",
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
+        "message": (
+            f"Invite delivery failed: {email_res.get('error')}"
+            if email_res.get("status") == "failed"
+            else "Invitation email sent."
+        ),
+        "expires_at": expires_at,
+    }
 
 
 @router.post("/{hospital_id}/admins/{user_id}/force-reset")
 def force_hospital_admin_reset(
     hospital_id: str,
     user_id: str,
+    request: Request,
     super_admin: UserContext = Depends(require_super_admin),
 ):
-    """Revokes sessions and emails a single-use password reset link to the Hospital Admin."""
+    """Revokes sessions and emails a 1-hour single-use password reset link to the Hospital Admin."""
+    client_ip = get_client_ip(request)
     u = _resolve_hospital_admin(hospital_id, user_id)
     catalyst_store.delete_where("user_sessions", {"user_id": user_id})
-    raw_token, expires_at = create_one_time_token(user_id, token_type="password_reset", ttl_hours=24)
+    raw_token, expires_at = create_one_time_token(user_id, token_type="password_reset", ttl_hours=1)
     base = frontend_base_url()
-    send_email(
+    email_res = send_email(
         u["email"],
         "password_reset",
         {
@@ -341,9 +395,20 @@ def force_hospital_admin_reset(
         "hospital_admin",
         user_id,
         None,
-        {"hospital_id": hospital_id, "email": u.get("email")},
+        {"hospital_id": hospital_id, "email": u.get("email"), "email_status": email_res.get("status")},
+        ip_address=client_ip,
     )
-    return {"success": True, "message": "Password reset email sent.", "expires_at": expires_at}
+    return {
+        "success": email_res.get("status") != "failed",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
+        "message": (
+            f"Reset email failed: {email_res.get('error')}"
+            if email_res.get("status") == "failed"
+            else "Password reset email sent."
+        ),
+        "expires_at": expires_at,
+    }
 
 
 @router.get("/{hospital_id}/license")
@@ -491,6 +556,7 @@ def list_hospital_audit_logs(
                 "actor_id": row.get("user_id") or "",
                 "actor_name": actor_name,
                 "actor_email": actor.get("email") or "",
+                "ip_address": row.get("ip_address") or "",
                 "action": row.get("action") or "",
                 "entity_type": etype,
                 "entity_id": eid,
@@ -533,6 +599,8 @@ def send_hospital_test_email(
     context = {
         "name": "SMTP Verification Test",
         "hospital_name": hosp_name,
+        "hospital_slug": hosp_slug,
+        "public_url": f"{base}/{hosp_slug}",
         "role": "Hospital Admin",
         "username": to_email,
         "dashboard_url": f"{base}/admin/hospital/{hosp_slug}",
@@ -544,7 +612,8 @@ def send_hospital_test_email(
         "valid_until": "N/A",
     }
 
-    ok = send_email(to_email, tpl, context)
+    email_res = send_email(to_email, tpl, context)
+    ok = email_res.get("status") != "failed"
     logs = [
         r
         for r in catalyst_store.list_all("email_log")
@@ -559,10 +628,45 @@ def send_hospital_test_email(
         "hospital",
         hospital_id,
         None,
-        {"to_email": to_email, "template": tpl, "ok": ok},
+        {"to_email": to_email, "template": tpl, "status": email_res.get("status")},
     )
 
     return {
         "success": ok,
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
         "email_log": latest,
     }
+
+
+@router.get("/{hospital_id}/email-logs")
+def list_hospital_email_logs(
+    hospital_id: str,
+    limit: int = 50,
+    user: UserContext = Depends(require_super_admin),
+):
+    """Returns recent email delivery logs for accounts belonging to a hospital (never exposes tokens)."""
+    hosp = catalyst_store.find_one("hospitals", id=hospital_id)
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital not found.")
+
+    ur_rows = catalyst_store.select("user_roles", where={"hospital_id": hospital_id})
+    user_ids = {ur.get("user_id") for ur in ur_rows if ur.get("user_id")}
+    for d in catalyst_store.select("doctors", where={"hospital_id": hospital_id}):
+        if d.get("user_id"):
+            user_ids.add(d["user_id"])
+    users_by_id = {u.get("id"): u for u in catalyst_store.list_all("users") if u.get("id")}
+    recipients = {
+        str(users_by_id[uid].get("email") or "").strip().lower()
+        for uid in user_ids
+        if uid in users_by_id and users_by_id[uid].get("email")
+    }
+
+    rows = [
+        r
+        for r in catalyst_store.list_all("email_log")
+        if str(r.get("recipient") or "").strip().lower() in recipients
+    ]
+    rows.sort(key=lambda r: str(r.get("sent_at") or r.get("CREATEDTIME") or ""), reverse=True)
+    safe_limit = max(1, min(limit, 200))
+    return {"hospital_id": hospital_id, "logs": rows[:safe_limit]}

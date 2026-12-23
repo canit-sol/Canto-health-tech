@@ -54,9 +54,22 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
   onSwitchDoctor,
   onAppointmentsUpdated,
 }) => {
-  const { navigate } = useRouter();
+  const { queryParams, navigate } = useRouter();
   const { showToast } = useToast();
   const [subTab, setSubTab] = useState<'queue' | 'schedule' | 'calendar' | 'profile'>(activeSubTab);
+  const [showWelcomeBanner, setShowWelcomeBanner] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      new URLSearchParams(window.location.search).get('welcome') === '1' ||
+      sessionStorage.getItem('canto_first_login_welcome') === '1'
+    );
+  });
+
+  useEffect(() => {
+    if (queryParams.get('welcome') === '1') {
+      setShowWelcomeBanner(true);
+    }
+  }, [queryParams]);
 
   useEffect(() => {
     setSubTab(activeSubTab);
@@ -423,7 +436,40 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-8 py-8">
-      
+      {showWelcomeBanner && (
+        <div className="mb-6 p-4 sm:p-5 bg-accent-soft border border-accent-border rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-bold text-accent">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>Welcome to CANTO Health Tech, Dr. {doctor.profile?.first_name || 'Clinician'}!</span>
+            </div>
+            <p className="text-xs sm:text-sm text-ink-body">
+              Quick start: complete your <strong>Clinical Profile</strong>, set your consultation <strong>Practice Schedule</strong>, and view upcoming patient bookings in <strong>Today&apos;s Queue</strong>.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSubTab('profile')}
+              className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold whitespace-nowrap"
+            >
+              Complete Profile
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowWelcomeBanner(false);
+                sessionStorage.removeItem('canto_first_login_welcome');
+              }}
+              aria-label="Dismiss welcome guide"
+              className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* PRACTICE SWITCHER (ONLY SHOWN WHEN MULTIPLE DOCTORS EXIST) */}
       {allDoctors.length > 1 && onSwitchDoctor && (
         <div className="mb-6 p-4 rounded-2xl bg-canvas border border-ink-border flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-sm">

@@ -58,8 +58,21 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   branchSlugProp,
   doctorSlugProp,
 }) => {
-  const { navigate, params } = useRouter();
+  const { navigate, params, queryParams } = useRouter();
   const { showToast } = useToast();
+  const [showWelcomeBanner, setShowWelcomeBanner] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      new URLSearchParams(window.location.search).get('welcome') === '1' ||
+      sessionStorage.getItem('canto_first_login_welcome') === '1'
+    );
+  });
+
+  useEffect(() => {
+    if (queryParams.get('welcome') === '1') {
+      setShowWelcomeBanner(true);
+    }
+  }, [queryParams]);
 
   const [session, setSession] = useState<HospitalAdminSession | null>(() => {
     if (typeof window !== 'undefined') {
@@ -125,7 +138,10 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [isForbidden, setIsForbidden] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [copiedLink, setCopiedLink] = useState<string | null>(null);
-  const [superAdminDrawerTab, setSuperAdminDrawerTab] = useState<'admins' | 'license' | 'audit' | null>(null);
+  const [superAdminDrawerTab, setSuperAdminDrawerTab] = useState<'admins' | 'license' | 'audit' | 'email' | null>(null);
+  const [isWhatsAppOutboxOpen, setIsWhatsAppOutboxOpen] = useState(false);
+  const [whatsAppOutboxLogs, setWhatsAppOutboxLogs] = useState<any[]>([]);
+  const [loadingOutbox, setLoadingOutbox] = useState(false);
 
   const handleCopyBookingLink = (path: string, label: string) => {
     const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -444,8 +460,16 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         is_superadmin_access: isSuperAdmin,
       });
 
-      if (mergedHospital?.slug && typeof window !== 'undefined' && window.location.pathname === '/admin') {
-        const search = window.location.search || '';
+      if (
+        mergedHospital?.slug &&
+        typeof window !== 'undefined' &&
+        (window.location.pathname === '/admin' ||
+          (hospitalSlugProp &&
+            hospitalSlugProp !== mergedHospital.slug &&
+            !window.location.pathname.includes('/branch/') &&
+            !window.location.pathname.includes('/doctor/')))
+      ) {
+        const search = window.location.search || '?tab=profile';
         window.history.replaceState({}, '', `/admin/hospital/${encodeURIComponent(mergedHospital.slug)}${search}`);
       }
 
@@ -940,7 +964,15 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         'deactivate-login': 'Doctor login deactivated.',
         'force-reset': 'Password reset email sent.',
       };
-      showToast({ type: 'success', title: 'Login Access Updated', message: labelMap[action] });
+      if (data.email_status === 'failed') {
+        showToast({
+          type: 'error',
+          title: 'Email Delivery Failed',
+          message: data.email_error || 'Doctor updated, but sending the email failed. Check SMTP settings.',
+        });
+      } else {
+        showToast({ type: 'success', title: 'Login Access Updated', message: labelMap[action] });
+      }
       setEditingDoctorProfile((prev: any) =>
         prev
           ? {
@@ -1013,11 +1045,10 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         const cleanName = newDocName.trim().replace(/^Dr\.?\s+/i, '');
         const parts = cleanName.split(/\s+/).filter(Boolean);
         const firstName = parts[0] || 'Doctor';
-        const lastName = parts.slice(1).join(' ') || 'Specialist';
+        const lastName = parts.slice(1).join(' ') || '';
         const targetBranchId = String(newDocBranchId || branches[0]?.ROWID || branches[0]?.id || '');
         const targetSpecId = String(newDocSpecId || specialitiesCatalog[0]?.id || '');
-        const licenseNo =
-          newDocLicense.trim() || `KMC-${Math.floor(10000 + Math.random() * 90000)}`;
+        const licenseNo = newDocLicense.trim() || undefined;
 
         const res = await fetch(apiUrl('/api/doctors'), {
           method: 'POST',
@@ -1029,7 +1060,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             first_name: firstName,
             last_name: lastName,
             email: newDocEmail.trim(),
-            phone: newDocPhone.trim(),
+            phone: newDocPhone.trim() || undefined,
             avatar_url: newDocAvatar || undefined,
             medical_license_number: licenseNo,
             qualification: newDocQual.trim(),
@@ -1083,11 +1114,19 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           }
         }
 
-        showToast({
-          type: 'success',
-          title: 'Doctor Added',
-          message: `${newDocName} successfully added to hospital practice roster.`,
-        });
+        if (createdData?.email_status === 'failed') {
+          showToast({
+            type: 'error',
+            title: 'Doctor Added — Invite Email Failed',
+            message: `${createdData.email_error || 'SMTP send failed'}. Use Resend Invite on the doctor card.`,
+          });
+        } else {
+          showToast({
+            type: 'success',
+            title: 'Doctor Added & Invited',
+            message: `${newDocName} added. Set-password email sent to ${newDocEmail.trim()}.`,
+          });
+        }
 
         setIsAddDoctorOpen(false);
         setNewDocName('');
@@ -2052,6 +2091,32 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
     ? 'Branch Administrator'
     : 'Hospital Administrator';
 
+  const fetchWhatsAppOutbox = async () => {
+    if (!session?.token || !currentHospital?.id) return;
+    setLoadingOutbox(true);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/notifications?hospital_id=${encodeURIComponent(String(currentHospital.id))}`),
+        { headers: { Authorization: `Bearer ${session.token}` } }
+      );
+      if (res.ok) {
+        const data = await res.json().catch(() => []);
+        setWhatsAppOutboxLogs(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      // Non-fatal
+    } finally {
+      setLoadingOutbox(false);
+    }
+  };
+
+  useEffect(() => {
+    const qTab = queryParams.get('tab');
+    if (qTab && ['overview', 'appointments', 'doctors', 'branches', 'departments', 'profile'].includes(qTab)) {
+      setActiveTab(qTab as AdminTab);
+    }
+  }, [queryParams]);
+
   const superAdminInspectionBanner =
     session.is_superadmin_access || dashboardData?.is_superadmin_access ? (
       <div className="bg-status-warningBg border-b border-amber-200 px-4 sm:px-6 py-2 text-xs text-amber-900">
@@ -2089,6 +2154,25 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                 >
                   <FileText className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>Audit Log</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsWhatsAppOutboxOpen(true);
+                    fetchWhatsAppOutbox();
+                  }}
+                  className="px-2.5 py-1 bg-white border border-ink-border hover:bg-canvas text-ink font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>WhatsApp Outbox</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSuperAdminDrawerTab('email')}
+                  className="px-2.5 py-1 bg-white border border-ink-border hover:bg-canvas text-ink font-semibold rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Mail className="w-3.5 h-3.5 text-accent shrink-0" />
+                  <span>Send Test Email</span>
                 </button>
               </>
             )}
@@ -2198,6 +2282,60 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
 
         {dashboardData && (
         <>
+        {showWelcomeBanner && (
+          <div className="mb-6 p-4 sm:p-5 bg-accent-soft border border-accent-border rounded-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-bold text-accent">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>Welcome to {currentHospital?.name || 'your hospital workspace'}!</span>
+              </div>
+              <p className="text-xs sm:text-sm text-ink-body">
+                Get started in 4 steps: <strong>1. Complete Hospital Profile</strong> &rarr; <strong>2. Add Branches</strong> &rarr; <strong>3. Add Specialities</strong> &rarr; <strong>4. Add Doctors</strong> (invites send automatically).
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleTabChange('profile')}
+                className="px-3 py-1.5 rounded-lg bg-white border border-ink-border hover:border-accent text-xs font-semibold text-ink whitespace-nowrap"
+              >
+                1. Hospital Profile
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange('branches')}
+                className="px-3 py-1.5 rounded-lg bg-white border border-ink-border hover:border-accent text-xs font-semibold text-ink whitespace-nowrap"
+              >
+                2. Branches
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange('departments')}
+                className="px-3 py-1.5 rounded-lg bg-white border border-ink-border hover:border-accent text-xs font-semibold text-ink whitespace-nowrap"
+              >
+                3. Specialities
+              </button>
+              <button
+                type="button"
+                onClick={() => handleTabChange('doctors')}
+                className="px-3 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold whitespace-nowrap"
+              >
+                4. Add Doctors
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowWelcomeBanner(false);
+                  sessionStorage.removeItem('canto_first_login_welcome');
+                }}
+                aria-label="Dismiss welcome banner"
+                className="p-1.5 rounded-lg text-ink-muted hover:text-ink hover:bg-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         {/* ============================================================== */}
         {/* SECTION 1: OVERVIEW                                            */}
         {/* ============================================================== */}
@@ -3216,7 +3354,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                           </button>
 
                           <a
-                            href={`/?portal=doctor&doc_id=${doc.ROWID || doc.id}`}
+                            href={currentHospital?.slug && doc.slug ? `/admin/hospital/${currentHospital.slug}/doctor/${doc.slug}` : `/?portal=doctor&doc_id=${doc.ROWID || doc.id}`}
                             target="_blank"
                             rel="noreferrer"
                             className="p-2 bg-white hover:bg-canvas border border-ink-border text-ink-icon hover:text-accent rounded-xl inline-flex items-center justify-center transition-colors shrink-0"
@@ -3225,6 +3363,17 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                             <ExternalLink className="w-4 h-4 shrink-0" />
                           </a>
                         </div>
+                        {doc.invite_status === 'Pending' && !/^\d+$/.test(String(currentHospital?.id || '')) && (
+                          <button
+                            type="button"
+                            disabled={isDocLoginBusy}
+                            onClick={() => handleDoctorLoginAction(String(doc.ROWID || doc.id), 'resend-invite')}
+                            className="w-full py-1.5 px-3 bg-canvas hover:bg-accent-soft border border-ink-border text-xs font-semibold text-accent rounded-xl inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                          >
+                            <Mail className="w-3.5 h-3.5 shrink-0" />
+                            <span>Resend Invite Email</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -4370,13 +4519,12 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                 />
               </div>
               <div>
-                <label className="font-semibold text-ink block mb-1.5">Medical License / Reg. No. *</label>
+                <label className="font-semibold text-ink block mb-1.5">Medical License / Reg. No. <span className="font-normal text-ink-muted">(Optional)</span></label>
                 <input
                   type="text"
-                  required
                   value={newDocLicense}
                   onChange={(e) => setNewDocLicense(e.target.value)}
-                  placeholder="e.g. KMC-54321"
+                  placeholder="e.g. KMC-54321 (auto-generated if empty)"
                   className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                 />
               </div>
@@ -4465,13 +4613,12 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             </div>
 
             <div>
-              <label className="font-semibold text-ink block mb-1.5">Qualifications *</label>
+              <label className="font-semibold text-ink block mb-1.5">Qualifications <span className="font-normal text-ink-muted">(Optional)</span></label>
               <input
                 type="text"
-                required
                 value={newDocQual}
                 onChange={(e) => setNewDocQual(e.target.value)}
-                placeholder="e.g. MBBS, MD (Cardiology), DM, FRCS"
+                placeholder="e.g. MBBS, MD (Cardiology)"
                 className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
               />
             </div>
@@ -5078,6 +5225,66 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         authToken={session?.token}
         onClose={() => setSuperAdminDrawerTab(null)}
       />
+
+      <Drawer
+        isOpen={isWhatsAppOutboxOpen}
+        onClose={() => setIsWhatsAppOutboxOpen(false)}
+        title={`WhatsApp Outbox — ${currentHospital?.name || 'Hospital'}`}
+        subtitle="Patient booking confirmations and reminder dispatch log"
+        size="lg"
+      >
+        <div className="space-y-4 text-sm">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-ink">
+              Queued &amp; Dispatched Messages ({whatsAppOutboxLogs.length})
+            </span>
+            <button
+              type="button"
+              onClick={fetchWhatsAppOutbox}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingOutbox ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
+          {loadingOutbox ? (
+            <p className="text-sm text-ink-muted py-4">Loading WhatsApp outbox...</p>
+          ) : whatsAppOutboxLogs.length === 0 ? (
+            <div className="p-5 bg-canvas border border-ink-divider rounded-xl text-sm text-ink-muted text-center">
+              No WhatsApp notifications logged for this hospital yet.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {whatsAppOutboxLogs.map((n: any, idx: number) => (
+                <div
+                  key={n.id || idx}
+                  className="p-3.5 bg-white border border-ink-divider rounded-xl space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">
+                      {n.recipient_phone || n.patient_name || 'Patient'}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-xs font-semibold ${
+                        n.status === 'sent'
+                          ? 'bg-status-successBg text-status-successInk'
+                          : n.status === 'failed'
+                          ? 'bg-status-dangerBg text-status-dangerInk'
+                          : 'bg-status-warningBg text-status-warningInk'
+                      }`}
+                    >
+                      {n.status || 'queued'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-ink-muted">
+                    {n.template_name || 'appointment_confirmation'} {n.created_at ? `· ${new Date(n.created_at).toLocaleString('en-IN')}` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Drawer>
     </>
   );
 };

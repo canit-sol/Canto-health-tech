@@ -137,9 +137,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     navigate(`/admin/hospital/${encodeURIComponent(slug)}?tab=${mappedTab}`);
   };
 
-  // Switch between hospitals while maintaining current subtab navigation structure
-  const handleSelectHospital = (hospId: string, targetSubTab: typeof hospitalTab = hospitalTab) => {
-    openHospitalWorkspace(hospId, targetSubTab);
+  // Switch between hospitals -> opens the shared HospitalAdminDashboard at /admin/hospital/<slug>?tab=profile
+  const handleSelectHospital = (hospId: string) => {
+    openHospitalWorkspace(hospId, 'overview');
   };
 
   // Return to platform-level Hospital Network view and hide hospital-specific navigation
@@ -169,20 +169,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       url.searchParams.delete('view');
       url.searchParams.set('tab', 'overview');
       window.history.pushState({ scope: 'platform', tab: 'overview' }, '', url.toString());
-    }
-  };
-
-  // Select a hospital workspace subtab
-  const selectHospitalTab = (tab: typeof hospitalTab) => {
-    setHospitalTab(tab);
-    setIsMobileNavOpen(false);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      if (selectedHospitalId) {
-        url.searchParams.set('hospital', selectedHospitalId);
-      }
-      url.searchParams.set('view', tab);
-      window.history.pushState({ scope: 'hospital', hospital: selectedHospitalId, view: tab }, '', url.toString());
     }
   };
 
@@ -1181,7 +1167,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Platform Command Overview
                   </h1>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Unified multi-hospital administration, fleet health &amp; cross-facility infrastructure.
+                    Unified multi-hospital administration, fleet health &amp; multi-branch infrastructure.
                   </p>
                 </div>
 
@@ -1225,7 +1211,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs flex items-center justify-between">
                   <div>
-                    <span className="text-[11px] font-medium text-slate-500 block">Active Facilities</span>
+                    <span className="text-[11px] font-medium text-slate-500 block">Active Branches</span>
                     <div className="text-xl font-bold text-slate-800 mt-0.5">{totalActiveBranches}</div>
                     <span className="text-[10px] text-slate-400">Across regional clinics</span>
                   </div>
@@ -1301,7 +1287,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         : 0;
 
                       return (
-                        <div key={h.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors">
+                        <div
+                          key={h.id}
+                          onClick={() => openHospitalWorkspace(h.id, 'overview')}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0 text-slate-700 font-bold text-xs">
                               {h.logo_url ? (
@@ -1338,7 +1328,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <Button
                               variant="primary"
                               size="sm"
-                              onClick={() => openHospitalWorkspace(h.id, 'overview')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openHospitalWorkspace(h.id, 'overview');
+                              }}
                               className="bg-accent hover:bg-accent-hover text-white text-xs h-7 px-3 font-semibold rounded-md shadow-xs inline-flex items-center gap-2 whitespace-nowrap"
                             >
                               <ArrowRight className="w-3.5 h-3.5 shrink-0" />
@@ -1555,7 +1548,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       return (
                         <div 
                           key={hosp.id} 
-                          className="p-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-white transition-colors first:rounded-t-[22px] last:rounded-b-[22px]"
+                          onClick={() => openHospitalWorkspace(hosp.id, 'overview')}
+                          className="p-4 sm:px-6 sm:py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-white transition-colors first:rounded-t-[22px] last:rounded-b-[22px] cursor-pointer"
                         >
                           {/* Calm Left Summary */}
                           <div className="flex items-center gap-3.5 min-w-0">
@@ -1605,7 +1599,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
 
                           {/* Calm Right Actions */}
-                          <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 action-menu-container relative">
+                          <div
+                            className="flex flex-wrap items-center justify-end gap-2 shrink-0 action-menu-container relative"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <Button
                               variant="secondary"
                               size="sm"
@@ -1633,7 +1630,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <Button
                               variant="primary"
                               size="sm"
-                              onClick={() => handleSelectHospital(hosp.id, 'overview')}
+                              onClick={() => openHospitalWorkspace(hosp.id, 'overview')}
                               className="bg-accent hover:bg-accent-hover text-white text-xs sm:text-sm h-10 px-4 font-semibold rounded-xl shadow-subtle inline-flex items-center gap-2 whitespace-nowrap"
                             >
                               <span>Open Workspace</span>

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from catalyst_store import catalyst_store, CatalystDuplicateError
+from catalyst_store import catalyst_store, CatalystDuplicateError, _normalize_row_from_catalyst
 from auth import get_current_user, require_any_role, get_doctor_affiliated_hospital_ids, UserContext
 
 router = APIRouter(prefix="/api", tags=["Appointments, Slots & EHR"])
@@ -571,7 +571,10 @@ def list_appointments(
                 f"SELECT * FROM appointments WHERE {where_sql} LIMIT 300"
             )
             appts = [
-                (r.get("appointments") if isinstance(r, dict) and "appointments" in r else r)
+                _normalize_row_from_catalyst(
+                    "appointments",
+                    (r.get("appointments") if isinstance(r, dict) and "appointments" in r else r),
+                )
                 for r in raw_zcql
             ]
         except Exception:

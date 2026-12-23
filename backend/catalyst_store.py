@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import requests
 
 from catalyst_schema import CATALYST_TABLE_SCHEMAS, TABLES_TOPOLOGICAL_ORDER
+from field_crypto import decrypt_row_fields, encrypt_row_fields
 from config import (
     CATALYST_ACCOUNTS_URL,
     CATALYST_CLIENT_ID,
@@ -191,7 +192,7 @@ def _normalize_row_from_catalyst(table_name: str, raw: Dict[str, Any]) -> Dict[s
             full = f"{out.get('first_name') or ''} {out.get('last_name') or ''}".strip()
             if full:
                 out["name"] = full
-    return out
+    return decrypt_row_fields(table_name, out)
 
 
 def _prepare_row_for_catalyst(table_name: str, data: Dict[str, Any], is_insert: bool = True) -> Dict[str, Any]:
@@ -432,7 +433,7 @@ def _prepare_row_for_catalyst(table_name: str, data: Dict[str, Any], is_insert: 
             clean[k] = sval[:max_len]
         else:
             clean[k] = str(v)
-    return clean
+    return encrypt_row_fields(table_name, clean, col_defs=col_defs)
 
 
 # ---------------------------------------------------------------------------

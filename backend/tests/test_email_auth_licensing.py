@@ -538,3 +538,163 @@ class TestEmailAuthLicensing(unittest.TestCase):
             self.assertEqual(r_cron.status_code, 401)
         finally:
             cat_api_mod.CANTO_CRON_SECRET = old_secret
+
+    def test_11_onboarding_flow_and_error_cases(self):
+        """Full hospital -> admin invite -> set-password redirect -> minimal doctor onboarding & error handling."""
+        from email_service import _render_template, _smtp_config
+
+        # Verify SMTP_FROM fallback uses noreply@cantohealthtech.com when unset
+        old_from = os.environ.pop("SMTP_FROM", None)
+        old_zfrom = os.environ.pop("CANTO_ZOHO_MAIL_FROM", None)
+        try:
+            self.assertEqual(_smtp_config()["from_addr"], "noreply@cantohealthtech.com")
+        finally:
+            if old_from is not None:
+                os.environ["SMTP_FROM"] = old_from
+            if old_zfrom is not None:
+                os.environ["CANTO_ZOHO_MAIL_FROM"] = old_zfrom
+
+        # account_invite includes public_url + dashboard_url
+        subj, txt, htm = _render_template(
+            "account_invite",
+            {
+                "name": "Priya Nair",
+                "hospital_name": "Test Sunrise Hospital",
+                "public_url": "https://app.cantohealthtech.com/test-sunrise",
+                "role": "Hospital Admin",
+                "username": "priya@sunrise.test",
+                "dashboard_url": "https://app.cantohealthtech.com/admin/hospital/test-sunrise",
+                "action_url": "https://app.cantohealthtech.com/set-password?token=inv_secret",
+            },
+        )
+        self.assertEqual(subj, "Welcome to CANTO Health Tech, Priya Nair")
+        self.assertIn("https://app.cantohealthtech.com/test-sunrise", txt)
+        self.assertIn("https://app.cantohealthtech.com/test-sunrise", htm)
+
+        # Invalid & duplicate emails rejected clearly
+        r_bad_email = self.client.post(
+            "/api/admin/hospitals/hosp-lic-1/admins",
+            headers=self.sa_headers,
+            json={"name": "Bad", "email": "not-an-email"},
+        )
+        self.assertEqual(r_bad_email.status_code, 422)
+
+        # Valid admin invite + simulated SMTP failure logs 'failed' + surfaces error
+        import email_service as es_mod
+        old_send = es_mod.send_email
+
+        class _BoomSMTP:
+            def __init__(self, *a, **kw):
+                pass
+            def deliver(self, *a, **kw):
+                raise RuntimeError("550 Sender domain rejected")
+
+        old_smtp_cls = es_mod.SMTPEmailProvider
+        os.environ["SMTP_HOST"] = "smtp.zeptomail.in"
+        os.environ["SMTP_USER"] = "emailapikey"
+        os.environ["SMTP_PASSWORD"] = "secret-key"
+        es_mod.SMTPEmailProvider = _BoomSMTP
+        try:
+            r_adm_fail = self.client.post(
+                "/api/admin/hospitals/hosp-lic-1/admins",
+                headers=self.sa_headers,
+                json={"name": "Onboard Admin", "email": "onboard.adm@apex.test"},
+            )
+            self.assertEqual(r_adm_fail.status_code, 201, r_adm_fail.text)
+            fail_body = r_adm_fail.json()
+            self.assertFalse(fail_body["invite_sent"])
+            self.assertEqual(fail_body["email_status"], "failed")
+            self.assertIn("550 Sender domain rejected", fail_body["email_error"])
+        finally:
+            es_mod.SMTPEmailProvider = old_smtp_cls
+            os.environ.pop("SMTP_HOST", None)
+            os.environ.pop("SMTP_USER", None)
+            os.environ.pop("SMTP_PASSWORD", None)
+            es_mod.send_email = old_send
+
+        # Hospital email logs endpoint shows failed status
+        r_logs = self.client.get("/api/admin/hospitals/hosp-lic-1/email-logs", headers=self.sa_headers)
+        self.assertEqual(r_logs.status_code, 200)
+        self.assertTrue(
+            any(l["recipient"] == "onboard.adm@apex.test" and l["status"] == "failed" for l in r_logs.json()["logs"])
+        )
+
+        # Duplicate email rejected cleanly with 409
+        r_dup = self.client.post(
+            "/api/admin/hospitals/hosp-lic-1/admins",
+            headers=self.sa_headers,
+            json={"name": "Dup Admin", "email": "onboard.adm@apex.test"},
+        )
+        self.assertEqual(r_dup.status_code, 409)
+        self.assertIn("already in use", r_dup.json()["detail"].lower())
+
+        # Distinct invalid / expired / already-used set-password messages + auto-login redirect
+        r_invalid = self.client.post(
+            "/api/auth/set-password",
+            json={"token": "invite_nonexistent_123", "new_password": "ValidPassword@2026"},
+        )
+        self.assertEqual(r_invalid.status_code, 400)
+        self.assertIn("invalid", r_invalid.json()["detail"].lower())
+
+        adm_id = fail_body["admin"]["id"]
+        raw_exp, _ = create_one_time_token(adm_id, token_type="account_invite", ttl_hours=48)
+        exp_row = catalyst_store.find_one("password_reset_tokens", token=hashlib.sha256(raw_exp.encode()).hexdigest())
+        catalyst_store.update_by_rowid(
+            "password_reset_tokens",
+            str(exp_row["ROWID"]),
+            {"expires_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()},
+        )
+        r_exp = self.client.post(
+            "/api/auth/set-password",
+            json={"token": raw_exp, "new_password": "ValidPassword@2026"},
+        )
+        self.assertEqual(r_exp.status_code, 400)
+        self.assertIn("expired", r_exp.json()["detail"].lower())
+
+        raw_ok, _ = create_one_time_token(adm_id, token_type="account_invite", ttl_hours=48)
+        r_ok = self.client.post(
+            "/api/auth/set-password",
+            json={"token": raw_ok, "new_password": "AdmPassword@2026"},
+        )
+        self.assertEqual(r_ok.status_code, 200, r_ok.text)
+        ok_body = r_ok.json()
+        self.assertTrue(ok_body.get("token"))
+        self.assertTrue(ok_body.get("first_login_welcome"))
+        self.assertEqual(ok_body.get("redirect_path"), "/admin/hospital/apex-care?welcome=1")
+
+        r_used = self.client.post(
+            "/api/auth/set-password",
+            json={"token": raw_ok, "new_password": "AdmPassword2@2026"},
+        )
+        self.assertEqual(r_used.status_code, 400)
+        self.assertIn("already been used", r_used.json()["detail"].lower())
+
+        # Admin uses auto-issued token to add a doctor minimally (name, email, speciality, branch)
+        adm_headers = {"Authorization": f"Bearer {ok_body['token']}"}
+        r_doc = self.client.post(
+            "/api/doctors",
+            headers=adm_headers,
+            json={
+                "first_name": "Meera",
+                "last_name": "Iyer",
+                "email": "meera@apex.test",
+                "hospital_id": "hosp-lic-1",
+                "branch_id": "br-lic-1",
+                "speciality_ids": ["spec-cardio"],
+            },
+        )
+        self.assertEqual(r_doc.status_code, 201, r_doc.text)
+        doc_body = r_doc.json()
+        self.assertEqual(doc_body["doctor"]["invite_status"], "Pending")
+        doc_tok = doc_body["set_password_token"]
+
+        # Doctor sets password -> redirected straight to canonical doctor dashboard with welcome flag
+        r_doc_set = self.client.post(
+            "/api/auth/set-password",
+            json={"token": doc_tok, "new_password": "DocPassword@2026"},
+        )
+        self.assertEqual(r_doc_set.status_code, 200, r_doc_set.text)
+        doc_set_body = r_doc_set.json()
+        self.assertTrue(doc_set_body.get("token"))
+        self.assertTrue(doc_set_body.get("first_login_welcome"))
+        self.assertIn("/admin/hospital/apex-care/doctor/dr-meera-iyer?welcome=1", doc_set_body.get("redirect_path"))

@@ -548,6 +548,7 @@ class TestProductionReadiness(unittest.TestCase):
             r"^/api/catalyst/health$",
             r"^/api/auth/login$",
             r"^/api/auth/forgot-password$",
+            r"^/api/auth/resend-invite$",
             r"^/api/auth/reset-password$",
             r"^/api/auth/set-password$",
             r"^/api/catalyst/developer/login$",
@@ -740,9 +741,18 @@ class TestProductionReadiness(unittest.TestCase):
         self.assertEqual(res_common.status_code, 422)
         self.assertIn("common", res_common.json()["detail"].lower())
 
-        # 3. Create new hospital admin and verify 24h set-password link
+        # 3. Only Super Admin can create hospital admins (Hospital Admin gets 403)
         headers_a = {"Authorization": f"Bearer {self.admin_a_token}"}
-        res_create_admin = self.client.post("/api/hospitals/hosp-a/admins", headers=headers_a, json={
+        res_ha_denied = self.client.post("/api/hospitals/hosp-a/admins", headers=headers_a, json={
+            "email": "dr.onboarding@apollo.test",
+            "first_name": "Onboarding",
+            "last_name": "Clinician",
+            "phone": "+91 92222 33333",
+        })
+        self.assertEqual(res_ha_denied.status_code, 403)
+
+        sa_headers = {"Authorization": f"Bearer {create_user_session('usr-test-sa')}"}
+        res_create_admin = self.client.post("/api/hospitals/hosp-a/admins", headers=sa_headers, json={
             "email": "dr.onboarding@apollo.test",
             "first_name": "Onboarding",
             "last_name": "Clinician",

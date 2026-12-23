@@ -1383,8 +1383,9 @@ def update_hospital(
 
 
 class CreateHospitalAdminRequest(BaseModel):
-    first_name: str
-    last_name: str
+    name: Optional[str] = None
+    first_name: Optional[str] = ""
+    last_name: Optional[str] = ""
     email: str
     phone: Optional[str] = None
 
@@ -1393,23 +1394,27 @@ class CreateHospitalAdminRequest(BaseModel):
 def create_hospital_admin(
     hospital_id: str,
     req: CreateHospitalAdminRequest,
-    user: UserContext = Depends(require_hospital_admin),
+    user: UserContext = Depends(require_super_admin),
 ):
     """
-    Creates a new hospital admin user for the specified hospital.
-    Enforces tenant boundaries: only super_admin or admin of this specific hospital may create.
-    Generates a 24-hour one-time set-password token.
+    Creates a new hospital admin user for the specified hospital, stores a hashed 48h single-use
+    token, and sends the `account_invite` email (no passwords ever emailed).
+    Restricted strictly to Super Admin.
     """
+    from auth import write_security_audit
+    from config import IS_TEST_MODE
+    from email_service import send_email
+    from routers.auth import create_one_time_token, frontend_base_url
+
     if not user.is_super_admin and hospital_id not in user.hospital_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Cannot manage admins for another hospital.",
         )
 
-    now = datetime.now(timezone.utc)
-    now_iso = now.isoformat()
-    expires_at = (now + timedelta(hours=24)).isoformat()
-    norm_email = req.email.lower().strip()
+    norm_email = (req.email or "").lower().strip()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", norm_email):
+        raise HTTPException(status_code=422, detail="Please provide a valid email address.")
 
     h = catalyst_store.find_one("hospitals", id=hospital_id)
     if not h:
@@ -1421,12 +1426,19 @@ def create_hospital_admin(
         None,
     )
     if existing:
-        raise HTTPException(status_code=400, detail="A user with this email already exists.")
+        raise HTTPException(status_code=409, detail="This email is already in use by another account.")
 
+    now_iso = datetime.now(timezone.utc).isoformat()
     user_id = f"usr-{secrets.token_hex(6)}"
-    first_clean = req.first_name.strip()
-    last_clean = req.last_name.strip()
-    full_name = f"{first_clean} {last_clean}".strip() or norm_email
+    full_name = (req.name or "").strip()
+    if full_name:
+        parts = full_name.split(None, 1)
+        first_clean = parts[0]
+        last_clean = parts[1] if len(parts) > 1 else ""
+    else:
+        first_clean = (req.first_name or "").strip()
+        last_clean = (req.last_name or "").strip()
+        full_name = f"{first_clean} {last_clean}".strip() or norm_email
 
     try:
         catalyst_store.insert(
@@ -1436,16 +1448,19 @@ def create_hospital_admin(
                 "role_id": "hospital_admin",
                 "name": full_name,
                 "email": norm_email,
-                "first_name": first_clean,
+                "username": norm_email,
+                "first_name": first_clean or full_name,
                 "last_name": last_clean,
-                "phone": req.phone,
+                "phone": req.phone.strip() if req.phone else None,
+                "password_hash": None,
                 "is_active": True,
+                "failed_login_attempts": 0,
                 "created_at": now_iso,
                 "updated_at": now_iso,
             },
         )
     except CatalystDuplicateError:
-        raise HTTPException(status_code=400, detail="A user with this email already exists.")
+        raise HTTPException(status_code=409, detail="This email is already in use by another account.")
 
     catalyst_store.insert(
         "user_roles",
@@ -1454,34 +1469,55 @@ def create_hospital_admin(
             "user_id": user_id,
             "role_id": "hospital_admin",
             "hospital_id": hospital_id,
+            "composite_key": f"{user_id}_hospital_admin_{hospital_id}_all",
             "granted_at": now_iso,
         },
     )
 
-    set_pwd_token = f"set_{secrets.token_urlsafe(32)}"
-    token_id = f"tok-{secrets.token_hex(6)}"
-    catalyst_store.insert(
-        "password_reset_tokens",
+    raw_token, expires_at = create_one_time_token(user_id, token_type="account_invite", ttl_hours=48)
+    base = frontend_base_url()
+    hosp_slug = h.get("slug") or hospital_id
+    email_res = send_email(
+        norm_email,
+        "account_invite",
         {
-            "id": token_id,
-            "user_id": user_id,
-            "token": set_pwd_token,
-            "token_type": "set_password",
-            "expires_at": expires_at,
-            "created_at": now_iso,
+            "name": full_name,
+            "hospital_name": h.get("name") or hospital_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
+            "role": "Hospital Admin",
+            "username": norm_email,
+            "dashboard_url": f"{base}/admin/hospital/{hosp_slug}",
+            "login_url": f"{base}/login",
+            "action_url": f"{base}/set-password?token={raw_token}",
         },
     )
 
-    return {
+    resp: Dict[str, Any] = {
         "success": True,
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
         "admin": {
             "id": user_id,
-            "first_name": req.first_name,
-            "last_name": req.last_name,
+            "name": full_name,
+            "first_name": first_clean or full_name,
+            "last_name": last_clean,
             "email": norm_email,
             "hospital_id": hospital_id,
+            "invite_status": "Pending",
         },
-        "set_password_token": set_pwd_token,
-        "set_password_link": f"/set-password?token={set_pwd_token}",
         "expires_at": expires_at,
     }
+    write_security_audit(
+        user.user_id,
+        "ADMIN_CREATED",
+        "hospital_admin",
+        user_id,
+        None,
+        {"hospital_id": hospital_id, "email": norm_email, "name": full_name, "email_status": email_res.get("status")},
+    )
+    if IS_TEST_MODE:
+        resp["set_password_token"] = raw_token
+        resp["set_password_link"] = f"/set-password?token={raw_token}"
+    return resp

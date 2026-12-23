@@ -9,8 +9,10 @@ Provides `send_email(to, template, context)` behind an `EmailProvider` interface
 
 import html
 import os
+import re
 import secrets
 import smtplib
+import ssl
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -30,7 +32,7 @@ def _smtp_config() -> Dict[str, str]:
         "from_addr": (
             os.environ.get("SMTP_FROM", "").strip()
             or os.environ.get("CANTO_ZOHO_MAIL_FROM", "").strip()
-            or "noreply@cantohealth.in"
+            or "noreply@cantohealthtech.com"
         ),
     }
 
@@ -97,11 +99,16 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
     frontend_base = os.environ.get("CANTO_FRONTEND_URL", "").strip().rstrip("/")
     login_url = str(context.get("login_url") or (f"{frontend_base}/login" if frontend_base else "/login"))
     dashboard_url = str(context.get("dashboard_url") or login_url)
+    hosp_slug = str(context.get("hospital_slug") or "").strip().strip("/")
+    public_url = str(
+        context.get("public_url")
+        or (f"{frontend_base}/{hosp_slug}" if (frontend_base and hosp_slug) else "")
+    ).strip()
     action_url = str(context.get("action_url") or context.get("set_password_url") or "")
     raw_support_email = (
         str(context.get("support_email") or "").strip()
         or os.environ.get("SUPPORT_EMAIL", "").strip()
-        or "support@cantohealth.in"
+        or "support@cantohealthtech.com"
     )
 
     name = html.escape(raw_name)
@@ -112,15 +119,26 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
 
     if template == "account_invite":
         subject = f"Welcome to CANTO Health Tech, {raw_name}"
+        public_line_txt = f"Hospital Public Link: {public_url}\n" if public_url else ""
         text = (
             f"Hello {raw_name},\n\n"
             f"Your {raw_role} account for {raw_hospital} on CANTO is ready.\n\n"
             f"Dashboard URL: {dashboard_url}\n"
+            f"{public_line_txt}"
             f"Username (Email): {raw_username}\n\n"
             f"Set your password using this single-use link (expires in 48 hours):\n"
             f"{action_url}\n\n"
             "For your security, passwords are never sent by email.\n"
             f"Need help? Contact us at {raw_support_email}.\n"
+        )
+        public_row_html = (
+            f"""
+            <div style="font-size:13px;color:#556274;">Hospital Public Link</div>
+            <div style="font-size:14px;color:#021245;word-break:break-all;margin-bottom:10px;">
+              <a href="{html.escape(public_url)}" style="color:#021245;text-decoration:underline;">{html.escape(public_url)}</a>
+            </div>"""
+            if public_url
+            else ""
         )
         body_html = f"""
           <p style="margin:0 0 14px 0;">Hello {name},</p>
@@ -129,7 +147,7 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
             <div style="font-size:13px;color:#556274;">Dashboard URL</div>
             <div style="font-size:14px;color:#021245;word-break:break-all;margin-bottom:10px;">
               <a href="{html.escape(dashboard_url)}" style="color:#021245;text-decoration:underline;">{html.escape(dashboard_url)}</a>
-            </div>
+            </div>{public_row_html}
             <div style="font-size:13px;color:#556274;">Username (Email)</div>
             <div style="font-size:15px;font-weight:600;color:#0B1220;">{username}</div>
           </div>
@@ -149,17 +167,19 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
         text = (
             f"Hello {context.get('name') or 'there'},\n\n"
             "We received a request to reset your password.\n"
-            "Use this single-use link to choose a new password:\n"
-            f"{action_url}\n"
+            "Use this single-use link (expires in 1 hour) to choose a new password:\n"
+            f"{action_url}\n\n"
+            "For your security, passwords are never sent by email.\n"
         )
         body_html = f"""
           <p style="margin:0 0 14px 0;">Hello {name},</p>
-          <p style="margin:0 0 18px 0;">We received a request to reset the password for your CANTO Health account.</p>
+          <p style="margin:0 0 18px 0;">We received a request to reset the password for your CANTO Health account. This single-use link expires in 1 hour.</p>
           <p style="margin:0 0 20px 0;">
             <a href="{html.escape(action_url)}" style="display:inline-block;background-color:#021245;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;">
               Reset Password
             </a>
           </p>
+          <p style="margin:0 0 8px 0;font-size:13px;color:#556274;">For your security, passwords are never sent by email.</p>
           <p style="margin:0;font-size:13px;color:#556274;">If you did not request this, you can safely ignore this email.</p>
         """
         return subject, text, _branded_html("Password Reset Request", body_html)
@@ -234,6 +254,9 @@ class SMTPEmailProvider(EmailProvider):
         self.from_addr = from_addr
 
     def deliver(self, to: str, subject: str, text_body: str, html_body: str) -> None:
+        if self.port <= 0:
+            raise ValueError("Invalid SMTP_PORT configuration.")
+
         msg = EmailMessage()
         msg["Subject"] = subject
         msg["From"] = self.from_addr
@@ -241,26 +264,51 @@ class SMTPEmailProvider(EmailProvider):
         msg.set_content(text_body)
         msg.add_alternative(html_body, subtype="html")
 
+        tls_context = ssl.create_default_context()
+        if hasattr(ssl, "TLSVersion"):
+            tls_context.minimum_version = ssl.TLSVersion.TLSv1_2
+
         if self.port == 465:
-            with smtplib.SMTP_SSL(self.host, self.port, timeout=15) as server:
+            with smtplib.SMTP_SSL(self.host, self.port, timeout=15, context=tls_context) as server:
+                if not isinstance(getattr(server, "sock", None), ssl.SSLSocket):
+                    raise RuntimeError("SMTP implicit TLS handshake failed; refusing plain-text connection.")
+                server.ehlo()
                 if self.user and self.password:
                     server.login(self.user, self.password)
                 server.send_message(msg)
         else:
             with smtplib.SMTP(self.host, self.port, timeout=15) as server:
                 server.ehlo()
-                server.starttls()
+                if not server.has_extn("starttls"):
+                    raise RuntimeError("SMTP server does not support STARTTLS; refusing plain-text fallback.")
+                code, _ = server.starttls(context=tls_context)
+                if code != 220 or not isinstance(getattr(server, "sock", None), ssl.SSLSocket):
+                    raise RuntimeError("SMTP STARTTLS negotiation failed; refusing plain-text fallback.")
                 server.ehlo()
                 if self.user and self.password:
                     server.login(self.user, self.password)
                 server.send_message(msg)
 
 
+_SECRET_PATTERNS = (
+    (re.compile(r"(?i)(https?://[^\s\"'<>]*/(?:set|reset)-password\?[^\s\"'<>]+)"), "[REDACTED_LINK]"),
+    (re.compile(r"(?i)(/(?:set|reset)-password\?[^\s\"'<>]+)"), "[REDACTED_LINK]"),
+    (re.compile(r"(?i)(token\s*[=:]\s*)[^&\s\"'<>]+"), r"\1[REDACTED]"),
+    (re.compile(r"\b(?:invite|reset)_[A-Za-z0-9_-]{8,}\b"), "[REDACTED_TOKEN]"),
+    (re.compile(r"(?i)(password\s*[=:]\s*)[^\s\"',;]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Zoho-enczapikey\s+)\S+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)(Bearer\s+)\S+"), r"\1[REDACTED]"),
+)
+
+
 def _sanitize_error(err: Exception) -> str:
-    msg = str(err)
-    # Never record secret tokens or passwords in logs
-    if "token=" in msg:
-        msg = msg.split("token=")[0] + "token=[REDACTED]"
+    msg = str(err or "")
+    for env_key in ("SMTP_PASSWORD", "CANTO_MASTER_KEY", "CANTO_CRON_SECRET"):
+        secret_val = os.environ.get(env_key, "").strip()
+        if len(secret_val) >= 4 and secret_val in msg:
+            msg = msg.replace(secret_val, "[REDACTED]")
+    for pat, repl in _SECRET_PATTERNS:
+        msg = pat.sub(repl, msg)
     return msg[:500]
 
 

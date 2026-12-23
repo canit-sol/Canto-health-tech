@@ -16,7 +16,7 @@ import { DSButton } from '../design-system';
 
 export interface HospitalAdminsLicenseDrawerProps {
   isOpen: boolean;
-  initialTab?: 'admins' | 'license' | 'audit';
+  initialTab?: 'admins' | 'license' | 'audit' | 'email';
   hospital: { id: string; name: string; slug?: string } | null;
   authToken?: string;
   onClose: () => void;
@@ -67,7 +67,7 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
   onClose,
 }) => {
   const { showToast } = useToast();
-  const [tab, setTab] = useState<'admins' | 'license' | 'audit'>(initialTab);
+  const [tab, setTab] = useState<'admins' | 'license' | 'audit' | 'email'>(initialTab);
   const [admins, setAdmins] = useState<AdminRow[]>([]);
   const [loadingAdmins, setLoadingAdmins] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
@@ -90,8 +90,16 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
   const [savingLicense, setSavingLicense] = useState(false);
 
   const [testEmail, setTestEmail] = useState('');
-  const [testTemplate, setTestTemplate] = useState('admin_account_created');
+  const [testTemplate, setTestTemplate] = useState('account_invite');
   const [sendingTestEmail, setSendingTestEmail] = useState(false);
+  const [emailLogs, setEmailLogs] = useState<Array<{
+    id?: string;
+    recipient?: string;
+    template?: string;
+    status?: string;
+    error?: string | null;
+    sent_at?: string;
+  }>>([]);
   const [testEmailResult, setTestEmailResult] = useState<{
     success: boolean;
     email_log?: {
@@ -179,13 +187,30 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
     }
   }, [hospital?.id, authToken, showToast]);
 
+  const fetchEmailLogs = useCallback(async () => {
+    if (!hospital?.id || !authToken) return;
+    try {
+      const res = await fetch(
+        apiUrl(`/api/admin/hospitals/${encodeURIComponent(hospital.id)}/email-logs`),
+        { headers: { Authorization: `Bearer ${authToken}` } }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setEmailLogs(Array.isArray(data.logs) ? data.logs : []);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, [hospital?.id, authToken]);
+
   useEffect(() => {
     if (isOpen && hospital?.id) {
       fetchAdmins();
       fetchLicense();
       fetchAuditLogs();
+      fetchEmailLogs();
     }
-  }, [isOpen, hospital?.id, fetchAdmins, fetchLicense, fetchAuditLogs]);
+  }, [isOpen, hospital?.id, fetchAdmins, fetchLicense, fetchAuditLogs, fetchEmailLogs]);
 
   const handleCreateAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -208,15 +233,25 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
         }
       );
       if (!res.ok) throw new Error((await extractApiError(res, 'Failed to create hospital admin.')).message);
-      showToast({
-        type: 'success',
-        title: 'Admin Invited',
-        message: `Invite email queued for ${newEmail.trim()} (expires in 48 hours).`,
-      });
+      const data = await res.json().catch(() => ({}));
+      if (data.email_status === 'failed') {
+        showToast({
+          type: 'error',
+          title: 'Admin Created — Email Failed',
+          message: data.email_error || 'Invite email delivery failed. Check SMTP configuration.',
+        });
+      } else {
+        showToast({
+          type: 'success',
+          title: 'Admin Invited',
+          message: `Invite email queued for ${newEmail.trim()} (expires in 48 hours).`,
+        });
+      }
       setNewName('');
       setNewEmail('');
       setNewPhone('');
       fetchAdmins();
+      fetchEmailLogs();
     } catch (err: any) {
       showToast({ type: 'error', title: 'Create Failed', message: err.message });
     } finally {
@@ -269,12 +304,22 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
         }
       );
       if (!res.ok) throw new Error((await extractApiError(res, 'Action failed.')).message);
-      showToast({
-        type: 'success',
-        title: action === 'resend-invite' ? 'Invite Resent' : 'Password Reset Sent',
-        message: `Email dispatched to ${admin.email}.`,
-      });
+      const data = await res.json().catch(() => ({}));
+      if (data.email_status === 'failed') {
+        showToast({
+          type: 'error',
+          title: 'Email Delivery Failed',
+          message: data.email_error || `Failed to deliver email to ${admin.email}.`,
+        });
+      } else {
+        showToast({
+          type: 'success',
+          title: action === 'resend-invite' ? 'Invite Resent' : 'Password Reset Sent',
+          message: `Email dispatched to ${admin.email}.`,
+        });
+      }
       fetchAdmins();
+      fetchEmailLogs();
     } catch (err: any) {
       showToast({ type: 'error', title: 'Action Failed', message: err.message });
     } finally {
@@ -400,6 +445,18 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
           >
             <History className="w-4 h-4" />
             <span>Audit Log</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('email')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold transition-colors ${
+              tab === 'email'
+                ? 'bg-accent text-white'
+                : 'bg-canvas text-ink-body hover:text-ink border border-ink-border'
+            }`}
+          >
+            <Mail className="w-4 h-4" />
+            <span>Send Test Email</span>
           </button>
         </div>
 
@@ -600,6 +657,177 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
                 </div>
               )}
             </form>
+
+            {emailLogs.length > 0 && (
+              <div className="p-4 bg-white border border-ink-divider rounded-2xl space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-ink">
+                    Recent Email Log ({emailLogs.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={fetchEmailLogs}
+                    className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {emailLogs.slice(0, 10).map((log, i) => (
+                    <div
+                      key={log.id || i}
+                      className="p-2.5 rounded-xl bg-canvas border border-ink-divider text-xs space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink truncate">{log.recipient}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            log.status === 'sent'
+                              ? 'bg-status-successBg text-status-successInk'
+                              : log.status === 'failed'
+                              ? 'bg-status-dangerBg text-status-dangerInk'
+                              : 'bg-status-warningBg text-status-warningInk'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <div className="text-ink-muted">
+                        {log.template} {log.sent_at ? `· ${new Date(log.sent_at).toLocaleString('en-IN')}` : ''}
+                      </div>
+                      {log.error && (
+                        <div className="text-status-dangerInk break-all">
+                          Error: {log.error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {tab === 'email' && (
+          <div className="space-y-5">
+            {/* Super Admin SMTP / DNS Test Email Verification */}
+            <form
+              onSubmit={handleSendTestEmail}
+              className="p-4 bg-canvas border border-ink-divider rounded-2xl space-y-3.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Mail className="w-4 h-4 text-accent" />
+                <span>Send Test Email (SMTP &amp; DNS Check)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Recipient Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={testEmail}
+                    onChange={(e) => setTestEmail(e.target.value)}
+                    placeholder="verify@yourdomain.com"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Template</label>
+                  <select
+                    value={testTemplate}
+                    onChange={(e) => setTestTemplate(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  >
+                    <option value="account_invite">account_invite</option>
+                    <option value="admin_account_created">admin_account_created</option>
+                    <option value="password_reset">password_reset</option>
+                    <option value="license_updated">license_updated</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <DSButton type="submit" variant="primary" size="md" isLoading={sendingTestEmail}>
+                  Send test email
+                </DSButton>
+              </div>
+              {testEmailResult && (
+                <div
+                  className={`p-3 rounded-xl border text-sm space-y-1 ${
+                    testEmailResult.email_log?.status === 'failed'
+                      ? 'bg-status-dangerBg border-status-dangerBorder text-status-dangerInk'
+                      : 'bg-white border-ink-divider text-ink'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    email_log status: {testEmailResult.email_log?.status || (testEmailResult.success ? 'sent' : 'failed')}
+                  </div>
+                  {testEmailResult.email_log?.recipient && (
+                    <div className="text-xs text-ink-muted">
+                      To: {testEmailResult.email_log.recipient} · Template: {testEmailResult.email_log.template}
+                    </div>
+                  )}
+                  {testEmailResult.email_log?.error && (
+                    <div className="text-xs text-status-dangerInk break-all">
+                      Error: {testEmailResult.email_log.error}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            <div className="p-4 bg-white border border-ink-divider rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-ink">
+                  Email Delivery Log ({emailLogs.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchEmailLogs}
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              {emailLogs.length === 0 ? (
+                <p className="text-xs text-ink-muted py-2">
+                  No email deliveries logged for this hospital yet.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {emailLogs.slice(0, 20).map((log, i) => (
+                    <div
+                      key={log.id || i}
+                      className="p-2.5 rounded-xl bg-canvas border border-ink-divider text-xs space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink truncate">{log.recipient}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            log.status === 'sent'
+                              ? 'bg-status-successBg text-status-successInk'
+                              : log.status === 'failed'
+                              ? 'bg-status-dangerBg text-status-dangerInk'
+                              : 'bg-status-warningBg text-status-warningInk'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <div className="text-ink-muted">
+                        {log.template} {log.sent_at ? `· ${new Date(log.sent_at).toLocaleString('en-IN')}` : ''}
+                      </div>
+                      {log.error && (
+                        <div className="text-status-dangerInk break-all">
+                          Error: {log.error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -734,6 +962,128 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
           </div>
         )}
 
+        {tab === 'email' && (
+          <div className="space-y-5">
+            {/* Super Admin SMTP / DNS Test Email Verification */}
+            <form
+              onSubmit={handleSendTestEmail}
+              className="p-4 bg-canvas border border-ink-divider rounded-2xl space-y-3.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Mail className="w-4 h-4 text-accent" />
+                <span>Send Test Email (SMTP &amp; DNS Check)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Recipient Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={testEmail}
+                    onChange={(e) => setTestEmail(e.target.value)}
+                    placeholder="verify@yourdomain.com"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Template</label>
+                  <select
+                    value={testTemplate}
+                    onChange={(e) => setTestTemplate(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  >
+                    <option value="account_invite">account_invite</option>
+                    <option value="admin_account_created">admin_account_created</option>
+                    <option value="password_reset">password_reset</option>
+                    <option value="license_updated">license_updated</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <DSButton type="submit" variant="primary" size="md" isLoading={sendingTestEmail}>
+                  Send test email
+                </DSButton>
+              </div>
+              {testEmailResult && (
+                <div
+                  className={`p-3 rounded-xl border text-sm space-y-1 ${
+                    testEmailResult.email_log?.status === 'failed'
+                      ? 'bg-status-dangerBg border-status-dangerBorder text-status-dangerInk'
+                      : 'bg-white border-ink-divider text-ink'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    email_log status: {testEmailResult.email_log?.status || (testEmailResult.success ? 'sent' : 'failed')}
+                  </div>
+                  {testEmailResult.email_log?.recipient && (
+                    <div className="text-xs text-ink-muted">
+                      To: {testEmailResult.email_log.recipient} · Template: {testEmailResult.email_log.template}
+                    </div>
+                  )}
+                  {testEmailResult.email_log?.error && (
+                    <div className="text-xs text-status-dangerInk break-all">
+                      Error: {testEmailResult.email_log.error}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            <div className="p-4 bg-white border border-ink-divider rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-ink">
+                  Email Delivery Log ({emailLogs.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchEmailLogs}
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              {emailLogs.length === 0 ? (
+                <p className="text-xs text-ink-muted py-2">
+                  No email deliveries logged for this hospital yet.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {emailLogs.slice(0, 20).map((log, i) => (
+                    <div
+                      key={log.id || i}
+                      className="p-2.5 rounded-xl bg-canvas border border-ink-divider text-xs space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink truncate">{log.recipient}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            log.status === 'sent'
+                              ? 'bg-status-successBg text-status-successInk'
+                              : log.status === 'failed'
+                              ? 'bg-status-dangerBg text-status-dangerInk'
+                              : 'bg-status-warningBg text-status-warningInk'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <div className="text-ink-muted">
+                        {log.template} {log.sent_at ? `· ${new Date(log.sent_at).toLocaleString('en-IN')}` : ''}
+                      </div>
+                      {log.error && (
+                        <div className="text-status-dangerInk break-all">
+                          Error: {log.error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {tab === 'audit' && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
@@ -795,6 +1145,128 @@ export const HospitalAdminsLicenseDrawer: React.FC<HospitalAdminsLicenseDrawerPr
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {tab === 'email' && (
+          <div className="space-y-5">
+            {/* Super Admin SMTP / DNS Test Email Verification */}
+            <form
+              onSubmit={handleSendTestEmail}
+              className="p-4 bg-canvas border border-ink-divider rounded-2xl space-y-3.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Mail className="w-4 h-4 text-accent" />
+                <span>Send Test Email (SMTP &amp; DNS Check)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Recipient Email *</label>
+                  <input
+                    type="email"
+                    required
+                    value={testEmail}
+                    onChange={(e) => setTestEmail(e.target.value)}
+                    placeholder="verify@yourdomain.com"
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-ink mb-1">Template</label>
+                  <select
+                    value={testTemplate}
+                    onChange={(e) => setTestTemplate(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-ink-border rounded-lg text-sm text-ink"
+                  >
+                    <option value="account_invite">account_invite</option>
+                    <option value="admin_account_created">admin_account_created</option>
+                    <option value="password_reset">password_reset</option>
+                    <option value="license_updated">license_updated</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <DSButton type="submit" variant="primary" size="md" isLoading={sendingTestEmail}>
+                  Send test email
+                </DSButton>
+              </div>
+              {testEmailResult && (
+                <div
+                  className={`p-3 rounded-xl border text-sm space-y-1 ${
+                    testEmailResult.email_log?.status === 'failed'
+                      ? 'bg-status-dangerBg border-status-dangerBorder text-status-dangerInk'
+                      : 'bg-white border-ink-divider text-ink'
+                  }`}
+                >
+                  <div className="font-semibold">
+                    email_log status: {testEmailResult.email_log?.status || (testEmailResult.success ? 'sent' : 'failed')}
+                  </div>
+                  {testEmailResult.email_log?.recipient && (
+                    <div className="text-xs text-ink-muted">
+                      To: {testEmailResult.email_log.recipient} · Template: {testEmailResult.email_log.template}
+                    </div>
+                  )}
+                  {testEmailResult.email_log?.error && (
+                    <div className="text-xs text-status-dangerInk break-all">
+                      Error: {testEmailResult.email_log.error}
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+
+            <div className="p-4 bg-white border border-ink-divider rounded-2xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-ink">
+                  Email Delivery Log ({emailLogs.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchEmailLogs}
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              {emailLogs.length === 0 ? (
+                <p className="text-xs text-ink-muted py-2">
+                  No email deliveries logged for this hospital yet.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {emailLogs.slice(0, 20).map((log, i) => (
+                    <div
+                      key={log.id || i}
+                      className="p-2.5 rounded-xl bg-canvas border border-ink-divider text-xs space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink truncate">{log.recipient}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-semibold ${
+                            log.status === 'sent'
+                              ? 'bg-status-successBg text-status-successInk'
+                              : log.status === 'failed'
+                              ? 'bg-status-dangerBg text-status-dangerInk'
+                              : 'bg-status-warningBg text-status-warningInk'
+                          }`}
+                        >
+                          {log.status}
+                        </span>
+                      </div>
+                      <div className="text-ink-muted">
+                        {log.template} {log.sent_at ? `· ${new Date(log.sent_at).toLocaleString('en-IN')}` : ''}
+                      </div>
+                      {log.error && (
+                        <div className="text-status-dangerInk break-all">
+                          Error: {log.error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

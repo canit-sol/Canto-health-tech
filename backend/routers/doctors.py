@@ -12,7 +12,7 @@ import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any, Set
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from catalyst_store import catalyst_store, CatalystDuplicateError
@@ -21,6 +21,9 @@ from auth import (
     require_hospital_admin,
     require_any_role,
     get_doctor_affiliated_hospital_ids,
+    check_rate_limit,
+    get_client_ip,
+    write_security_audit,
     UserContext,
 )
 from speciality_sync import (
@@ -38,9 +41,10 @@ from hospital_profile_utils import (
 from config import IS_TEST_MODE
 from email_service import send_email
 from licensing import check_and_send_license_warnings, enforce_doctor_seat_limit
-from routers.auth import create_one_time_token, frontend_base_url
+from routers.auth import create_one_time_token, frontend_base_url, invalidate_user_tokens
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class ProfileData(BaseModel):
@@ -113,21 +117,14 @@ def _write_audit_log(
     old_values: Optional[Dict[str, Any]] = None,
     new_values: Optional[Dict[str, Any]] = None,
 ) -> None:
-    try:
-        catalyst_store.insert(
-            "audit_logs",
-            {
-                "id": f"aud-{secrets.token_hex(6)}",
-                "user_id": user_id,
-                "action": action[:20],
-                "entity_type": entity_type[:50],
-                "entity_id": str(entity_id)[:64],
-                "old_values": json.dumps(old_values, default=str) if old_values is not None else None,
-                "new_values": json.dumps(new_values, default=str) if new_values is not None else None,
-            },
-        )
-    except Exception:
-        pass
+    write_security_audit(
+        actor_user_id=user_id,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        old_values=old_values,
+        new_values=new_values,
+    )
 
 
 def _get_doctor_hospital_ids(doctor_id: str) -> Set[str]:
@@ -920,12 +917,12 @@ def update_doctor_social(
 
 class CreateDoctorRequest(BaseModel):
     first_name: str
-    last_name: str
+    last_name: str = ""
     email: str
     phone: Optional[str] = None
     avatar_url: Optional[str] = None
-    medical_license_number: str
-    qualification: str
+    medical_license_number: Optional[str] = None
+    qualification: Optional[str] = ""
     experience_years: int = 5
     bio: Optional[str] = None
     consultation_fee: Optional[float] = Field(None, ge=0)
@@ -982,6 +979,8 @@ def create_doctor(
     normalized_email = (req.email or "").strip().lower()
     if not normalized_email:
         raise HTTPException(status_code=422, detail="Email address is required.")
+    if not _EMAIL_RE.match(normalized_email):
+        raise HTTPException(status_code=422, detail="Please provide a valid email address.")
 
     full_name = f"{req.first_name.strip()} {req.last_name.strip()}".strip()
     raw_slug = (req.custom_slug or "").strip().lower() or re.sub(r"[^a-z0-9]+", "-", full_name.lower()).strip("-")
@@ -1024,16 +1023,16 @@ def create_doctor(
     # Enforce hospital license seat limit before creating any rows
     enforce_doctor_seat_limit(req.hospital_id, activating_new_doctor=True)
 
-    # Reject duplicate email across entire platform with generic error (prevents enumeration)
+    # Reject duplicate email across entire platform with clear conflict message
     all_users = catalyst_store.list_all("users")
     if any((u.get("email") or "").strip().lower() == normalized_email for u in all_users):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This email cannot be used.",
+            detail="This email is already in use by another account.",
         )
 
-    # Check license uniqueness
-    clean_license = req.medical_license_number.strip()
+    # Check license uniqueness (auto-generate cleanly if omitted during quick onboarding)
+    clean_license = (req.medical_license_number or "").strip() or f"CANTO-{secrets.token_hex(3).upper()}"
     all_doctors = catalyst_store.list_all("doctors")
     if any((d.get("medical_license_number") or "").strip().lower() == clean_license.lower() for d in all_doctors):
         raise HTTPException(
@@ -1088,7 +1087,7 @@ def create_doctor(
                 "hospital_id": req.hospital_id,
                 "speciality_id": primary_spec_id or "unassigned",
                 "medical_license_number": clean_license,
-                "qualification": req.qualification.strip(),
+                "qualification": (req.qualification or "").strip(),
                 "experience": req.experience_years,
                 "experience_years": req.experience_years,
                 "bio": req.bio.strip() if req.bio else None,
@@ -1186,12 +1185,14 @@ def create_doctor(
     raw_token, expires_at = create_one_time_token(doc_id, token_type="account_invite", ttl_hours=48)
     base = frontend_base_url()
     hosp_slug = hosp.get("slug") or req.hospital_id
-    send_email(
+    email_res = send_email(
         normalized_email,
         "account_invite",
         {
             "name": full_name or normalized_email,
             "hospital_name": hosp.get("name") or req.hospital_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
             "role": "Doctor",
             "username": normalized_email,
             "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{final_doc_slug}",
@@ -1214,12 +1215,15 @@ def create_doctor(
             "slug": final_doc_slug,
             "branch_ids": target_branch_ids,
             "speciality_ids": validated_spec_ids,
+            "email_status": email_res.get("status"),
         },
     )
 
     resp: Dict[str, Any] = {
         "success": True,
-        "invite_sent": True,
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
         "doctor": {
             "id": doc_id,
             "name": full_name,
@@ -1228,7 +1232,7 @@ def create_doctor(
             "slug": final_doc_slug,
             "invite_status": "Pending",
             "medical_license_number": clean_license,
-            "qualification": req.qualification.strip(),
+            "qualification": (req.qualification or "").strip(),
             "experience_years": req.experience_years,
             "consultation_fee": req.consultation_fee,
         },
@@ -1286,12 +1290,14 @@ def enable_doctor_login(
     hosp_slug = hosp.get("slug") or hosp_id
     doc_slug = _doc.get("slug") or id
     full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
-    send_email(
+    email_res = send_email(
         clean_email,
         "account_invite",
         {
             "name": full_name,
             "hospital_name": hosp.get("name") or hosp_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
             "role": "Doctor",
             "username": u.get("username") or clean_email,
             "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{doc_slug}",
@@ -1299,32 +1305,53 @@ def enable_doctor_login(
             "action_url": f"{base}/set-password?token={raw_token}",
         },
     )
-    _write_audit_log(user.user_id, "DOCTOR_ENABLE_LOGIN", "doctor", id, None, {"email": clean_email})
-    return {"success": True, "invite_sent": True, "invite_status": "Pending", "expires_at": expires_at}
+    _write_audit_log(user.user_id, "DOCTOR_ENABLE_LOGIN", "doctor", id, None, {"email": clean_email, "email_status": email_res.get("status")})
+    return {
+        "success": email_res.get("status") != "failed",
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
+        "invite_status": "Pending",
+        "expires_at": expires_at,
+    }
 
 
 @router.post("/{id}/resend-invite")
 def resend_doctor_invite(
     id: str,
+    request: Request,
     user: UserContext = Depends(require_hospital_admin),
 ):
     """Resends a 48h single-use account_invite email to the doctor."""
+    client_ip = get_client_ip(request)
+    if not check_rate_limit(f"doc_resend_ip:{client_ip}", max_requests=20, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invite resend requests. Please wait a few minutes.",
+        )
     _doc, u, hosp_id = _authorize_doctor_admin(id, user)
     clean_email = (u.get("email") or "").strip().lower()
     if not clean_email:
         raise HTTPException(status_code=422, detail="Doctor has no email address configured.")
+    if not check_rate_limit(f"resend_email:{clean_email}", max_requests=5, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invite resend requests for this email. Please wait a few minutes.",
+        )
     hosp = catalyst_store.find_one("hospitals", id=hosp_id) or {}
     raw_token, expires_at = create_one_time_token(id, token_type="account_invite", ttl_hours=48)
     base = frontend_base_url()
     hosp_slug = hosp.get("slug") or hosp_id
     doc_slug = _doc.get("slug") or id
     full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
-    send_email(
+    email_res = send_email(
         clean_email,
         "account_invite",
         {
             "name": full_name,
             "hospital_name": hosp.get("name") or hosp_id,
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}",
             "role": "Doctor",
             "username": u.get("username") or clean_email,
             "dashboard_url": f"{base}/admin/hospital/{hosp_slug}/doctor/{doc_slug}",
@@ -1332,8 +1359,19 @@ def resend_doctor_invite(
             "action_url": f"{base}/set-password?token={raw_token}",
         },
     )
-    _write_audit_log(user.user_id, "DOCTOR_RESEND_INVITE", "doctor", id, None, {"email": clean_email})
-    return {"success": True, "message": "Invitation email sent.", "expires_at": expires_at}
+    _write_audit_log(user.user_id, "DOCTOR_RESEND_INVITE", "doctor", id, None, {"email": clean_email, "email_status": email_res.get("status")})
+    return {
+        "success": email_res.get("status") != "failed",
+        "invite_sent": email_res.get("status") == "sent",
+        "email_status": email_res.get("status"),
+        "email_error": email_res.get("error"),
+        "message": (
+            f"Invite delivery failed: {email_res.get('error')}"
+            if email_res.get("status") == "failed"
+            else "Invitation email sent."
+        ),
+        "expires_at": expires_at,
+    }
 
 
 @router.post("/{id}/deactivate-login")
@@ -1341,7 +1379,7 @@ def deactivate_doctor_login(
     id: str,
     user: UserContext = Depends(require_hospital_admin),
 ):
-    """Deactivates a doctor's login and revokes active sessions."""
+    """Deactivates a doctor's login, revokes active sessions, and invalidates unused invite/reset tokens."""
     _doc, u, _hosp_id = _authorize_doctor_admin(id, user)
     now_iso = datetime.now(timezone.utc).isoformat()
     catalyst_store.update_by_rowid(
@@ -1350,6 +1388,7 @@ def deactivate_doctor_login(
         {"is_active": False, "updated_at": now_iso},
     )
     catalyst_store.delete_where("user_sessions", {"user_id": id})
+    invalidate_user_tokens(id)
     _write_audit_log(user.user_id, "DOCTOR_DEACTIVATE", "doctor", id, {"is_active": True}, {"is_active": False})
     return {"success": True, "invite_status": "Deactivated", "login_active": False}
 
@@ -1359,13 +1398,13 @@ def force_doctor_password_reset(
     id: str,
     user: UserContext = Depends(require_hospital_admin),
 ):
-    """Revokes doctor sessions and emails a single-use password reset link."""
+    """Revokes doctor sessions and emails a 1-hour single-use password reset link."""
     _doc, u, _hosp_id = _authorize_doctor_admin(id, user)
     clean_email = (u.get("email") or "").strip().lower()
     if not clean_email:
         raise HTTPException(status_code=422, detail="Doctor has no email address configured.")
     catalyst_store.delete_where("user_sessions", {"user_id": id})
-    raw_token, expires_at = create_one_time_token(id, token_type="password_reset", ttl_hours=24)
+    raw_token, expires_at = create_one_time_token(id, token_type="password_reset", ttl_hours=1)
     base = frontend_base_url()
     full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or clean_email
     send_email(

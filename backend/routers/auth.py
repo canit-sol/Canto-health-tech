@@ -24,9 +24,11 @@ from auth import (
     verify_password,
     validate_password_strength,
     get_client_ip,
+    check_rate_limit,
     is_login_rate_limited,
     record_failed_login,
     clear_failed_logins,
+    write_security_audit,
     _is_not_expired,
 )
 
@@ -46,11 +48,28 @@ def frontend_base_url() -> str:
     return os.environ.get("CANTO_FRONTEND_URL", "").strip().rstrip("/") or "http://localhost:5173"
 
 
-def create_one_time_token(user_id: str, token_type: str = "account_invite", ttl_hours: int = 48) -> Tuple[str, str]:
+def invalidate_user_tokens(user_id: str) -> int:
+    """Marks every unused one-time invite/reset token for `user_id` as used so older tokens cannot be redeemed."""
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rows = catalyst_store.select("password_reset_tokens", where={"user_id": user_id})
+    invalidated = 0
+    for row in rows:
+        if not row.get("used_at") and row.get("ROWID"):
+            catalyst_store.update_by_rowid(
+                "password_reset_tokens",
+                str(row["ROWID"]),
+                {"used_at": now_iso},
+            )
+            invalidated += 1
+    return invalidated
+
+
+def create_one_time_token(user_id: str, token_type: str = "account_invite", ttl_hours: float = 48) -> Tuple[str, str]:
     """
-    Creates a single-use token, stores ONLY its SHA-256 hash in `password_reset_tokens`,
-    and returns `(raw_token, expires_at_iso)`.
+    Invalidates any older unused tokens for `user_id`, creates a fresh 32+ byte single-use token,
+    stores ONLY its SHA-256 hash in `password_reset_tokens`, and returns `(raw_token, expires_at_iso)`.
     """
+    invalidate_user_tokens(user_id)
     prefix = "invite_" if token_type == "account_invite" else "reset_"
     raw_token = f"{prefix}{secrets.token_urlsafe(32)}"
     token_hash = hash_one_time_token(raw_token)
@@ -77,22 +96,17 @@ def _write_auth_audit(
     entity_id: str,
     old_values: Optional[Dict[str, Any]] = None,
     new_values: Optional[Dict[str, Any]] = None,
+    ip_address: Optional[str] = None,
 ) -> None:
-    try:
-        catalyst_store.insert(
-            "audit_logs",
-            {
-                "id": f"aud-{secrets.token_hex(6)}",
-                "user_id": actor_user_id,
-                "action": action[:20],
-                "entity_type": entity_type[:50],
-                "entity_id": str(entity_id)[:64],
-                "old_values": json.dumps(old_values, default=str) if old_values is not None else None,
-                "new_values": json.dumps(new_values, default=str) if new_values is not None else None,
-            },
-        )
-    except Exception:
-        pass
+    write_security_audit(
+        actor_user_id=actor_user_id,
+        action=action,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        old_values=old_values,
+        new_values=new_values,
+        ip_address=ip_address,
+    )
 
 
 class LoginRequest(BaseModel):
@@ -149,12 +163,30 @@ def login(req: LoginRequest, request: Request):
     if not user:
         record_failed_login(client_ip)
         record_failed_login(normalized_email)
+        _write_auth_audit(
+            None,
+            "LOGIN_FAILED",
+            "user",
+            normalized_email[:64] or "unknown",
+            None,
+            {"reason": "unknown_account", "identifier": normalized_email},
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
 
     if user.get("is_active") is False:
+        _write_auth_audit(
+            user["id"],
+            "LOGIN_BLOCKED",
+            "user",
+            user["id"],
+            None,
+            {"reason": "account_deactivated"},
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Account is deactivated. Contact your administrator.",
@@ -162,6 +194,15 @@ def login(req: LoginRequest, request: Request):
 
     locked_until_raw = user.get("locked_until")
     if locked_until_raw and str(locked_until_raw).strip() and _is_not_expired(str(locked_until_raw)):
+        _write_auth_audit(
+            user["id"],
+            "LOGIN_LOCKED",
+            "user",
+            user["id"],
+            None,
+            {"reason": "account_locked"},
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Account locked for 15 minutes due to 5 failed login attempts. Please try again later.",
@@ -171,6 +212,15 @@ def login(req: LoginRequest, request: Request):
     if not pwd_hash or not str(pwd_hash).strip():
         record_failed_login(client_ip)
         record_failed_login(normalized_email)
+        _write_auth_audit(
+            user["id"],
+            "LOGIN_FAILED",
+            "user",
+            user["id"],
+            None,
+            {"reason": "password_not_set"},
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -203,6 +253,18 @@ def login(req: LoginRequest, request: Request):
             )
         except Exception:
             pass
+        _write_auth_audit(
+            user["id"],
+            "LOGIN_LOCKOUT" if failed_count >= LOCKOUT_THRESHOLD else "LOGIN_FAILED",
+            "user",
+            user["id"],
+            None,
+            {
+                "failed_attempts": failed_count,
+                "locked": failed_count >= LOCKOUT_THRESHOLD,
+            },
+            ip_address=client_ip,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -239,6 +301,15 @@ def login(req: LoginRequest, request: Request):
         )
     except Exception:
         pass
+    _write_auth_audit(
+        user["id"],
+        "LOGIN_SUCCESS",
+        "user",
+        user["id"],
+        None,
+        {"status": "success"},
+        ip_address=client_ip,
+    )
 
     role_defs = {r["id"]: r.get("description") or "" for r in catalyst_store.list_all("roles")}
     user_role_rows = catalyst_store.select("user_roles", where={"user_id": user["id"]})
@@ -268,19 +339,29 @@ def login(req: LoginRequest, request: Request):
 
 
 @router.post("/forgot-password")
-def forgot_password(req: ForgotPasswordRequest):
-    """Generates a single-use password reset token (stored hashed) and sends it via email."""
+def forgot_password(req: ForgotPasswordRequest, request: Request):
+    """Generates a single-use password reset token (1h expiry, stored SHA-256 hashed) and sends it via email."""
+    client_ip = get_client_ip(request)
     normalized_email = req.email.lower().strip()
+    if not check_rate_limit(f"forgot_ip:{client_ip}", max_requests=10, window_seconds=300) or (
+        normalized_email and not check_rate_limit(f"forgot_email:{normalized_email}", max_requests=3, window_seconds=300)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password reset requests. Please wait a few minutes before trying again.",
+        )
+
+    generic_message = "If an account exists with this email address, a password reset link has been sent."
     user = _find_user_by_email_or_username(normalized_email)
-    if not user:
+    if not user or user.get("is_active") is False:
         return {
             "success": True,
-            "message": "If an account exists with this email address, a password reset link has been sent.",
+            "message": generic_message,
         }
 
-    raw_token, expires_at = create_one_time_token(user["id"], token_type="password_reset", ttl_hours=24)
+    raw_token, expires_at = create_one_time_token(user["id"], token_type="password_reset", ttl_hours=1)
     action_url = f"{frontend_base_url()}/reset-password?token={raw_token}"
-    send_email(
+    email_res = send_email(
         user.get("email") or normalized_email,
         "password_reset",
         {
@@ -288,10 +369,19 @@ def forgot_password(req: ForgotPasswordRequest):
             "action_url": action_url,
         },
     )
+    _write_auth_audit(
+        user["id"],
+        "PASSWORD_RESET_REQ",
+        "user",
+        user["id"],
+        None,
+        {"email_status": email_res.get("status")},
+        ip_address=client_ip,
+    )
 
     resp: Dict[str, Any] = {
         "success": True,
-        "message": "If an account exists with this email address, a password reset link has been sent.",
+        "message": generic_message,
     }
     if IS_TEST_MODE:
         resp["reset_token"] = raw_token
@@ -300,21 +390,121 @@ def forgot_password(req: ForgotPasswordRequest):
     return resp
 
 
+@router.post("/resend-invite")
+def public_resend_invite(req: ForgotPasswordRequest, request: Request):
+    """
+    Re-sends an invitation link for a pending (no-password) active account.
+    Always returns the same generic message (no user enumeration) and is rate-limited per IP and per email.
+    """
+    client_ip = get_client_ip(request)
+    normalized_email = req.email.lower().strip()
+    if not check_rate_limit(f"resend_ip:{client_ip}", max_requests=10, window_seconds=300) or (
+        normalized_email and not check_rate_limit(f"resend_email:{normalized_email}", max_requests=3, window_seconds=300)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many invite resend requests. Please wait a few minutes before trying again.",
+        )
+
+    generic_message = "If an eligible pending account exists for this email address, a fresh link has been sent."
+    user = _find_user_by_email_or_username(normalized_email)
+    if not user or user.get("is_active") is False:
+        return {"success": True, "message": generic_message}
+
+    has_pwd = bool(user.get("password_hash") and str(user.get("password_hash")).strip())
+    if has_pwd:
+        raw_token, _ = create_one_time_token(user["id"], token_type="password_reset", ttl_hours=1)
+        email_res = send_email(
+            user.get("email") or normalized_email,
+            "password_reset",
+            {
+                "name": user.get("name") or user.get("first_name") or "there",
+                "action_url": f"{frontend_base_url()}/reset-password?token={raw_token}",
+            },
+        )
+        _write_auth_audit(
+            user["id"],
+            "PASSWORD_RESET_REQ",
+            "user",
+            user["id"],
+            None,
+            {"email_status": email_res.get("status")},
+            ip_address=client_ip,
+        )
+        return {"success": True, "message": generic_message}
+
+    user_roles = catalyst_store.select("user_roles", where={"user_id": user["id"]})
+    primary_role = user_roles[0] if user_roles else {}
+    hosp_id = primary_role.get("hospital_id")
+    hosp = catalyst_store.find_one("hospitals", id=hosp_id) if hosp_id else {}
+    hosp = hosp or {}
+    base = frontend_base_url()
+    hosp_slug = hosp.get("slug") or hosp_id or ""
+    role_id = primary_role.get("role_id") or user.get("role_id") or ""
+    if role_id == "doctor":
+        hds = catalyst_store.find_one("hospital_doctor_slugs", doctor_id=user["id"], hospital_id=hosp_id) if hosp_id else None
+        doc_slug = (hds or {}).get("slug") or user["id"]
+        role_label = "Doctor"
+        dash_url = f"{base}/admin/hospital/{hosp_slug}/doctor/{doc_slug}" if hosp_slug else f"{base}/admin"
+    elif role_id == "hospital_admin":
+        role_label = "Hospital Admin"
+        dash_url = f"{base}/admin/hospital/{hosp_slug}" if hosp_slug else f"{base}/admin"
+    else:
+        role_label = "Account"
+        dash_url = f"{base}/admin"
+
+    raw_token, _ = create_one_time_token(user["id"], token_type="account_invite", ttl_hours=48)
+    email_res = send_email(
+        user.get("email") or normalized_email,
+        "account_invite",
+        {
+            "name": user.get("name") or user.get("first_name") or "there",
+            "hospital_name": hosp.get("name") or "CANTO Health",
+            "hospital_slug": hosp_slug,
+            "public_url": f"{base}/{hosp_slug}" if hosp_slug else "",
+            "role": role_label,
+            "username": user.get("username") or user.get("email") or normalized_email,
+            "dashboard_url": dash_url,
+            "login_url": f"{base}/login",
+            "action_url": f"{base}/set-password?token={raw_token}",
+        },
+    )
+    _write_auth_audit(
+        user["id"],
+        "INVITE_RESENT",
+        "user",
+        user["id"],
+        None,
+        {"email_status": email_res.get("status")},
+        ip_address=client_ip,
+    )
+    return {"success": True, "message": generic_message}
+
+
 @router.post("/set-password")
 @router.post("/reset-password")
-def set_or_reset_password(req: SetPasswordRequest):
+def set_or_reset_password(req: SetPasswordRequest, request: Request):
     """Sets or resets user password using a single-use token (stored SHA-256 hashed)."""
     validate_password_strength(req.new_password)
     now_iso = datetime.now(timezone.utc).isoformat()
+    client_ip = get_client_ip(request)
 
     token_hash = hash_one_time_token(req.token)
     token_row = catalyst_store.find_one("password_reset_tokens", token=token_hash)
     if not token_row:
-        token_row = catalyst_store.find_one("password_reset_tokens", token=req.token)
-    if not token_row or token_row.get("used_at") or not _is_not_expired(token_row.get("expires_at")):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid, expired, or previously used password setup token.",
+            detail="Invalid password setup link. Please check your link or request a new one.",
+        )
+    if token_row.get("used_at"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This link has already been used. Please sign in or request a new link.",
+        )
+    if not _is_not_expired(token_row.get("expires_at")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This link has expired. Request a new password setup link below.",
         )
 
     user_id = token_row["user_id"]
@@ -332,6 +522,7 @@ def set_or_reset_password(req: SetPasswordRequest):
                 "password_hash": hashed,
                 "failed_login_attempts": 0,
                 "locked_until": None,
+                "last_login_at": now_iso,
                 "updated_at": now_iso,
             },
         )
@@ -341,13 +532,89 @@ def set_or_reset_password(req: SetPasswordRequest):
         str(token_row["ROWID"]),
         {"used_at": now_iso},
     )
+    invalidate_user_tokens(user_id)
 
     catalyst_store.delete_where("user_sessions", {"user_id": user_id})
-    _write_auth_audit(user_id, "PASSWORD_SET", "user", user_id, None, {"password_reset": True})
+    _write_auth_audit(
+        user_id,
+        "PASSWORD_RESET" if token_row.get("token_type") == "password_reset" else "PASSWORD_SET",
+        "user",
+        user_id,
+        None,
+        {"token_type": token_row.get("token_type") or "account_invite"},
+        ip_address=client_ip,
+    )
+
+    # Issue a fresh authenticated session & resolve the user's dashboard path
+    auth_token: Optional[str] = None
+    roles_payload = []
+    hospital_info: Optional[Dict[str, Any]] = None
+    redirect_path = "/login"
+    user_payload: Optional[Dict[str, Any]] = None
+
+    if profile_row and profile_row.get("is_active", True) is not False:
+        auth_token = create_user_session(user_id)
+        role_defs = {r["id"]: r.get("description") or "" for r in catalyst_store.list_all("roles")}
+        user_role_rows = catalyst_store.select("user_roles", where={"user_id": user_id})
+        for ur in user_role_rows:
+            hid = ur.get("hospital_id")
+            h_row = catalyst_store.find_one("hospitals", id=hid) if hid else None
+            h_slug = (h_row or {}).get("slug") or hid or ""
+            d_slug = ""
+            if ur.get("role_id") == "doctor" and hid:
+                hds = catalyst_store.find_one("hospital_doctor_slugs", doctor_id=user_id, hospital_id=hid)
+                d_slug = (hds or {}).get("slug") or ""
+            roles_payload.append(
+                {
+                    "role_id": ur["role_id"],
+                    "description": role_defs.get(ur["role_id"], ""),
+                    "hospital_id": hid,
+                    "hospital_slug": h_slug or None,
+                    "doctor_slug": d_slug or None,
+                    "branch_id": ur.get("branch_id"),
+                }
+            )
+            if not hospital_info and h_row:
+                hospital_info = {
+                    "id": h_row.get("id"),
+                    "name": h_row.get("name"),
+                    "slug": h_row.get("slug"),
+                }
+
+        role_ids = [r["role_id"] for r in roles_payload]
+        if "super_admin" in role_ids:
+            redirect_path = "/admin?welcome=1"
+        elif "hospital_admin" in role_ids:
+            ha_role = next((r for r in roles_payload if r["role_id"] == "hospital_admin"), None)
+            slug = (ha_role or {}).get("hospital_slug") or ""
+            redirect_path = f"/admin/hospital/{slug}?welcome=1" if slug else "/admin?welcome=1"
+        elif "doctor" in role_ids:
+            doc_role = next((r for r in roles_payload if r["role_id"] == "doctor"), None)
+            h_slug = (doc_role or {}).get("hospital_slug") or ""
+            d_slug = (doc_role or {}).get("doctor_slug") or ""
+            if h_slug and d_slug:
+                redirect_path = f"/admin/hospital/{h_slug}/doctor/{d_slug}?welcome=1"
+            else:
+                redirect_path = "/admin?welcome=1"
+
+        user_payload = {
+            "id": profile_row["id"],
+            "email": profile_row.get("email"),
+            "username": profile_row.get("username"),
+            "first_name": profile_row.get("first_name"),
+            "last_name": profile_row.get("last_name"),
+            "name": profile_row.get("name"),
+            "roles": roles_payload,
+        }
 
     return {
         "success": True,
-        "message": "Password successfully configured. You may now log in with your credentials.",
+        "message": "Password configured. Redirecting to your workspace...",
+        "token": auth_token,
+        "user": user_payload,
+        "hospital": hospital_info,
+        "redirect_path": redirect_path,
+        "first_login_welcome": token_row.get("token_type") in ("account_invite", "set_password"),
     }
 
 
@@ -475,9 +742,12 @@ def update_account_security(
     if updates:
         updates["updated_at"] = now_iso
         refreshed = catalyst_store.update_by_rowid("users", str(profile["ROWID"]), updates) or profile
+        if password_changed:
+            invalidate_user_tokens(user.user_id)
+            catalyst_store.delete_where("user_sessions", {"user_id": user.user_id})
         _write_auth_audit(
             user.user_id,
-            "ACCOUNT_UPDATED",
+            "PASSWORD_CHANGED" if password_changed else "ACCOUNT_UPDATED",
             "user",
             user.user_id,
             {"email": profile.get("email"), "username": profile.get("username")},
