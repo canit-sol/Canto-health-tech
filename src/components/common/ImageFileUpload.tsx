@@ -134,7 +134,7 @@ export const ImageFileUpload: React.FC<ImageFileUploadProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-white border border-ink-divider">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={value}
+              src={apiUrl(value)}
               alt="Uploaded preview"
               className={`w-14 h-14 border border-ink-divider bg-white shrink-0 ${
                 aspect === 'avatar' ? 'rounded-full object-cover' : 'rounded-xl object-contain p-1.5'

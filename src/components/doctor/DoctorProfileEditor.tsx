@@ -941,7 +941,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             <div className="relative">
               {personalAvatar ? (
                 <img
-                  src={personalAvatar}
+                  src={apiUrl(personalAvatar)}
                   alt={personalName}
                   className="w-11 h-11 rounded-xl object-cover border border-ink-border"
                 />

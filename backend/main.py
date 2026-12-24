@@ -177,8 +177,14 @@ _NOINDEX_PREFIXES = (
 )
 
 
+_MAX_REQUEST_BODY_BYTES = 8 * 1024 * 1024  # 8 MB cap
+
+
 @app.middleware("http")
 async def security_headers_middleware(request: Request, call_next):
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > _MAX_REQUEST_BODY_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "Request payload too large."})
     response = await call_next(request)
     response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
