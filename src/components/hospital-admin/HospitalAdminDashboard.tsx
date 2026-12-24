@@ -3179,7 +3179,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                           <div className="flex items-center gap-3">
                             {avatar ? (
                               <img
-                                src={avatar}
+                                src={apiUrl(avatar)}
                                 alt={name}
                                 className="w-12 h-12 rounded-xl object-cover border border-ink-divider shrink-0"
                               />
@@ -3475,7 +3475,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                       <div className="relative h-44 bg-canvas-subtle overflow-hidden flex items-center justify-center border-b border-ink-divider">
                         {img ? (
                           <img
-                            src={img}
+                            src={apiUrl(img)}
                             alt={bName}
                             className="w-full h-full object-cover"
                           />
@@ -3663,7 +3663,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                                 title={`${doc.name} • ${doc.designation || 'Specialist'}`}
                               >
                                 {doc.avatar_url ? (
-                                  <img src={doc.avatar_url} alt={doc.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
+                                  <img src={apiUrl(doc.avatar_url)} alt={doc.name} className="w-4 h-4 rounded-full object-cover shrink-0" />
                                 ) : (
                                   <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[9px] font-semibold flex items-center justify-center shrink-0">
                                     {docInitials}
@@ -3866,7 +3866,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             <div className="flex items-start gap-4 p-4 bg-canvas border border-ink-divider rounded-xl">
               {viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url ? (
                 <img
-                  src={viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url}
+                  src={apiUrl(viewingDoctor.profile?.avatar_url || viewingDoctor.avatar_url)}
                   alt={viewingDoctor.name}
                   className="w-16 h-16 rounded-xl object-cover border border-ink-border shrink-0"
                 />
@@ -5050,7 +5050,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-accent text-ink text-sm font-medium rounded-lg shadow-2xs"
                     >
                       {avatar ? (
-                        <img src={avatar} alt={name} className="w-4 h-4 rounded-full object-cover shrink-0" />
+                        <img src={apiUrl(avatar)} alt={name} className="w-4 h-4 rounded-full object-cover shrink-0" />
                       ) : (
                         <span className="w-4 h-4 rounded-full bg-accent-soft text-accent text-[13px] font-bold flex items-center justify-center shrink-0">
                           {initials}
@@ -5120,7 +5120,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {avatar ? (
-                          <img src={avatar} alt={name} className="w-9 h-9 rounded-lg object-cover border border-ink-border shrink-0" />
+                          <img src={apiUrl(avatar)} alt={name} className="w-9 h-9 rounded-lg object-cover border border-ink-border shrink-0" />
                         ) : (
                           <div className="w-9 h-9 rounded-lg bg-accent-soft border border-ink-border flex items-center justify-center font-bold text-accent text-sm shrink-0">
                             {initials}

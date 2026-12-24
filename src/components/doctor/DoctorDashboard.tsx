@@ -501,6 +501,12 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
           <img
             src={doctor.profile?.avatar_url ? apiUrl(doctor.profile.avatar_url) : '/canto-icon.png'}
             alt={doctor.profile?.first_name || 'Doctor'}
+            onError={(e) => {
+              const target = e.currentTarget;
+              if (target.src !== window.location.origin + '/canto-icon.png') {
+                target.src = '/canto-icon.png';
+              }
+            }}
             className="w-16 h-16 rounded-2xl object-cover border border-ink-divider shadow-sm"
           />
           <div>

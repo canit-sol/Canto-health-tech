@@ -14,7 +14,12 @@ export const API_BASE_URL = (typeof import.meta !== 'undefined' && import.meta.e
  * In production (e.g. Vercel), prefixes with VITE_API_BASE_URL.
  */
 export function apiUrl(path: string): string {
-  let normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const trimmed = (path || '').trim();
+  if (!trimmed) return '';
+  if (/^(https?:|data:|blob:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  let normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   if (!normalizedPath.startsWith('/api/') && normalizedPath !== '/api') {
     normalizedPath = `/api${normalizedPath}`;
   }
