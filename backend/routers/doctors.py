@@ -1446,6 +1446,71 @@ class UpdateDoctorRequest(BaseModel):
     website_url: Optional[str] = None
 
 
+@router.get("/{id}/hospital-options")
+def get_doctor_hospital_options(
+    id: str,
+    user: UserContext = Depends(require_any_role),
+):
+    """
+    Returns read-only active specialities and branches for the doctor's OWN hospital.
+    Hospital ID is derived strictly from the doctor's own record (never from query/body).
+    """
+    doc = catalyst_store.find_one("doctors", id=id)
+    if not doc:
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+    doc_hosp_ids = _get_doctor_hospital_ids(id)
+
+    if not user.is_super_admin:
+        if user.is_hospital_admin:
+            if not (doc_hosp_ids & user.hospital_ids):
+                raise HTTPException(status_code=403, detail="Forbidden: Doctor does not belong to your hospital.")
+        elif user.is_doctor:
+            if user.user_id != id:
+                raise HTTPException(status_code=403, detail="Forbidden: Cannot access another doctor's hospital options.")
+        else:
+            raise HTTPException(status_code=403, detail="Forbidden: Insufficient role permissions.")
+
+    hosp_id = doc.get("hospital_id") or (next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None)
+    if not hosp_id:
+        return {"hospital_id": None, "specialities": [], "branches": []}
+
+    hosp = catalyst_store.find_one("hospitals", id=hosp_id)
+    hs_rows = catalyst_store.select("hospital_specialities", where={"hospital_id": hosp_id, "is_active": True})
+    specs_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities") if s.get("id")}
+    specialities = []
+    for hs in hs_rows:
+        sid = hs.get("speciality_id")
+        if not sid:
+            continue
+        sp = specs_by_id.get(sid) or {}
+        specialities.append({
+            "id": sid,
+            "name": (hs.get("name") or sp.get("name") or "").strip(),
+            "slug": (hs.get("slug") or sp.get("slug") or "").strip(),
+            "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+        })
+    specialities.sort(key=lambda s: s["name"].lower())
+
+    branches = [
+        {
+            "id": b["id"],
+            "name": b.get("name") or b.get("branch_name") or "",
+            "city": b.get("city") or "",
+            "state": b.get("state") or "",
+        }
+        for b in catalyst_store.select("branches", where={"hospital_id": hosp_id, "is_active": True})
+        if b.get("id")
+    ]
+    branches.sort(key=lambda b: b["name"].lower())
+
+    return {
+        "hospital_id": hosp_id,
+        "hospital_name": (hosp or {}).get("name") or "",
+        "specialities": specialities,
+        "branches": branches,
+    }
+
+
 @router.put("/{id}")
 def update_doctor_profile(
     id: str,
@@ -1479,11 +1544,6 @@ def update_doctor_profile(
         elif user.is_doctor:
             if user.user_id != id:
                 raise HTTPException(status_code=403, detail="Forbidden: Cannot edit another doctor's profile.")
-            if req.branch_ids is not None:
-                raise HTTPException(
-                    status_code=403,
-                    detail="Forbidden: Only administrators can modify branch assignments.",
-                )
             if not target_hospital_id and len(doc_hosp_ids) == 1:
                 target_hospital_id = next(iter(doc_hosp_ids))
         else:

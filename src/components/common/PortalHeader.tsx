@@ -42,22 +42,26 @@ export const PortalHeader: React.FC<PortalHeaderProps> = ({
       {/* Sub-header navigation row */}
       <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
         <div className="flex items-center gap-5">
-          {/* Back to Overview Link */}
-          <button
-            onClick={onBackToOverview}
-            className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink transition-colors py-1.5 px-3 rounded-xl hover:bg-canvas border border-ink-divider whitespace-nowrap"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>CANTO Overview</span>
-          </button>
+          {/* Back to Overview Link (hidden for doctor workspace) */}
+          {currentRole !== 'doctor' && (
+            <button
+              onClick={onBackToOverview}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted hover:text-ink transition-colors py-1.5 px-3 rounded-xl hover:bg-canvas border border-ink-divider whitespace-nowrap"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>CANTO Overview</span>
+            </button>
+          )}
 
-          {/* Logo & Portal Badge */}
+          {/* Logo & Portal Badge (Doctor Workspace pill hidden for doctor) */}
           <div className="flex items-center gap-2.5">
             <img src="/CANTO.png" alt="CANTO Health Tech" className="h-8 sm:h-9 object-contain" />
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-accent bg-accent-soft rounded-full">
-              {getRoleIcon()}
-              {getRoleTitle()}
-            </span>
+            {currentRole !== 'doctor' && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-accent bg-accent-soft rounded-full">
+                {getRoleIcon()}
+                {getRoleTitle()}
+              </span>
+            )}
           </div>
 
           {/* Portal Sub-tabs */}

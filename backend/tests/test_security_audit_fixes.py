@@ -163,12 +163,37 @@ class TestSecurityAuditFixes(unittest.TestCase):
         self.assertIsNotNone(karthick)
         self.assertTrue(karthick.get("needs_branch_assignment"))
 
+        # Doctor sets password and logs in via real /api/auth/set-password + /api/auth/login
+        doc_tok = r_doc.json()["set_password_token"]
+        self.assertEqual(self.client.post("/api/auth/set-password", json={"token": doc_tok, "new_password": "KarthickPass@2026!"}).status_code, 200)
+        r_login = self.client.post("/api/auth/login", json={"email": "karthick@a.test", "password": "KarthickPass@2026!"})
+        self.assertEqual(r_login.status_code, 200, r_login.text)
+        doc_headers = {"Authorization": f"Bearer {r_login.json()['token']}"}
+
         # Doctor can load and update their own profile via /api/doctors/{id}
-        doc_headers = {"Authorization": f"Bearer {create_user_session(doc_id, duration_hours=24)}"}
         r_get = self.client.get(f"/api/doctors/{doc_id}", headers=doc_headers)
         self.assertEqual(r_get.status_code, 200, r_get.text)
-        r_put = self.client.put(f"/api/doctors/{doc_id}", headers=doc_headers, json={"bio": "Updated by doctor"})
+        r_opts = self.client.get(f"/api/doctors/{doc_id}/hospital-options", headers=doc_headers)
+        self.assertEqual(r_opts.status_code, 200, r_opts.text)
+        self.assertEqual(len(r_opts.json()["specialities"]), 1)
+
+        # Doctor can update their own bio, avatar_url, and consultation_fee
+        r_put = self.client.put(
+            f"/api/doctors/{doc_id}",
+            headers=doc_headers,
+            json={"bio": "Updated by doctor", "consultation_fee": 750.0, "avatar_url": "/api/catalyst/public/flow/media/img-0123456789abcdef.png"},
+        )
         self.assertEqual(r_put.status_code, 200, r_put.text)
+        r_after = self.client.get(f"/api/doctors/{doc_id}", headers=doc_headers)
+        self.assertEqual(r_after.json()["bio"], "Updated by doctor")
+        self.assertEqual(r_after.json()["consultation_fee"], 750.0)
+
+        # Doctor CANNOT load or update another doctor's profile or hospital-options (403)
+        r_other_doc = self.client.post("/api/doctors", headers=self.ha_a_headers, json={"first_name": "Other", "last_name": "Doc", "email": "other@a.test", "hospital_id": "hosp-a1", "speciality_ids": ["spec-cardio"]})
+        other_id = r_other_doc.json()["doctor"]["id"]
+        self.assertEqual(self.client.get(f"/api/doctors/{other_id}", headers=doc_headers).status_code, 403)
+        self.assertEqual(self.client.get(f"/api/doctors/{other_id}/hospital-options", headers=doc_headers).status_code, 403)
+        self.assertEqual(self.client.put(f"/api/doctors/{other_id}", headers=doc_headers, json={"bio": "Hacked"}).status_code, 403)
 
 
 if __name__ == "__main__":

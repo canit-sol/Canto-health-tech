@@ -214,10 +214,32 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return raw || `doc-${doctorId}`;
   }, [personalName, doctorId]);
 
+  const isDoctorSessionMode =
+    mode === 'doctor' ||
+    (adminSession as any)?.role === 'doctor' ||
+    (!adminSession?.token &&
+      typeof window !== 'undefined' &&
+      Boolean(sessionStorage.getItem('canto_doctor_session') || localStorage.getItem('canto_doctor_session')));
+
   const getAuthToken = (): string | undefined => {
+    if (isDoctorSessionMode) {
+      if (typeof window !== 'undefined') {
+        const docStored = sessionStorage.getItem('canto_doctor_session') || localStorage.getItem('canto_doctor_session');
+        if (docStored) {
+          try {
+            const parsed = JSON.parse(docStored);
+            if (parsed?.token) return parsed.token;
+          } catch {
+            // ignore
+          }
+        }
+      }
+      if ((adminSession as any)?.role === 'doctor' && adminSession?.token) return adminSession.token;
+      return undefined;
+    }
     if (adminSession?.token) return adminSession.token;
     if (typeof window === 'undefined') return undefined;
-    const keys = ['canto_doctor_session', 'canto_hospital_admin_session', 'canto_developer_session'];
+    const keys = ['canto_hospital_admin_session', 'canto_developer_session', 'canto_doctor_session'];
     for (const key of keys) {
       const stored = sessionStorage.getItem(key) || localStorage.getItem(key);
       if (stored) {
@@ -232,12 +254,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return undefined;
   };
 
-  const isDoctorSessionMode =
-    mode === 'doctor' ||
-    (!adminSession?.token &&
-      typeof window !== 'undefined' &&
-      Boolean(sessionStorage.getItem('canto_doctor_session') || localStorage.getItem('canto_doctor_session')));
-
   // Load complete doctor profile
   const fetchCompleteProfile = async () => {
     setIsLoading(true);
@@ -250,11 +266,20 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       }
 
       if (isDoctorSessionMode) {
-        const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), { headers });
+        const [res, optsRes] = await Promise.all([
+          fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), { headers }),
+          fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}/hospital-options`), { headers }),
+        ]);
         if (!res.ok) {
           throw await extractApiError(res, `Failed to load doctor profile (HTTP ${res.status})`);
         }
         const doc = await res.json();
+        const opts = optsRes.ok ? await optsRes.json().catch(() => ({})) : {};
+        const hospSpecs = Array.isArray(opts.specialities) ? opts.specialities : [];
+        const hospBranches = Array.isArray(opts.branches) ? opts.branches : [];
+        setAvailableSpecialities(hospSpecs.map((s: any) => ({ speciality_id: s.id, id: s.id, name: s.name })));
+        setAvailableBranches(hospBranches);
+
         const prof = doc.profile || {};
         const fullName = `${prof.first_name || ''} ${prof.last_name || ''}`.trim() || prof.email || '';
         setPersonalName(fullName);
@@ -273,6 +298,35 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         const primary = specs[0];
         setPrimarySpecId(primary?.id || null);
         setPrimarySpecName(primary?.name || '');
+        setAdditionalSpecs(
+          specs.slice(1).map((s: any) => ({ speciality_id: s.id, name: s.name }))
+        );
+        const assigns: any[] = Array.isArray(doc.assignments) ? doc.assignments : [];
+        if (opts.hospital_id) {
+          setAffiliations([
+            {
+              hospital_id: opts.hospital_id,
+              hospital_name: opts.hospital_name || 'Hospital',
+              hospital_code: opts.hospital_code || '',
+              hospital_slug: opts.hospital_slug || '',
+              branches: assigns.map((a: any) => ({
+                assignment_id: a.id,
+                branch_id: a.branch_id,
+                branch_name: a.branch_name || 'Branch',
+                code: a.code || '',
+                designation: a.designation || '',
+                department_name: a.department_name || '',
+                consultation_fee: a.consultation_fee ?? doc.consultation_fee ?? null,
+                consultation_mode: a.consultation_mode || 'both',
+                is_active: a.is_active !== false,
+                working_days: Array.isArray(a.working_days) ? a.working_days : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+                slot_duration: a.slot_duration || 20,
+                sessions: Array.isArray(a.sessions) ? a.sessions : [],
+                schedule_rules: [],
+              })),
+            },
+          ]);
+        }
         setLinkedin(doc.linkedin_url || '');
         setInstagram(doc.instagram_url || '');
         setInstagramBio(doc.instagram_bio || '');
@@ -288,6 +342,24 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
       if (isDoctorSessionMode) {
         const nameParts = personalName.trim().replace(/^Dr\.?\s+/i, '').split(/\s+/).filter(Boolean);
+        const specIds = Array.from(
+          new Set(
+            [primarySpecId, ...additionalSpecs.map((s) => s.speciality_id)]
+              .filter(Boolean)
+              .map((v) => String(v))
+          )
+        );
+        const branchIds = Array.from(
+          new Set(
+            affiliations
+              .flatMap((h) => h.branches || [])
+              .filter((b) => b.is_active !== false && b.branch_id)
+              .map((b) => String(b.branch_id))
+          )
+        );
+        const firstFee = affiliations
+          .flatMap((h) => h.branches || [])
+          .find((b) => b.consultation_fee !== undefined && b.consultation_fee !== null)?.consultation_fee;
         const docRes = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), {
           method: 'PUT',
           headers,
@@ -300,6 +372,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             experience_years: Number(qualExperience) || 0,
             bio: bio.trim() || undefined,
             medical_license_number: qualRegNumber.trim() || undefined,
+            primary_speciality_id: primarySpecId ? String(primarySpecId) : undefined,
+            speciality_ids: specIds.length > 0 ? specIds : undefined,
+            branch_ids: branchIds,
+            consultation_fee: firstFee !== undefined && firstFee !== null ? Number(firstFee) : undefined,
             follow_up_days: Number(followUpDays) || undefined,
             follow_up_fee: Number(followUpFeeAmount) || undefined,
             linkedin_url: linkedin.trim() || null,
@@ -315,7 +391,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           const errJson = await docRes.json().catch(() => ({}));
           throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);
         }
-        showToast({ type: 'success', title: 'Profile Saved', message: 'Your clinical profile has been updated.' });
+        await fetchCompleteProfile();
+        showToast({ type: 'success', title: 'Saved', message: 'Your clinical profile has been saved.' });
         setIsSaving(false);
         return;
       }
@@ -718,6 +795,24 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
 
       if (isDoctorSessionMode) {
         const nameParts = personalName.trim().replace(/^Dr\.?\s+/i, '').split(/\s+/).filter(Boolean);
+        const specIds = Array.from(
+          new Set(
+            [primarySpecId, ...additionalSpecs.map((s) => s.speciality_id)]
+              .filter(Boolean)
+              .map((v) => String(v))
+          )
+        );
+        const branchIds = Array.from(
+          new Set(
+            affiliations
+              .flatMap((h) => h.branches || [])
+              .filter((b) => b.is_active !== false && b.branch_id)
+              .map((b) => String(b.branch_id))
+          )
+        );
+        const firstFee = affiliations
+          .flatMap((h) => h.branches || [])
+          .find((b) => b.consultation_fee !== undefined && b.consultation_fee !== null)?.consultation_fee;
         const docRes = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), {
           method: 'PUT',
           headers,
@@ -730,6 +825,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             experience_years: Number(qualExperience) || 0,
             bio: bio.trim() || undefined,
             medical_license_number: qualRegNumber.trim() || undefined,
+            primary_speciality_id: primarySpecId ? String(primarySpecId) : undefined,
+            speciality_ids: specIds.length > 0 ? specIds : undefined,
+            branch_ids: branchIds,
+            consultation_fee: firstFee !== undefined && firstFee !== null ? Number(firstFee) : undefined,
             follow_up_days: Number(followUpDays) || undefined,
             follow_up_fee: Number(followUpFeeAmount) || undefined,
             linkedin_url: linkedin.trim() || null,
@@ -745,7 +844,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           const errJson = await docRes.json().catch(() => ({}));
           throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);
         }
-        showToast({ type: 'success', title: 'Profile Saved', message: 'Your clinical profile has been updated.' });
+        await fetchCompleteProfile();
+        showToast({ type: 'success', title: 'Saved', message: 'Your clinical profile has been saved.' });
         setIsSaving(false);
         return;
       }
