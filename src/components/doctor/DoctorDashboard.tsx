@@ -499,7 +499,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       <div className="bg-white p-6 rounded-2xl border border-ink-divider shadow-subtle mb-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <img
-            src={doctor.profile?.avatar_url || '/canto-icon.png'}
+            src={doctor.profile?.avatar_url ? apiUrl(doctor.profile.avatar_url) : '/canto-icon.png'}
             alt={doctor.profile?.first_name || 'Doctor'}
             className="w-16 h-16 rounded-2xl object-cover border border-ink-divider shadow-sm"
           />
