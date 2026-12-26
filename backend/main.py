@@ -276,6 +276,7 @@ app.include_router(patient_flow.router)
 app.include_router(crm.router)
 app.include_router(uploads.router)
 app.include_router(admin_accounts.router)
+app.include_router(requirements.router)
 
 
 _PROCESS_START_MONOTONIC = time.monotonic()

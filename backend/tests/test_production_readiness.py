@@ -559,6 +559,7 @@ class TestProductionReadiness(unittest.TestCase):
             r"^/api/catalyst/public/hospitals/",
             r"^/api/catalyst/public/flow/(?!admin/)",
             r"^/api/uploads/document/download$",
+            r"^/api/requirements/submit$",
         ]
 
         def is_public(path: str) -> bool:

@@ -17,6 +17,7 @@ import { AddHospitalModal } from './AddHospitalModal';
 import { EditHospitalModal } from './EditHospitalModal';
 import { HospitalAdminsLicenseDrawer } from './HospitalAdminsLicenseDrawer';
 import { DeveloperSignIn } from './DeveloperSignIn';
+import { RequirementsSubmissionsTab } from './RequirementsSubmissionsTab';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { resolveDoctorBookingUrl } from '../../lib/slugUtils';
 
@@ -71,12 +72,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [allHospitals.length]);
 
-  // Platform Navigation tab: 'overview' | 'hospitals'
-  const [platformTab, setPlatformTab] = useState<'overview' | 'hospitals'>(() => {
+  // Platform Navigation tab: 'overview' | 'hospitals' | 'requirements'
+  const [platformTab, setPlatformTab] = useState<'overview' | 'hospitals' | 'requirements'>(() => {
     if (typeof window !== 'undefined') {
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('tab') === 'hospitals' || activeSubTab === 'hospitals') {
         return 'hospitals';
+      }
+      if (urlParams.get('tab') === 'requirements') {
+        return 'requirements';
       }
     }
     return 'overview';
@@ -154,6 +158,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       url.searchParams.delete('view');
       url.searchParams.set('tab', 'hospitals');
       window.history.pushState({ scope: 'platform', tab: 'hospitals' }, '', url.toString());
+    }
+  };
+
+  const goToRequirements = () => {
+    setActiveScope('platform');
+    setPlatformTab('requirements');
+    setIsMobileNavOpen(false);
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('canto_active_hospital_id');
+      const url = new URL(window.location.href);
+      url.searchParams.delete('hospital');
+      url.searchParams.delete('view');
+      url.searchParams.set('tab', 'requirements');
+      window.history.pushState({ scope: 'platform', tab: 'requirements' }, '', url.toString());
     }
   };
 
@@ -1072,6 +1090,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {allHospitals.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={goToRequirements}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
+              activeScope === 'platform' && platformTab === 'requirements'
+                ? 'bg-accent-soft text-accent font-semibold'
+                : 'text-ink-body hover:bg-canvas-subtle'
+            }`}
+          >
+            <FileText className="w-4 h-4 shrink-0" />
+            <span>Requirements</span>
+          </button>
         </div>
       )}
 
@@ -1115,6 +1146,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-[11px] font-semibold bg-white border border-ink-divider text-ink-muted px-2 py-0.5 rounded-full shrink-0">
                   {allHospitals.length}
                 </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={goToRequirements}
+                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap flex-nowrap ${
+                  activeScope === 'platform' && platformTab === 'requirements'
+                    ? 'bg-accent-soft text-accent font-semibold'
+                    : 'text-ink-body hover:text-ink hover:bg-canvas-subtle'
+                }`}
+              >
+                <FileText className={`w-4 h-4 shrink-0 ${activeScope === 'platform' && platformTab === 'requirements' ? 'text-accent' : 'text-ink-muted'}`} />
+                <span>Requirements</span>
               </button>
             </div>
           </div>
@@ -1398,6 +1442,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* ============================================================== */}
           {/* PLATFORM LEVEL 2: HOSPITAL NETWORK (FLEET OVERVIEW)             */}
           {/* ============================================================== */}
+          {activeScope === 'platform' && platformTab === 'requirements' && (
+            <RequirementsSubmissionsTab />
+          )}
+
           {activeScope === 'platform' && platformTab === 'hospitals' && (
             <div className="space-y-6 max-w-5xl">
               {/* PAGE HEADING: CALM TYPOGRAPHY + ONE NAVY ADD HOSPITAL BUTTON */}

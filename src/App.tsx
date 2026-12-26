@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { ToastProvider } from './components/common/Toast';
 import { RouterProvider, useRouter } from './lib/router';
 import { PrivacyPolicyPage } from './components/public/PrivacyPolicyPage';
+import { HospitalRequirementsQuestionnaire } from './components/public/HospitalRequirementsQuestionnaire';
 import { DoctorWorkspace } from './components/doctor/DoctorWorkspace';
 import { AdminDashboard } from './components/admin/AdminDashboard';
 import { HospitalAdminSetupPassword } from './components/hospital-admin/HospitalAdminSetupPassword';
@@ -93,6 +94,10 @@ export const AppContent: React.FC = () => {
 
   if (route === 'privacy') {
     return <PrivacyPolicyPage />;
+  }
+
+  if (route === 'requirements') {
+    return <HospitalRequirementsQuestionnaire />;
   }
 
   if (route === 'login' || route === 'developer-login' || route === 'hospital-admin-login') {

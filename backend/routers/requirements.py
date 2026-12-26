@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from auth import UserContext, check_rate_limit, get_client_ip, require_super_admin
 from catalyst_store import catalyst_store
-from validators import strip_control_and_html, validate_email, validate_india_phone
+from validators import strip_control_and_html, validate_email_addr, validate_india_phone
 
 router = APIRouter(prefix="/api/requirements", tags=["requirements"])
 
@@ -167,7 +167,7 @@ def submit_hospital_requirements(req: RequirementsSubmitRequest, request: Reques
     requirements questionnaire. Does NOT create hospitals, branches, doctors, or users.
     """
     client_ip = get_client_ip(request)
-    if not check_rate_limit(f"requirements_ip:{client_ip}", max_attempts=10, window_seconds=600):
+    if not check_rate_limit(f"requirements_ip:{client_ip}", max_requests=10, window_seconds=600):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many submissions from this network. Please try again later.",
@@ -184,7 +184,7 @@ def submit_hospital_requirements(req: RequirementsSubmitRequest, request: Reques
     additional_notes = _clean_text(req.additional_notes, 1000, required=False, label="Additional notes")
 
     try:
-        official_email = validate_email(req.official_email)
+        official_email = validate_email_addr(req.official_email) or ""
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -193,7 +193,7 @@ def submit_hospital_requirements(req: RequirementsSubmitRequest, request: Reques
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    if not check_rate_limit(f"requirements_email:{official_email}", max_attempts=3, window_seconds=600):
+    if not check_rate_limit(f"requirements_email:{official_email}", max_requests=3, window_seconds=600):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="A questionnaire was recently submitted with this email. Please wait before trying again.",
