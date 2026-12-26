@@ -15,7 +15,7 @@ RESERVED_SLUGS = frozenset({
     "contact", "dashboard", "design-system", "dev", "developer", "directory",
     "doctor", "doctors", "health", "help", "hospital", "hospital-admin",
     "hospitals", "login", "logout", "patient", "portal", "privacy", "profile",
-    "public", "register", "requirements", "reset-password", "set-password", "settings",
+    "public", "register", "reset-password", "set-password", "settings",
     "signin", "signup", "specialities", "static", "super-admin", "support",
     "system", "terms", "webhook",
 })

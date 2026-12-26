@@ -7,7 +7,6 @@ export interface RouteMatch {
   queryParams: URLSearchParams;
   route:
     | 'privacy'
-    | 'requirements'
     | 'admin-root'
     | 'admin-hospital'
     | 'admin-hospital-branch'
@@ -90,11 +89,6 @@ function parseRoute(pathname: string, search: string): RouteMatch {
   // Dedicated Forgot Password Route
   if (pathname === '/forgot-password' || pathname === '/forgot-password/') {
     return { pathname, search, queryParams, route: 'forgot-password', params: {} };
-  }
-
-  // Shareable Hospital Requirements Questionnaire (public, pre-onboarding discovery)
-  if (pathname === '/requirements' || pathname === '/requirements/') {
-    return { pathname, search, queryParams, route: 'requirements', params: {} };
   }
 
   // Forgot / Reset / Set Password Route

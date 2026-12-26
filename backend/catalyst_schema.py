@@ -17,7 +17,6 @@ TABLES_TOPOLOGICAL_ORDER = [
     "users",
     "speciality_search_terms",
     "email_log",
-    "hospital_requirements",
 
     # Level 2: Facilities, Clinical Identities, Sessions, Media & Audit Logs
     "hospital_licenses",
@@ -194,40 +193,6 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "error", "type": "Text", "is_mandatory": False},
             {"name": "attempts", "type": "Int", "is_mandatory": False, "default": 1},
             {"name": "sent_at", "type": "Var Char", "max_length": 64, "is_mandatory": True}
-        ]
-    },
-    "hospital_requirements": {
-        "columns": [
-            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
-            {"name": "hospital_id", "type": "Var Char", "max_length": 64, "is_mandatory": False},
-            {"name": "hospital_slug", "type": "Var Char", "max_length": 80, "is_mandatory": False},
-            {"name": "hospital_name", "type": "Var Char", "max_length": 150, "is_mandatory": True},
-            {"name": "contact_person", "type": "Var Char", "max_length": 120, "is_mandatory": True},
-            {"name": "designation", "type": "Var Char", "max_length": 120, "is_mandatory": False},
-            {"name": "official_email", "type": "Var Char", "max_length": 254, "is_mandatory": True},
-            {"name": "contact_number", "type": "Var Char", "max_length": 30, "is_mandatory": True},
-            {"name": "city", "type": "Var Char", "max_length": 80, "is_mandatory": True},
-            {"name": "state", "type": "Var Char", "max_length": 80, "is_mandatory": True},
-            {"name": "branch_count", "type": "Var Char", "max_length": 32, "is_mandatory": False},
-            {"name": "specialities_json", "type": "Text", "is_mandatory": False},
-            {"name": "doctor_count", "type": "Var Char", "max_length": 32, "is_mandatory": False},
-            {"name": "doctors_across_branches", "type": "Boolean", "is_mandatory": False, "default": False},
-            {"name": "current_management_json", "type": "Text", "is_mandatory": False},
-            {"name": "wants_online_booking", "type": "Boolean", "is_mandatory": False, "default": True},
-            {"name": "wants_reschedule_cancel", "type": "Boolean", "is_mandatory": False, "default": True},
-            {"name": "reminder_channels_json", "type": "Text", "is_mandatory": False},
-            {"name": "doctors_manage_schedules", "type": "Boolean", "is_mandatory": False, "default": True},
-            {"name": "wants_doctor_profiles", "type": "Boolean", "is_mandatory": False, "default": True},
-            {"name": "doctors_access_appointments", "type": "Boolean", "is_mandatory": False, "default": True},
-            {"name": "uses_his", "type": "Boolean", "is_mandatory": False, "default": False},
-            {"name": "wants_his_integration", "type": "Var Char", "max_length": 20, "is_mandatory": False},
-            {"name": "specific_requirements", "type": "Text", "is_mandatory": False},
-            {"name": "additional_notes", "type": "Text", "is_mandatory": False},
-            {"name": "status", "type": "Var Char", "max_length": 24, "is_mandatory": True, "default": "new"},
-            {"name": "submission_key", "type": "Var Char", "max_length": 128, "is_mandatory": False},
-            {"name": "dedupe_fingerprint", "type": "Var Char", "max_length": 64, "is_mandatory": False},
-            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
-            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]
     },
     "speciality_search_terms": {
