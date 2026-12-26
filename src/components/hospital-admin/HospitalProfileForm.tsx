@@ -313,6 +313,47 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
 
   const canPublishNow = effectiveChecklist.length > 0 && missingItems.length === 0;
 
+  const previewHospital = useMemo(
+    () => ({
+      id: String(hospitalId),
+      name: hospitalName || 'Hospital Name',
+      slug: hospitalSlug || 'hospital',
+      logo_url: logoUrl || null,
+      quote: quote || null,
+      subtitle: subtitle || null,
+      about: about || null,
+      hero_image_url: heroImageUrl || null,
+      highlights: highlights.filter((h) => h.title.trim()),
+      focus_text: focusText || null,
+      focus_image_url: focusImageUrl || null,
+      contact_email: contactEmail || null,
+      contact_phone: contactPhone || null,
+      social_links: socialLinks,
+      city: hospitalCity || null,
+      state: hospitalState || null,
+      landing_template: landingTemplate,
+    }),
+    [
+      hospitalId,
+      hospitalName,
+      hospitalSlug,
+      logoUrl,
+      quote,
+      subtitle,
+      about,
+      heroImageUrl,
+      highlights,
+      focusText,
+      focusImageUrl,
+      contactEmail,
+      contactPhone,
+      socialLinks,
+      hospitalCity,
+      hospitalState,
+      landingTemplate,
+    ]
+  );
+
   const handleReset = () => {
     setErrorMsg('');
     applySnapshot(savedSnapshot);
@@ -1166,28 +1207,7 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
         </div>
 
         {/* RIGHT COLUMN: Sticky Live Landing Page Preview (moves below on mobile) */}
-        <PreviewCard
-          hospital={{
-            id: String(hospitalId),
-            name: hospitalName || 'Hospital Name',
-            slug: hospitalSlug || 'hospital',
-            logo_url: logoUrl || null,
-            quote: quote || null,
-            subtitle: subtitle || null,
-            about: about || null,
-            hero_image_url: heroImageUrl || null,
-            highlights: highlights.filter((h) => h.title.trim()),
-            focus_text: focusText || null,
-            focus_image_url: focusImageUrl || null,
-            contact_email: contactEmail || null,
-            contact_phone: contactPhone || null,
-            social_links: socialLinks,
-            city: hospitalCity || null,
-            state: hospitalState || null,
-            landing_template: landingTemplate,
-          }}
-          branches={branches}
-        />
+        <PreviewCard hospital={previewHospital} branches={branches} />
       </div>
 
       {/* Sticky Bottom Save Bar */}

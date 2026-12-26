@@ -16,12 +16,14 @@ export interface PreviewCardProps {
   title?: string;
 }
 
+const NOOP = () => {};
+
 /**
  * Sticky live Landing Page Preview card.
  * Renders the real HospitalLandingTemplate scaled inside a CSS-transformed
  * viewport container with a Desktop / Mobile toggle.
  */
-export const PreviewCard: React.FC<PreviewCardProps> = ({
+export const PreviewCard: React.FC<PreviewCardProps> = React.memo(({
   hospital,
   branches = [],
   specialities = [],
@@ -29,18 +31,23 @@ export const PreviewCard: React.FC<PreviewCardProps> = ({
   title = 'Landing Page Preview',
 }) => {
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const measureRef = useRef<HTMLDivElement | null>(null);
   const innerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(380);
   const [innerHeight, setInnerHeight] = useState<number>(0);
 
   const virtualWidth = viewport === 'desktop' ? 1280 : 375;
 
+  // Measure the outer wrapper (outside overflow-y-auto) so scrollbar toggling
+  // can never feed back into clientWidth -> scale -> scaledHeight loops.
   useEffect(() => {
-    const el = containerRef.current;
+    const el = measureRef.current;
     if (!el) return;
     const updateWidth = () => {
-      if (el.clientWidth > 0) setContainerWidth(el.clientWidth);
+      const next = Math.floor(el.getBoundingClientRect().width);
+      if (next > 0) {
+        setContainerWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
     };
     updateWidth();
     if (typeof ResizeObserver === 'undefined') return;
@@ -49,20 +56,27 @@ export const PreviewCard: React.FC<PreviewCardProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // ResizeObserver automatically tracks DOM height changes without recreating
+  // the observer when draft prop objects change.
   useEffect(() => {
     const el = innerRef.current;
     if (!el) return;
     const updateHeight = () => {
-      if (el.scrollHeight > 0) setInnerHeight(el.scrollHeight);
+      const next = Math.ceil(el.scrollHeight);
+      if (next > 0) {
+        setInnerHeight((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+      }
     };
     updateHeight();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(updateHeight);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [viewport, hospital, branches, specialities, doctors]);
+  }, [viewport]);
 
-  const scale = Math.min(1, containerWidth / virtualWidth);
+  // Subtract a stable gutter so the vertical scrollbar never overlaps or shifts content.
+  const effectiveWidth = Math.max(120, containerWidth - 16);
+  const scale = Math.min(1, effectiveWidth / virtualWidth);
   const scaledHeight = innerHeight > 0 ? Math.ceil(innerHeight * scale) : 380;
 
   return (
@@ -115,35 +129,36 @@ export const PreviewCard: React.FC<PreviewCardProps> = ({
         </div>
       </div>
 
-      <div
-        ref={containerRef}
-        className="w-full rounded-xl border border-ink-divider bg-canvas overflow-y-auto overflow-x-hidden max-h-[580px]"
-      >
+      <div ref={measureRef} className="w-full">
         <div
-          style={{
-            width: Math.ceil(virtualWidth * scale),
-            height: scaledHeight,
-            overflow: 'hidden',
-          }}
+          className="w-full rounded-xl border border-ink-divider bg-canvas overflow-y-scroll overflow-x-hidden max-h-[580px]"
         >
           <div
-            ref={innerRef}
-            className="pointer-events-none select-none"
             style={{
-              width: virtualWidth,
-              transform: `scale(${scale})`,
-              transformOrigin: 'top left',
+              width: Math.ceil(virtualWidth * scale),
+              height: scaledHeight,
+              overflow: 'hidden',
             }}
           >
-            <HospitalLandingTemplate
-              hospital={hospital}
-              branches={branches}
-              specialities={specialities}
-              doctors={doctors}
-              onBookAppointment={() => {}}
-              previewMode
-              previewViewport={viewport}
-            />
+            <div
+              ref={innerRef}
+              className="pointer-events-none select-none"
+              style={{
+                width: virtualWidth,
+                transform: `scale(${scale})`,
+                transformOrigin: 'top left',
+              }}
+            >
+              <HospitalLandingTemplate
+                hospital={hospital}
+                branches={branches}
+                specialities={specialities}
+                doctors={doctors}
+                onBookAppointment={NOOP}
+                previewMode
+                previewViewport={viewport}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -153,4 +168,6 @@ export const PreviewCard: React.FC<PreviewCardProps> = ({
       </p>
     </aside>
   );
-};
+});
+
+PreviewCard.displayName = 'PreviewCard';
