@@ -70,6 +70,7 @@ from routers import (
     crm,
     uploads,
     admin_accounts,
+    requirements,
 )
 
 
