@@ -425,7 +425,7 @@ class TestCatalystFullMigration(unittest.TestCase):
 
     def test_05_catalyst_schema_obeys_two_unique_column_limit(self):
         """Every single table in catalyst_schema.py obeys Catalyst's max-2-unique-columns limit."""
-        self.assertEqual(len(TABLES_TOPOLOGICAL_ORDER), 44)
+        self.assertEqual(len(TABLES_TOPOLOGICAL_ORDER), 45)
         for t in TABLES_TOPOLOGICAL_ORDER:
             cols = CATALYST_TABLE_SCHEMAS[t]["columns"]
             uniques = [c["name"] for c in cols if c.get("is_unique")]

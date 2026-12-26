@@ -725,10 +725,35 @@ def get_hospital_public_landing(hospital_slug: str):
         sp_key = (sp.get("name") or "").strip().lower()
         sp["doctor_count"] = spec_doc_counts.get(sp_key, 0)
 
+    # Published hospital-specific FAQs sorted by sort_order
+    published_faqs: List[Dict[str, Any]] = []
+    try:
+        hosp_id_val = (base_payload.get("hospital") or {}).get("id")
+        if hosp_id_val:
+            raw_faqs = [
+                f
+                for f in catalyst_store.select("hospital_faqs", where={"hospital_id": hosp_id_val})
+                if bool(f.get("is_published", True))
+            ]
+            raw_faqs.sort(key=lambda r: (int(r.get("sort_order") or 0), str(r.get("created_at") or "")))
+            published_faqs = [
+                {
+                    "id": f.get("id"),
+                    "question": f.get("question") or "",
+                    "answer": f.get("answer") or "",
+                    "sort_order": int(f.get("sort_order") or 0),
+                }
+                for f in raw_faqs
+                if (f.get("question") or "").strip() and (f.get("answer") or "").strip()
+            ]
+    except Exception:
+        published_faqs = []
+
     payload = {
         **base_payload,
         "specialities": specialities,
         "doctors": doctors_list,
+        "faqs": published_faqs,
         "counts": {
             "active_doctors_count": max(active_doctors_count, len(doctors_list)),
             "specialities_count": len(specialities),

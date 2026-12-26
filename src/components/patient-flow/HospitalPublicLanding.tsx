@@ -11,6 +11,7 @@ import {
   HospitalLandingCounts,
   HospitalLandingData,
   HospitalLandingDoctor,
+  HospitalLandingFaq,
   HospitalLandingSpeciality,
 } from './HospitalLandingTemplate';
 
@@ -33,6 +34,7 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
   const [branches, setBranches] = useState<HospitalLandingBranch[]>([]);
   const [specialities, setSpecialities] = useState<HospitalLandingSpeciality[]>([]);
   const [doctors, setDoctors] = useState<HospitalLandingDoctor[]>([]);
+  const [faqs, setFaqs] = useState<HospitalLandingFaq[]>([]);
   const [counts, setCounts] = useState<HospitalLandingCounts | undefined>(undefined);
 
   useEffect(() => {
@@ -75,6 +77,7 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
         setBranches(Array.isArray(data.branches) ? data.branches : []);
         setSpecialities(Array.isArray(data.specialities) ? data.specialities : []);
         setDoctors(Array.isArray(data.doctors) ? data.doctors : []);
+        setFaqs(Array.isArray(data.faqs) ? data.faqs : []);
         setCounts(data.counts);
         setStatus('ready');
       })
@@ -166,6 +169,7 @@ export const HospitalPublicLanding: React.FC<HospitalPublicLandingProps> = ({ ho
       branches={branches}
       specialities={specialities}
       doctors={doctors}
+      faqs={faqs}
       counts={counts}
       onBookAppointment={() => navigate(`/${hospital.slug}/book`)}
       onBookBranch={(branchSlug) =>

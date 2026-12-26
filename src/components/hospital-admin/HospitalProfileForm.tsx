@@ -27,6 +27,7 @@ import {
   StickySaveBar,
   UploadDropzone,
 } from './ui';
+import { HospitalFaqsManager } from './HospitalFaqsManager';
 
 interface ChecklistItem {
   key: string;
@@ -1159,6 +1160,9 @@ export const HospitalProfileForm: React.FC<HospitalProfileFormProps> = ({
               </div>
             </FormCard>
           </form>
+
+          {/* Hospital-specific Editable FAQs */}
+          <HospitalFaqsManager hospitalId={hospitalId} token={token} />
         </div>
 
         {/* RIGHT COLUMN: Sticky Live Landing Page Preview (moves below on mobile) */}

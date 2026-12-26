@@ -45,6 +45,7 @@ RESERVED_SLUGS = frozenset({
 })
 
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_SCRIPT_STYLE_BLOCK_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _PERSON_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z .'\-]{1,59}$")
 _ORG_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .'\-&]{1,59}$")
@@ -57,6 +58,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$")
 
 def strip_control_and_html(value: str) -> str:
     cleaned = _CONTROL_CHARS_RE.sub("", value or "")
+    cleaned = _SCRIPT_STYLE_BLOCK_RE.sub("", cleaned)
     cleaned = _HTML_TAG_RE.sub("", cleaned)
     return cleaned
 

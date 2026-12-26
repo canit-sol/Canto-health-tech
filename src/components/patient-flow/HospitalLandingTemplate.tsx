@@ -85,6 +85,13 @@ export interface HospitalLandingDoctor {
   social_links?: Record<string, string> | null;
 }
 
+export interface HospitalLandingFaq {
+  id?: string;
+  question: string;
+  answer: string;
+  sort_order?: number;
+}
+
 export interface HospitalLandingCounts {
   active_doctors_count: number;
   specialities_count: number;
@@ -189,6 +196,7 @@ interface HospitalLandingTemplateProps {
   branches: HospitalLandingBranch[];
   specialities?: HospitalLandingSpeciality[];
   doctors?: HospitalLandingDoctor[];
+  faqs?: HospitalLandingFaq[];
   counts?: HospitalLandingCounts;
   onBookAppointment: () => void;
   onBookBranch?: (branchSlug: string) => void;
@@ -210,6 +218,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   branches,
   specialities = [],
   doctors = [],
+  faqs = [],
   counts,
   onBookAppointment,
   onBookBranch,
@@ -550,47 +559,10 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
     };
   }, [branches, doctors, searchQuery, specialities]);
 
-  // Data-driven Patient Information & Visiting Guide
-  const patientGuideItems: Array<{ q: string; a: string }> = [];
-  if (branches.length > 0) {
-    const branchSummary = branches
-      .map((b) => {
-        const addr = formatDeduplicatedAddress([b.address_line1, b.city, b.state]);
-        return addr ? `${b.name} (${addr})` : b.name;
-      })
-      .join(' · ');
-    patientGuideItems.push({
-      q: branches.length === 1 ? 'Where is the hospital located?' : 'Which branches can I visit?',
-      a: `${hospital.name} serves patients at: ${branchSummary}.`,
-    });
-  }
-  if (specialities.length > 0) {
-    patientGuideItems.push({
-      q: 'How do I book an appointment online?',
-      a: `Use the Appointment Finder above or click "Book Appointment" to select your branch, speciality (${specialities
-        .slice(0, 4)
-        .map((s) => s.name)
-        .join(', ')}${specialities.length > 4 ? ', and more' : ''}), doctor, and available time slot.`,
-    });
-  }
-  if (primaryHours || primaryEmergency) {
-    const parts: string[] = [];
-    if (primaryHours) parts.push(`Operating hours: ${primaryHours}.`);
-    if (primaryEmergency) parts.push(`Emergency helpline: ${primaryEmergency}.`);
-    patientGuideItems.push({
-      q: 'What are the visiting hours and emergency contact details?',
-      a: parts.join(' '),
-    });
-  }
-  if ((hospital.contact_phone || '').trim() || (hospital.contact_email || '').trim()) {
-    const contactParts: string[] = [];
-    if ((hospital.contact_phone || '').trim()) contactParts.push(`Phone: ${hospital.contact_phone}`);
-    if ((hospital.contact_email || '').trim()) contactParts.push(`Email: ${hospital.contact_email}`);
-    patientGuideItems.push({
-      q: `How can I reach ${hospital.name} directly?`,
-      a: contactParts.join(' · '),
-    });
-  }
+  // Backend-driven hospital-specific FAQs (published records only; hidden when empty)
+  const patientGuideItems: Array<{ q: string; a: string }> = (Array.isArray(faqs) ? faqs : [])
+    .filter((f) => f && f.question?.trim() && f.answer?.trim())
+    .map((f) => ({ q: f.question.trim(), a: f.answer.trim() }));
 
   const hasFooterData = Boolean(
     (hospital.contact_phone || '').trim() ||

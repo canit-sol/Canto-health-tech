@@ -20,6 +20,7 @@ TABLES_TOPOLOGICAL_ORDER = [
 
     # Level 2: Facilities, Clinical Identities, Sessions, Media & Audit Logs
     "hospital_licenses",
+    "hospital_faqs",
     "branches",
     "hospital_specialities",
     "doctors",
@@ -217,6 +218,18 @@ CATALYST_TABLE_SCHEMAS = {
             {"name": "warn_7d_sent", "type": "Boolean", "is_mandatory": False, "default": False},
             {"name": "warn_90pct_sent", "type": "Boolean", "is_mandatory": False, "default": False},
             {"name": "updated_by", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
+            {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
+        ]
+    },
+    "hospital_faqs": {
+        "columns": [
+            {"name": "id", "type": "Var Char", "max_length": 64, "is_unique": True, "is_mandatory": True},
+            {"name": "hospital_id", "type": "Foreign Key", "parent_table": "hospitals", "is_mandatory": True},
+            {"name": "question", "type": "Var Char", "max_length": 255, "is_mandatory": True},
+            {"name": "answer", "type": "Text", "is_mandatory": True},
+            {"name": "sort_order", "type": "Int", "is_mandatory": True, "default": 0},
+            {"name": "is_published", "type": "Boolean", "is_mandatory": True, "default": True},
             {"name": "created_at", "type": "Var Char", "max_length": 64, "is_mandatory": False},
             {"name": "updated_at", "type": "Var Char", "max_length": 64, "is_mandatory": False}
         ]

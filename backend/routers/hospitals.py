@@ -4,7 +4,7 @@ import secrets
 from typing import List, Optional, Any, Dict
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from catalyst_store import catalyst_store, CatalystDuplicateError
 from auth import (
@@ -1587,3 +1587,204 @@ def create_hospital_admin(
         resp["set_password_token"] = raw_token
         resp["set_password_link"] = f"/set-password?token={raw_token}"
     return resp
+
+
+# ==============================================================================
+# HOSPITAL-SPECIFIC FAQS (CREATE, LIST, EDIT, DELETE, REORDER)
+# ==============================================================================
+
+
+MAX_FAQS_PER_HOSPITAL = 50
+
+
+class HospitalFaqCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(..., min_length=1, max_length=255)
+    answer: str = Field(..., min_length=1, max_length=2000)
+    is_published: bool = True
+    sort_order: Optional[int] = Field(None, ge=0, le=1000)
+
+
+class HospitalFaqUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: Optional[str] = Field(None, min_length=1, max_length=255)
+    answer: Optional[str] = Field(None, min_length=1, max_length=2000)
+    is_published: Optional[bool] = None
+    sort_order: Optional[int] = Field(None, ge=0, le=1000)
+
+
+class HospitalFaqReorderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    faq_ids: List[str] = Field(..., min_length=1, max_length=100)
+
+
+def _authorize_hospital_faq_admin(hospital_id: str, user: UserContext) -> Dict[str, Any]:
+    h = catalyst_store.find_one("hospitals", id=hospital_id)
+    if not h:
+        raise HTTPException(status_code=404, detail="Hospital not found.")
+    if not user.is_super_admin and (not user.is_hospital_admin or hospital_id not in user.hospital_ids):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: You do not have access to manage FAQs for this hospital.",
+        )
+    return h
+
+
+def _clean_faq_text(val: str, min_len: int, max_len: int, label: str) -> str:
+    from validators import strip_control_and_html
+    cleaned = strip_control_and_html(val).strip()
+    if len(cleaned) < min_len:
+        raise HTTPException(status_code=422, detail=f"{label} must be at least {min_len} characters.")
+    if len(cleaned) > max_len:
+        raise HTTPException(status_code=422, detail=f"{label} must be at most {max_len} characters.")
+    return cleaned
+
+
+def _invalidate_faq_landing_cache(hosp: Dict[str, Any]) -> None:
+    try:
+        from routers.patient_flow import invalidate_landing_cache
+        slug = hosp.get("slug")
+        hosp_id = hosp.get("id")
+        if slug or hosp_id:
+            invalidate_landing_cache(
+                hospital_id=str(hosp_id) if hosp_id else None,
+                slug=str(slug) if slug else None,
+            )
+    except Exception:
+        pass
+
+
+@router.get("/{hospital_id}/faqs")
+def list_hospital_faqs(
+    hospital_id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Returns all FAQs (published & draft) for a hospital, ordered by sort_order."""
+    _authorize_hospital_faq_admin(hospital_id, user)
+    rows = catalyst_store.select("hospital_faqs", where={"hospital_id": hospital_id})
+    rows.sort(key=lambda r: (int(r.get("sort_order") or 0), str(r.get("created_at") or "")))
+    return {"hospital_id": hospital_id, "faqs": rows}
+
+
+@router.post("/{hospital_id}/faqs", status_code=201)
+def create_hospital_faq(
+    hospital_id: str,
+    req: HospitalFaqCreateRequest,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Creates a new hospital-specific FAQ in Catalyst Data Store."""
+    hosp = _authorize_hospital_faq_admin(hospital_id, user)
+    question = _clean_faq_text(req.question, 5, 255, "Question")
+    answer = _clean_faq_text(req.answer, 5, 2000, "Answer")
+
+    existing = catalyst_store.select("hospital_faqs", where={"hospital_id": hospital_id})
+    if len(existing) >= MAX_FAQS_PER_HOSPITAL:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Maximum of {MAX_FAQS_PER_HOSPITAL} FAQs allowed per hospital.",
+        )
+    next_order = (
+        req.sort_order
+        if req.sort_order is not None
+        else (max((int(r.get("sort_order") or 0) for r in existing), default=-1) + 1)
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    created = catalyst_store.insert(
+        "hospital_faqs",
+        {
+            "id": f"faq-{secrets.token_hex(6)}",
+            "hospital_id": hospital_id,
+            "question": question,
+            "answer": answer,
+            "sort_order": next_order,
+            "is_published": bool(req.is_published),
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        },
+    )
+    _invalidate_faq_landing_cache(hosp)
+    return {"success": True, "faq": created}
+
+
+@router.put("/{hospital_id}/faqs/reorder")
+def reorder_hospital_faqs(
+    hospital_id: str,
+    req: HospitalFaqReorderRequest,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Updates sort_order for a hospital's FAQs based on the provided ordered ID list."""
+    hosp = _authorize_hospital_faq_admin(hospital_id, user)
+    rows = catalyst_store.select("hospital_faqs", where={"hospital_id": hospital_id})
+    rows.sort(key=lambda r: (int(r.get("sort_order") or 0), str(r.get("created_at") or "")))
+    by_id = {str(r.get("id")): r for r in rows if r.get("id")}
+    seen: set[str] = set()
+    ordered_ids: List[str] = []
+    for fid in req.faq_ids:
+        fid_s = str(fid).strip()
+        if fid_s in by_id and fid_s not in seen:
+            seen.add(fid_s)
+            ordered_ids.append(fid_s)
+    # Append any existing FAQs omitted from the payload so sort_order stays unique
+    for r in rows:
+        fid_s = str(r.get("id") or "")
+        if fid_s and fid_s not in seen:
+            seen.add(fid_s)
+            ordered_ids.append(fid_s)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for idx, fid in enumerate(ordered_ids):
+        catalyst_store.update_by_rowid(
+            "hospital_faqs",
+            str(by_id[fid]["ROWID"]),
+            {"sort_order": idx, "updated_at": now_iso},
+        )
+    _invalidate_faq_landing_cache(hosp)
+    refreshed = catalyst_store.select("hospital_faqs", where={"hospital_id": hospital_id})
+    refreshed.sort(key=lambda r: (int(r.get("sort_order") or 0), str(r.get("created_at") or "")))
+    return {"success": True, "faqs": refreshed}
+
+
+@router.put("/{hospital_id}/faqs/{faq_id}")
+def update_hospital_faq(
+    hospital_id: str,
+    faq_id: str,
+    req: HospitalFaqUpdateRequest,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Updates a hospital FAQ (tenant-isolated)."""
+    hosp = _authorize_hospital_faq_admin(hospital_id, user)
+    row = catalyst_store.find_one("hospital_faqs", id=faq_id, hospital_id=hospital_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="FAQ not found.")
+
+    updates: Dict[str, Any] = {"updated_at": datetime.now(timezone.utc).isoformat()}
+    if req.question is not None:
+        updates["question"] = _clean_faq_text(req.question, 5, 255, "Question")
+    if req.answer is not None:
+        updates["answer"] = _clean_faq_text(req.answer, 5, 2000, "Answer")
+    if req.is_published is not None:
+        updates["is_published"] = bool(req.is_published)
+    if req.sort_order is not None:
+        updates["sort_order"] = int(req.sort_order)
+
+    updated = catalyst_store.update_by_rowid("hospital_faqs", str(row["ROWID"]), updates)
+    _invalidate_faq_landing_cache(hosp)
+    return {"success": True, "faq": updated}
+
+
+@router.delete("/{hospital_id}/faqs/{faq_id}")
+def delete_hospital_faq(
+    hospital_id: str,
+    faq_id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """Deletes a hospital FAQ (tenant-isolated)."""
+    hosp = _authorize_hospital_faq_admin(hospital_id, user)
+    row = catalyst_store.find_one("hospital_faqs", id=faq_id, hospital_id=hospital_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="FAQ not found.")
+    catalyst_store.delete_by_rowid("hospital_faqs", str(row["ROWID"]))
+    _invalidate_faq_landing_cache(hosp)
+    return {"success": True, "deleted_id": faq_id}

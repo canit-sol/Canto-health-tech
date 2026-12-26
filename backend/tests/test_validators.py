@@ -95,7 +95,7 @@ class TestValidators(unittest.TestCase):
         self.assertEqual(validate_slot_duration(20), 20)
         with self.assertRaises(ValueError):
             validate_slot_duration(25)
-        self.assertEqual(validate_text_area("<script>hi</script>Note\x00", max_len=300), "hiNote")
+        self.assertEqual(validate_text_area("<script>hi</script>Note\x00", max_len=300), "Note")
         self.assertEqual(validate_slug("rps-main"), "rps-main")
         for bad in ("ab", "-rps", "rps-", "admin", "rps!"):
             with self.assertRaises(ValueError):
