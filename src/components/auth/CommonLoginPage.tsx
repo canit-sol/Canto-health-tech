@@ -119,6 +119,12 @@ export const CommonLoginPage: React.FC<CommonLoginPageProps> = ({
         name: authData.user.name || fullName,
       };
 
+      // Clear any previous role sessions in this browser before storing the newly authenticated role
+      for (const k of ['canto_developer_session', 'canto_hospital_admin_session', 'canto_doctor_session', 'canto_patient_session']) {
+        sessionStorage.removeItem(k);
+        localStorage.removeItem(k);
+      }
+
       if (roles.includes('super_admin')) {
         sessionStorage.setItem(
           'canto_developer_session',
