@@ -16,12 +16,17 @@ import json
 import html
 import uuid
 import time
+import secrets
 from datetime import datetime, date, timedelta, timezone
 from zoneinfo import ZoneInfo
 from typing import Optional, Dict, List, Any, Tuple
 from fastapi import APIRouter, HTTPException, Request, Response, status, Depends
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+from auth_utils import create_signed_token, verify_signed_token
+from config import get_master_key
+from validators import strip_control_and_html
 
 from catalyst_store import catalyst_store, CatalystDuplicateError
 from hospital_profile_utils import (
@@ -1620,6 +1625,32 @@ def _validate_and_normalize_booking(req: PatientBookingRequest, now_iso: str) ->
     }
 
 
+def _next_digital_token(
+    doctor_id: str,
+    appointment_date: str,
+    exclude_appt_id: Optional[str] = None,
+) -> str:
+    """Computes the next collision-free TK-XX queue token for (doctor_id, appointment_date)."""
+    rows = catalyst_store.select(
+        "appointments",
+        where={"doctor_id": doctor_id, "appointment_date": appointment_date},
+    )
+    max_num = 0
+    active_count = 0
+    for r in rows:
+        if exclude_appt_id and r.get("id") == exclude_appt_id:
+            continue
+        if (r.get("status") or "").lower() == "cancelled":
+            continue
+        active_count += 1
+        tok = str(r.get("digital_token") or "").strip()
+        m = re.match(r"^TK-(\d+)$", tok, re.IGNORECASE)
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    next_num = max(max_num, active_count) + 1
+    return f"TK-{next_num:02d}"
+
+
 @router.post("/book", status_code=status.HTTP_201_CREATED)
 def book_appointment_flow(req: PatientBookingRequest, request: Request):
     """
@@ -1737,13 +1768,7 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
             detail="This time slot has already been booked.",
         )
 
-    cnt = len(
-        catalyst_store.select(
-            "appointments",
-            where={"doctor_id": doctor_id, "appointment_date": req.appointment_date},
-        )
-    )
-    digital_token = f"TK-{(cnt + 1):02d}"
+    digital_token = _next_digital_token(doctor_id, req.appointment_date)
 
     try:
         catalyst_store.insert(
@@ -1900,11 +1925,22 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
         )
         whatsapp_sent = True
 
+    manage_token = create_signed_token(
+        {
+            "purpose": "patient_manage",
+            "appt_id": appt_id,
+            "booking_ref": booking_ref,
+        },
+        get_master_key(),
+        expires_in_seconds=86400 * 90,
+    )
+
     return {
         "success": True,
         "appointment_id": appt_id,
         "booking_reference": booking_ref,
         "digital_token": digital_token,
+        "manage_token": manage_token,
         "hospital": {"id": h["id"], "name": h.get("name"), "slug": h.get("slug")},
         "branch": {
             "id": b["id"],
@@ -1930,4 +1966,410 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
         "patient_phone": validated["phone"],
         "status": "booked",
         "message": "Your in-person consultation appointment is booked.",
+    }
+
+
+# ==============================================================================
+# 8. VERIFIED PUBLIC PATIENT APPOINTMENT EDIT (RESCHEDULE) & CANCEL
+# ==============================================================================
+
+
+class PublicCancelBookingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_phone: str = Field(..., min_length=8, max_length=30)
+    reason: Optional[str] = Field(default=None, max_length=300)
+    manage_token: Optional[str] = Field(default=None, max_length=1024)
+
+
+class PublicRescheduleBookingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_phone: str = Field(..., min_length=8, max_length=30)
+    appointment_date: str = Field(..., min_length=10, max_length=10)
+    start_time: str = Field(..., min_length=4, max_length=8)
+    end_time: Optional[str] = Field(default=None, max_length=8)
+    manage_token: Optional[str] = Field(default=None, max_length=1024)
+
+
+def _extract_india_mobile_10(raw_phone: Optional[str], *, raise_on_invalid: bool = False) -> str:
+    digits = re.sub(r"\D", "", str(raw_phone or "").strip())
+    if digits.startswith("91") and len(digits) > 10:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not _MOBILE_10_RE.match(digits):
+        if raise_on_invalid:
+            raise HTTPException(
+                status_code=422,
+                detail="Enter a valid 10-digit mobile number starting with 6, 7, 8, or 9.",
+            )
+        return ""
+    return digits
+
+
+def _verify_public_appointment_owner(
+    booking_reference: str,
+    patient_phone: str,
+    manage_token: Optional[str],
+    client_ip: str,
+) -> Dict[str, Any]:
+    """
+    Verifies patient ownership of a public booking before allowing edit or cancellation:
+    - Validates 10-digit mobile input first (422 before consuming rate-limit quota)
+    - Enforces IP and per-reference rate limits
+    - Constant-time comparison against stored appointment mobile number
+    - Verifies HMAC manage_token signature/claims if supplied
+    """
+    ref_clean = str(booking_reference or "").strip().upper()
+    if not ref_clean or len(ref_clean) > 32:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
+
+    submitted_10 = _extract_india_mobile_10(patient_phone, raise_on_invalid=True)
+
+    check_ip_rate_limit(client_ip)
+    if not check_rate_limit(f"manage_ref:{ref_clean}", max_requests=6, window_seconds=300):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many verification attempts for this booking. Please wait a few minutes.",
+        )
+
+    appt = catalyst_store.find_one("appointments", booking_reference=ref_clean)
+    if not appt:
+        raise HTTPException(status_code=404, detail="Appointment not found.")
+
+    stored_10 = _extract_india_mobile_10(appt.get("patient_phone"), raise_on_invalid=False)
+    if not stored_10 or not secrets.compare_digest(submitted_10, stored_10):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The mobile number entered does not match this booking.",
+        )
+
+    if manage_token and str(manage_token).strip():
+        claims = verify_signed_token(str(manage_token).strip(), get_master_key())
+        if (
+            not claims
+            or claims.get("purpose") != "patient_manage"
+            or claims.get("appt_id") != appt.get("id")
+            or str(claims.get("booking_ref") or "").upper() != ref_clean
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid or expired booking verification session.",
+            )
+
+    return appt
+
+
+@router.post("/appointments/{booking_reference}/cancel")
+def cancel_public_appointment(
+    booking_reference: str,
+    req: PublicCancelBookingRequest,
+    request: Request,
+):
+    """
+    Verified patient cancellation on the public confirmation screen:
+    - Verifies patient mobile ownership (& HMAC token if provided)
+    - Marks appointment 'cancelled' in Catalyst Data Store
+    - Releases atomic Catalyst slot lock and any linked appointment_slots row immediately
+    - Records status transition in appointment_status_history
+    """
+    client_ip = get_client_ip(request)
+    appt = _verify_public_appointment_owner(
+        booking_reference=booking_reference,
+        patient_phone=req.patient_phone,
+        manage_token=req.manage_token,
+        client_ip=client_ip,
+    )
+
+    cur_status = (appt.get("status") or "").strip().lower()
+    if cur_status == "cancelled":
+        raise HTTPException(status_code=400, detail="This appointment has already been cancelled.")
+    if cur_status in ("completed", "in_consultation", "no_show"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot cancel an appointment with status '{cur_status}'.",
+        )
+
+    clean_reason = strip_control_and_html(req.reason or "").strip()
+    if len(clean_reason) > 300:
+        raise HTTPException(status_code=422, detail="Cancellation reason must be 300 characters or fewer.")
+    if not clean_reason:
+        clean_reason = "Cancelled by patient"
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    catalyst_store.update_by_rowid(
+        "appointments",
+        str(appt["ROWID"]),
+        {
+            "status": "cancelled",
+            "cancellation_reason": clean_reason,
+            "cancelled_at": now_iso,
+            "updated_at": now_iso,
+        },
+    )
+
+    # Free discrete slot row if present
+    if appt.get("slot_id"):
+        slot_row = catalyst_store.find_one("appointment_slots", id=appt["slot_id"])
+        if slot_row:
+            catalyst_store.update_by_rowid("appointment_slots", str(slot_row["ROWID"]), {"status": "available"})
+
+    # Release atomic Catalyst slot lock so the slot is immediately bookable again
+    old_date = str(appt.get("appointment_date") or "")[:10]
+    old_start = str(appt.get("start_time") or "").strip()
+    if appt.get("doctor_assignment_id") and old_date and old_start:
+        old_lock_key = f"{appt['doctor_assignment_id']}_{old_date}_{old_start}"
+        catalyst_store.release_slot_lock(old_lock_key)
+
+    # Record audit trail in appointment_status_history
+    try:
+        catalyst_store.insert(
+            "appointment_status_history",
+            {
+                "id": f"ash-{uuid.uuid4().hex[:12]}",
+                "appointment_id": appt["id"],
+                "old_status": cur_status or "booked",
+                "new_status": "cancelled",
+                "changed_at": now_iso,
+            },
+        )
+    except Exception:
+        pass
+
+    if bool(appt.get("whatsapp_consent")) and appt.get("patient_phone"):
+        try:
+            catalyst_store.insert(
+                "whatsapp_notifications",
+                {
+                    "id": f"notif-cancel-{uuid.uuid4().hex[:10]}",
+                    "appointment_id": appt["id"],
+                    "patient_id": appt.get("patient_id") or "guest",
+                    "patient_phone": appt["patient_phone"],
+                    "template_id": "canto_appointment_cancelled_v1",
+                    "template_params": json.dumps(
+                        {
+                            "patient_name": appt.get("patient_name") or "Patient",
+                            "booking_reference": appt.get("booking_reference"),
+                            "date": old_date,
+                            "time": old_start,
+                        }
+                    ),
+                    "simulated_message_id": f"sim_cpaas_{uuid.uuid4().hex[:10]}",
+                    "status": "delivered",
+                    "notification_status": "delivered",
+                    "attempt_count": 1,
+                    "submitted_at": now_iso,
+                    "delivered_at": now_iso,
+                    "created_at": now_iso,
+                },
+            )
+        except Exception:
+            pass
+
+    return {
+        "success": True,
+        "appointment_id": appt["id"],
+        "booking_reference": appt.get("booking_reference"),
+        "status": "cancelled",
+        "cancelled_at": now_iso,
+        "cancellation_reason": clean_reason,
+        "message": "Your appointment has been cancelled and the time slot has been released.",
+    }
+
+
+@router.post("/appointments/{booking_reference}/reschedule")
+def reschedule_public_appointment(
+    booking_reference: str,
+    req: PublicRescheduleBookingRequest,
+    request: Request,
+):
+    """
+    Verified patient reschedule on the public confirmation screen:
+    - Verifies patient mobile ownership (& HMAC token if provided)
+    - Validates target date (today..+90 days in branch timezone) and real schedule slot availability
+    - Acquires new atomic Catalyst slot lock BEFORE updating appointment, preventing double-booking
+    - Updates queue token when moving to a new date and releases old slot lock cleanly
+    """
+    client_ip = get_client_ip(request)
+    appt = _verify_public_appointment_owner(
+        booking_reference=booking_reference,
+        patient_phone=req.patient_phone,
+        manage_token=req.manage_token,
+        client_ip=client_ip,
+    )
+
+    cur_status = (appt.get("status") or "").strip().lower()
+    if cur_status == "cancelled":
+        raise HTTPException(
+            status_code=400,
+            detail="Cancelled appointments cannot be edited. Please book a new appointment.",
+        )
+    if cur_status in ("completed", "in_consultation", "no_show"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot reschedule an appointment with status '{cur_status}'.",
+        )
+
+    try:
+        req_date = datetime.strptime(req.appointment_date.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid date format. Expected YYYY-MM-DD.")
+
+    new_date_str = req_date.strftime("%Y-%m-%d")
+    new_start = req.start_time.strip()
+    if not re.match(r"^\d{2}:\d{2}$", new_start):
+        raise HTTPException(status_code=422, detail="Invalid start time format. Expected HH:MM.")
+
+    old_date = str(appt.get("appointment_date") or "")[:10]
+    old_start = str(appt.get("start_time") or "").strip()
+    if new_date_str == old_date and new_start == old_start:
+        raise HTTPException(status_code=400, detail="Please select a different date or time slot.")
+
+    h = catalyst_store.find_one("hospitals", id=appt.get("hospital_id"), is_active=True)
+    if not h or not bool(h.get("is_published")):
+        raise HTTPException(status_code=404, detail="Hospital is currently unavailable for online rescheduling.")
+
+    b = catalyst_store.find_one("branches", id=appt.get("branch_id"), is_active=True)
+    if not b:
+        raise HTTPException(status_code=404, detail="Branch is no longer active.")
+
+    assignment_id = appt.get("doctor_assignment_id")
+    da = catalyst_store.find_one("doctor_assignments", id=assignment_id, is_active=True) if assignment_id else None
+    if not da:
+        raise HTTPException(status_code=404, detail="Doctor schedule is no longer active at this branch.")
+
+    branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
+    today_in_branch = datetime.now(branch_tz).date()
+    if req_date < today_in_branch:
+        raise HTTPException(status_code=422, detail="Appointment date cannot be in the past.")
+    if (req_date - today_in_branch).days > 90:
+        raise HTTPException(status_code=422, detail="Appointments can only be scheduled up to 90 days ahead.")
+
+    # Check if another non-cancelled appointment already holds this slot
+    conflicting = [
+        a
+        for a in catalyst_store.select(
+            "appointments",
+            where={
+                "doctor_assignment_id": assignment_id,
+                "appointment_date": new_date_str,
+                "start_time": new_start,
+            },
+        )
+        if a.get("id") != appt.get("id") and (a.get("status") or "").lower() != "cancelled"
+    ]
+    if conflicting:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked. Please select another slot.",
+        )
+
+    # Verify the requested slot is genuinely part of the doctor's available schedule
+    slot_result = _compute_slots_for_date(assignment_id, b["id"], h["id"], req_date, branch_tz)
+    if slot_result.get("blocked"):
+        raise HTTPException(
+            status_code=400,
+            detail=slot_result.get("message") or "Doctor is not available on the selected date.",
+        )
+    matched_slot = next(
+        (s for s in (slot_result.get("slots") or []) if s.get("start_time") == new_start),
+        None,
+    )
+    if not matched_slot:
+        raise HTTPException(
+            status_code=400,
+            detail=slot_result.get("message") or "Selected time slot is not available for this doctor.",
+        )
+    canonical_end = matched_slot["end_time"]
+
+    # Acquire atomic lock on NEW slot before mutating appointment or releasing old lock
+    new_lock_key = f"{assignment_id}_{new_date_str}_{new_start}"
+    old_lock_key = f"{assignment_id}_{old_date}_{old_start}"
+    try:
+        catalyst_store.acquire_slot_lock(
+            new_lock_key,
+            f"lock-{uuid.uuid4().hex[:12]}",
+            appointment_id=appt["id"],
+        )
+    except CatalystDuplicateError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked. Please select another slot.",
+        )
+
+    new_digital_token = (
+        _next_digital_token(appt["doctor_id"], new_date_str, exclude_appt_id=appt["id"])
+        if new_date_str != old_date or not appt.get("digital_token")
+        else str(appt.get("digital_token"))
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    try:
+        catalyst_store.update_by_rowid(
+            "appointments",
+            str(appt["ROWID"]),
+            {
+                "appointment_date": new_date_str,
+                "start_time": new_start,
+                "end_time": canonical_end,
+                "time_slot": f"{new_start}-{canonical_end}",
+                "digital_token": new_digital_token,
+                "updated_at": now_iso,
+            },
+        )
+    except CatalystDuplicateError:
+        catalyst_store.release_slot_lock(new_lock_key)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This time slot has already been booked. Please select another slot.",
+        )
+    except Exception:
+        catalyst_store.release_slot_lock(new_lock_key)
+        raise
+
+    # Release old slot lock so previous slot becomes bookable immediately
+    if old_date and old_start and old_lock_key != new_lock_key:
+        catalyst_store.release_slot_lock(old_lock_key)
+
+    if bool(appt.get("whatsapp_consent")) and appt.get("patient_phone"):
+        try:
+            catalyst_store.insert(
+                "whatsapp_notifications",
+                {
+                    "id": f"notif-resched-{uuid.uuid4().hex[:10]}",
+                    "appointment_id": appt["id"],
+                    "patient_id": appt.get("patient_id") or "guest",
+                    "patient_phone": appt["patient_phone"],
+                    "template_id": "canto_appointment_rescheduled_v1",
+                    "template_params": json.dumps(
+                        {
+                            "patient_name": appt.get("patient_name") or "Patient",
+                            "booking_reference": appt.get("booking_reference"),
+                            "date": new_date_str,
+                            "time": new_start,
+                        }
+                    ),
+                    "simulated_message_id": f"sim_cpaas_{uuid.uuid4().hex[:10]}",
+                    "status": "delivered",
+                    "notification_status": "delivered",
+                    "attempt_count": 1,
+                    "submitted_at": now_iso,
+                    "delivered_at": now_iso,
+                    "created_at": now_iso,
+                },
+            )
+        except Exception:
+            pass
+
+    return {
+        "success": True,
+        "appointment_id": appt["id"],
+        "booking_reference": appt.get("booking_reference"),
+        "digital_token": new_digital_token,
+        "appointment_date": new_date_str,
+        "start_time": new_start,
+        "end_time": canonical_end,
+        "status": "booked",
+        "message": "Your appointment has been rescheduled.",
     }

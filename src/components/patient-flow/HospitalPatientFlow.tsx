@@ -4,6 +4,7 @@ import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { useToast } from '../common/Toast';
 import { PatientNotFound404 } from './PatientNotFound404';
 import { BranchSelectionStep } from './BranchSelectionStep';
+import { BookingConfirmationCard } from './BookingConfirmationCard';
 import { HospitalComingSoon } from './HospitalComingSoon';
 import { formatDeduplicatedAddress } from './HospitalLandingTemplate';
 import { DoctorSocialLinks as DoctorSocialIconLinks } from '../common/DoctorSocialLinks';
@@ -50,7 +51,6 @@ import {
   Baby,
   Ear,
   Check,
-  Printer,
   Search,
   Award,
   Info,
@@ -1159,130 +1159,21 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   }
 
   // ============================================================================
-  // STEP 5: CONFIRMED BOOKING RECEIPT SCREEN
+  // STEP 5: CONFIRMED BOOKING RECEIPT SCREEN (COMPACT + VERIFIED EDIT & CANCEL)
   // ============================================================================
   if (confirmedReceipt) {
     return (
-      <div className="min-h-screen bg-canvas py-8 sm:py-12">
-        <DSPageContainer className="max-w-[600px]">
-          <DSCard surface="white" padding="lg">
-            <div className="text-center mb-6">
-              <div
-                className="w-14 h-14 bg-accent-soft border border-accent-border rounded-2xl flex items-center justify-center mx-auto mb-4 text-accent"
-                aria-hidden="true"
-              >
-                <CheckCircle2 className="w-8 h-8" />
-              </div>
-              <div className="mb-3">
-                <DSBadge variant="success" size="sm">Booked</DSBadge>
-              </div>
-              <h1 className="font-semibold text-ds-h1 text-ink tracking-[-0.02em] break-words">
-                Your Consultation is Booked
-              </h1>
-              <p className="text-sm text-ink-muted mt-1.5">
-                Please present your digital queue token at reception upon arrival.
-              </p>
-            </div>
-
-            {/* Digital Queue Token Highlight (Soft Mint Surface) */}
-            <DSCard surface="mint" padding="md" className="text-center mb-5 shadow-none">
-              <DSSectionLabel className="text-accent">
-                Digital Queue Token
-              </DSSectionLabel>
-              <div className="font-semibold text-4xl sm:text-5xl text-accent my-1.5 tracking-wide tabular-nums">
-                {confirmedReceipt.digital_token}
-              </div>
-              <div className="text-xs text-accent tabular-nums">
-                Reference: {confirmedReceipt.booking_reference}
-              </div>
-            </DSCard>
-
-            {/* Appointment Details List */}
-            <div className="rounded-[20px] border border-ink-divider bg-white p-5 space-y-3.5 text-sm text-ink mb-6">
-              {confirmedReceipt.patient_name && (
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 border-b border-ink-divider pb-3">
-                  <span className="text-ink-muted">Patient</span>
-                  <span className="font-semibold text-ink sm:text-right">
-                    {confirmedReceipt.patient_name}
-                    {confirmedReceipt.patient_age !== null && confirmedReceipt.patient_age !== undefined
-                      ? ` (${confirmedReceipt.patient_age} yrs${confirmedReceipt.patient_gender ? `, ${confirmedReceipt.patient_gender}` : ''})`
-                      : ''}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 border-b border-ink-divider pb-3">
-                <span className="text-ink-muted">Clinician</span>
-                <span className="font-semibold text-ink sm:text-right">
-                  {confirmedReceipt.doctor?.name}
-                </span>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-1 border-b border-ink-divider pb-3">
-                <span className="text-ink-muted">Hospital &amp; Branch</span>
-                <div className="sm:text-right">
-                  <div className="font-semibold text-ink">{confirmedReceipt.hospital?.name}</div>
-                  {confirmedReceipt.branch?.name && (
-                    <div className="text-[13px] text-ink-muted">
-                      {[confirmedReceipt.branch.name, formatDeduplicatedAddress([confirmedReceipt.branch.address, confirmedReceipt.branch.city])]
-                        .filter(Boolean)
-                        .join(', ')}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 border-b border-ink-divider pb-3">
-                <span className="text-ink-muted">Date &amp; Slot</span>
-                <span className="font-semibold text-ink">
-                  {confirmedReceipt.appointment_date} · {confirmedReceipt.start_time} – {confirmedReceipt.end_time}
-                </span>
-              </div>
-
-              <div className={`flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 ${confirmedReceipt.consultation_fee != null ? 'border-b border-ink-divider pb-3' : ''}`}>
-                <span className="text-ink-muted">Visit Type</span>
-                <span className="font-semibold text-accent inline-flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  In-Person Clinical Visit
-                </span>
-              </div>
-
-              {confirmedReceipt.consultation_fee != null && (
-                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1">
-                  <span className="text-ink-muted">Consultation Fee</span>
-                  <span className="font-semibold text-ink">
-                    ₹{confirmedReceipt.consultation_fee} · Pay at the hospital
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              <DSButton
-                variant="primary"
-                size="lg"
-                fullWidth
-                onClick={() => {
-                  setConfirmedReceipt(null);
-                  navigate(`/${hospitalSlug}`);
-                }}
-              >
-                Book Another Appointment
-              </DSButton>
-
-              <DSButton
-                variant="secondary"
-                size="md"
-                fullWidth
-                icon={<Printer className="w-5 h-5" />}
-                onClick={() => window.print()}
-              >
-                Print / Save Confirmation
-              </DSButton>
-            </div>
-          </DSCard>
-        </DSPageContainer>
-      </div>
+      <BookingConfirmationCard
+        receipt={confirmedReceipt}
+        hospitalSlug={hospitalSlug}
+        fallbackBranchSlug={selectedBranchSlug}
+        fallbackDoctorSlug={selectedDoctorSlug}
+        onUpdateReceipt={(next) => setConfirmedReceipt(next)}
+        onBookAnother={() => {
+          setConfirmedReceipt(null);
+          navigate(`/${hospitalSlug}`);
+        }}
+      />
     );
   }
 
