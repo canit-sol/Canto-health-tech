@@ -3,6 +3,7 @@ import { Search, Filter, ShieldCheck, MapPin, Calendar, Star, Clock } from 'luci
 import { Doctor, Speciality, Branch } from '../../types/database';
 import { Button } from '../common/Button';
 import { Badge } from '../common/Badge';
+import { apiUrl } from '../../lib/apiConfig';
 
 interface DoctorDiscoveryProps {
   doctors: Doctor[];
@@ -130,7 +131,7 @@ export const DoctorDiscovery: React.FC<DoctorDiscoveryProps> = ({
             >
               <div className="flex items-start gap-4 flex-1">
                 <img
-                  src={doc.profile.avatar_url}
+                  src={apiUrl(doc.profile.avatar_url || '')}
                   alt={doc.profile.first_name}
                   className="w-16 h-16 rounded-full object-cover border border-ink-divider shrink-0"
                 />

@@ -1295,7 +1295,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="flex items-center gap-3 min-w-0">
                             <div className="w-10 h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center shrink-0 text-slate-700 font-bold text-xs">
                               {h.logo_url ? (
-                                <img src={h.logo_url} alt={h.name} className="w-full h-full object-contain rounded-xl p-1" />
+                                <img src={apiUrl(h.logo_url)} alt={h.name} className="w-full h-full object-contain rounded-xl p-1" />
                               ) : (
                                 (h.name || 'H').substring(0, 2).toUpperCase()
                               )}
@@ -1555,7 +1555,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <div className="flex items-center gap-3.5 min-w-0">
                             <div className="w-11 h-11 rounded-2xl bg-canvas border border-ink-divider flex items-center justify-center shrink-0 overflow-hidden">
                               {hosp.logo_url && hosp.logo_url !== '/CANTO.png' ? (
-                                <img src={hosp.logo_url} alt={hosp.name} className="w-full h-full object-cover" />
+                                <img src={apiUrl(hosp.logo_url)} alt={hosp.name} className="w-full h-full object-cover" />
                               ) : (
                                 <Building2 className="w-4 h-4 text-ink-muted" />
                               )}

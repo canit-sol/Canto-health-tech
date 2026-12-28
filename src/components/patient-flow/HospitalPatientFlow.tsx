@@ -1294,7 +1294,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
           >
             {hospital?.logo_url ? (
               <img
-                src={hospital.logo_url}
+                src={apiUrl(hospital.logo_url)}
                 alt={hospital.name}
                 className="h-10 w-auto max-w-[160px] object-contain shrink-0"
               />
@@ -1622,7 +1622,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         <div className="flex items-start gap-3.5">
                           {doc.avatar_url ? (
                             <img
-                              src={doc.avatar_url}
+                              src={apiUrl(doc.avatar_url)}
                               alt={doc.name}
                               className="w-12 h-12 rounded-xl object-cover border border-ink-divider shrink-0"
                             />
@@ -1782,7 +1782,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                   <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0">
                     {activeDoctor?.avatar_url ? (
                       <img
-                        src={activeDoctor.avatar_url}
+                        src={apiUrl(activeDoctor.avatar_url)}
                         alt={activeDoctor.name}
                         className="w-full h-full object-cover"
                       />

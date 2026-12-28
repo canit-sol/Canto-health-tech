@@ -1,6 +1,7 @@
 import React from 'react';
 import { Clock, Mail, Phone } from 'lucide-react';
 import { DSCard, DSSectionLabel } from '../design-system';
+import { apiUrl } from '../../lib/apiConfig';
 
 interface HospitalComingSoonProps {
   hospitalName?: string | null;
@@ -29,7 +30,7 @@ export const HospitalComingSoon: React.FC<HospitalComingSoonProps> = ({
       <DSCard surface="white" padding="lg" className="w-full max-w-[480px] text-center space-y-5">
         {isSafeLogoUrl(logoUrl) ? (
           <img
-            src={logoUrl!}
+            src={apiUrl(logoUrl!)}
             alt={hospitalName || 'Hospital logo'}
             className="w-12 h-12 rounded-xl object-cover border border-ink-divider mx-auto bg-white"
           />

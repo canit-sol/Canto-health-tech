@@ -8,6 +8,13 @@
   --bg-surface-white: #FFFFFF;
   --bg-surface-subtle: #F1F5F9;
 
+  /* ── Soft Flowing Wave Surfaces (Public Hospital Landing) ── */
+  --wave-white: #FFFFFF;
+  --wave-canvas: #F7F9FC;
+  --wave-ice: #EEF5FC;
+  --wave-mist: #E7F1F8;
+  --wave-teal-soft: #EAF4F6;
+
   --accent-primary: #021245;        /* 17.87:1 WCAG AAA contrast with #FFFFFF */
   --accent-primary-hover: #0F2F7A;  /* 12.30:1 WCAG AAA contrast with #FFFFFF */
   --accent-soft: #E8EEFB;           /* Soft highlight surface with #021245 navy text */

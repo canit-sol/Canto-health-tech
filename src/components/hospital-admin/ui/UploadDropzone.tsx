@@ -168,7 +168,7 @@ export const UploadDropzone: React.FC<UploadDropzoneProps> = ({
               }`}
             >
               <img
-                src={value}
+                src={apiUrl(value)}
                 alt={`${label} preview`}
                 className="w-full h-full object-contain"
               />

@@ -227,7 +227,7 @@ export const HospitalLandingPage: React.FC<HospitalLandingPageProps> = ({ slug }
               {/* Logo / Badge */}
               <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl bg-accent-soft border border-ink-border flex items-center justify-center shrink-0 overflow-hidden shadow-sm">
                 {hospital.logo_url && hospital.logo_url !== '/CANTO.png' ? (
-                  <img src={hospital.logo_url} alt={hospital.name} className="w-full h-full object-cover" />
+                  <img src={apiUrl(hospital.logo_url)} alt={hospital.name} className="w-full h-full object-cover" />
                 ) : (
                   <Building2 className="w-10 h-10 text-accent" />
                 )}
@@ -486,7 +486,7 @@ export const HospitalLandingPage: React.FC<HospitalLandingPageProps> = ({ slug }
                       <div className="w-16 h-16 rounded-xl overflow-hidden bg-gray-100 border border-ink-divider shrink-0">
                         {doctor.profile.avatar_url ? (
                           <img
-                            src={doctor.profile.avatar_url}
+                            src={apiUrl(doctor.profile.avatar_url)}
                             alt={docFullName}
                             className="w-full h-full object-cover"
                           />

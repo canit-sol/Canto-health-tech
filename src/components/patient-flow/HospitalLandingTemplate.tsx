@@ -31,6 +31,7 @@ import { apiUrl } from '../../lib/apiConfig';
 import { DSButton } from '../design-system';
 import { Drawer } from '../common/Drawer';
 import { DoctorSocialLinks } from '../common/DoctorSocialLinks';
+import { SectionWaveBackdrop } from './SectionWaveBackdrop';
 
 export interface HospitalLandingBranch {
   id: string;
@@ -609,7 +610,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
           >
             {hasLogoImage ? (
               <img
-                src={rawLogoUrl}
+                src={apiUrl(rawLogoUrl)}
                 alt={hospital.name}
                 width={150}
                 height={42}
@@ -706,7 +707,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               {hasHeroImage ? (
                 <>
                   <img
-                    src={rawHeroUrl}
+                    src={apiUrl(rawHeroUrl)}
                     alt={`${hospital.name} exterior`}
                     width={960}
                     height={520}
@@ -846,7 +847,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
               <div className="relative rounded-2xl overflow-hidden shadow-card border border-ink-divider bg-surface-subtle">
                 {hasHeroImage ? (
                   <img
-                    src={rawHeroUrl}
+                    src={apiUrl(rawHeroUrl)}
                     alt={`${hospital.name} exterior`}
                     width={720}
                     height={380}
@@ -1016,8 +1017,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
       <main className="flex-1">
         {/* 4. Specialities Section */}
         {specialities.length > 0 && (
-          <section id="specialities-section" className={`bg-white ${SECTION_PAD}`}>
-            <div className={CONTAINER}>
+          <section id="specialities-section" className={`relative overflow-hidden bg-white ${SECTION_PAD}`}>
+            <SectionWaveBackdrop variant="specialities" />
+            <div className={`${CONTAINER} relative z-10`}>
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
                 <div>
                   <div className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em] text-editorial-muted">
@@ -1073,8 +1075,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
         {/* 5. Doctors Section */}
         {doctors.length > 0 && (
-          <section id="doctors-section" className={`bg-canvas ${SECTION_PAD} border-t border-ink-divider`}>
-            <div className={CONTAINER}>
+          <section id="doctors-section" className={`relative overflow-hidden bg-canvas ${SECTION_PAD}`}>
+            <SectionWaveBackdrop variant="doctors" />
+            <div className={`${CONTAINER} relative z-10`}>
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 mb-5">
                 <div>
                   <div className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em] text-editorial-muted">
@@ -1165,7 +1168,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                           <div className="flex items-start gap-3.5">
                             {doc.avatar_url && isSafeRenderImageUrl(doc.avatar_url) ? (
                               <img
-                                src={doc.avatar_url}
+                                src={apiUrl(doc.avatar_url)}
                                 alt={doc.name}
                                 width={64}
                                 height={64}
@@ -1249,8 +1252,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
         {/* 6. Branches Section */}
         {branches.length > 0 && (
-          <section id="branches-section" className={`bg-white ${SECTION_PAD} border-t border-ink-divider`}>
-            <div className={CONTAINER}>
+          <section id="branches-section" className={`relative overflow-hidden bg-white ${SECTION_PAD}`}>
+            <SectionWaveBackdrop variant="branches" />
+            <div className={`${CONTAINER} relative z-10`}>
               <div className="mb-5">
                 <div className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em] text-editorial-muted">
                   <span>Locations</span>
@@ -1430,7 +1434,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                       </div>
                       {hasFocusImage && (
                         <img
-                          src={rawFocusImgUrl}
+                          src={apiUrl(rawFocusImgUrl)}
                           alt={`${hospital.name} clinical focus`}
                           width={480}
                           height={180}
@@ -1488,8 +1492,9 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
 
         {/* 8. Patient Information & FAQs */}
         {patientGuideItems.length > 0 && (
-          <section id="patient-info-section" className={`bg-canvas ${SECTION_PAD}`}>
-            <div className={CONTAINER}>
+          <section id="patient-info-section" className={`relative overflow-hidden bg-canvas ${SECTION_PAD}`}>
+            <SectionWaveBackdrop variant="patient-info" />
+            <div className={`${CONTAINER} relative z-10`}>
               <div className="mb-5">
                 <div className="flex items-center gap-2.5 text-xs font-semibold uppercase tracking-[0.12em] text-editorial-muted">
                   <span>Patient Guide</span>
@@ -1556,7 +1561,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                 {hasLogoImage ? (
                   <div className="bg-white rounded-lg px-2.5 py-1.5 inline-flex items-center">
                     <img
-                      src={rawLogoUrl}
+                      src={apiUrl(rawLogoUrl)}
                       alt={hospital.name}
                       width={120}
                       height={30}
@@ -1883,7 +1888,7 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
           <div className="space-y-5 text-sm">
             {viewingBranch.image_url && isSafeRenderImageUrl(viewingBranch.image_url) && (
               <img
-                src={viewingBranch.image_url}
+                src={apiUrl(viewingBranch.image_url)}
                 alt={viewingBranch.name}
                 className="w-full h-48 object-cover rounded-xl"
               />

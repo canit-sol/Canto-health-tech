@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ExternalLink, Minus, X } from 'lucide-react';
+import { apiUrl } from '../../lib/apiConfig';
 
 const RESERVED_IG_SEGMENTS = new Set([
   'p',
@@ -148,7 +149,7 @@ export const DoctorInstagramPip: React.FC<DoctorInstagramPipProps> = ({
         >
           {photo ? (
             <img
-              src={photo}
+              src={apiUrl(photo)}
               alt={name}
               className="w-8 h-8 rounded-full object-cover border border-ink-divider shrink-0"
             />
@@ -173,7 +174,7 @@ export const DoctorInstagramPip: React.FC<DoctorInstagramPipProps> = ({
         <div className="flex items-center gap-3 min-w-0">
           {photo ? (
             <img
-              src={photo}
+              src={apiUrl(photo)}
               alt={name}
               className="w-11 h-11 rounded-full object-cover border border-ink-divider shrink-0"
             />

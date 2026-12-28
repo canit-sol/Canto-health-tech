@@ -570,7 +570,7 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
             <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-2xl overflow-hidden bg-accent-soft border border-ink-border flex-shrink-0 shadow-sm">
               {doctor.avatar_url && !imgFailed ? (
                 <img
-                  src={doctor.avatar_url}
+                  src={apiUrl(doctor.avatar_url)}
                   alt={formattedDoctorName}
                   className="w-full h-full object-cover"
                   onError={() => setImgFailed(true)}

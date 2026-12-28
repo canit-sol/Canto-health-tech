@@ -1,4 +1,5 @@
 import React from 'react';
+import { apiUrl } from '../../lib/apiConfig';
 
 export interface DSListRowProps {
   leading?: React.ReactNode;
@@ -51,7 +52,7 @@ export const DSListRow: React.FC<DSListRowProps> = ({
           >
             {imageUrl ? (
               <img
-                src={imageUrl}
+                src={apiUrl(imageUrl)}
                 alt={imageAlt || title}
                 className="w-full h-full object-cover"
               />

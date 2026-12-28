@@ -622,7 +622,7 @@ export const HospitalDoctorBookingPage: React.FC<HospitalDoctorBookingPageProps>
                   <div className="w-18 h-18 sm:w-20 sm:h-20 rounded-2xl overflow-hidden bg-accent-soft border border-accent-border shrink-0">
                     {doctor.profile.avatar_url ? (
                       <img
-                        src={doctor.profile.avatar_url}
+                        src={apiUrl(doctor.profile.avatar_url)}
                         alt={docFullName}
                         className="w-full h-full object-cover"
                       />

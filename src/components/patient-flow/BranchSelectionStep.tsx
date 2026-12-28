@@ -1,6 +1,7 @@
 import React from 'react';
 import { Building2, ChevronRight, ExternalLink, MapPin, Phone } from 'lucide-react';
 import { DSBadge, DSCard, DSPageHeader } from '../design-system';
+import { apiUrl } from '../../lib/apiConfig';
 
 export interface PatientFlowBranchItem {
   id: string;
@@ -92,7 +93,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
                 {b.image_url && (
                   <div className="mb-4 -mx-5 -mt-5 h-44 bg-canvas overflow-hidden border-b border-ink-divider">
                     <img
-                      src={b.image_url}
+                      src={apiUrl(b.image_url)}
                       alt={b.name}
                       className="w-full h-full object-cover"
                     />

@@ -269,7 +269,7 @@ export const BookingDatePage: React.FC = () => {
         <div className="bg-white rounded-2xl border border-ink-divider p-5 sm:p-6 mb-6 shadow-subtle flex flex-col sm:flex-row items-center sm:items-start gap-5">
           <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl overflow-hidden flex-shrink-0 bg-accent-soft border border-ink-border">
             {dirDoctor.avatar_url ? (
-              <img src={dirDoctor.avatar_url} alt={formattedDoctorName} className="w-full h-full object-cover" />
+              <img src={apiUrl(dirDoctor.avatar_url)} alt={formattedDoctorName} className="w-full h-full object-cover" />
             ) : (
               <InitialsTile name={formattedDoctorName} size="lg" />
             )}
