@@ -223,6 +223,10 @@ class TestDoctorSocialLinks(unittest.TestCase):
         payload = {
             "linkedin_url": "https://www.linkedin.com/in/dr-ananya",
             "instagram_url": "https://www.instagram.com/drananya",
+            "instagram_username": "@drananya_cardio",
+            "instagram_display_name": "Dr. Ananya Sharma",
+            "instagram_followers_count": 1188,
+            "instagram_following_count": 47,
             "instagram_bio": "Preventive cardiology & heart wellness tips.",
             "facebook_url": "https://www.facebook.com/drananya",
             "x_url": "https://x.com/drananya",
@@ -232,13 +236,14 @@ class TestDoctorSocialLinks(unittest.TestCase):
         r_ok = self.client.put("/api/doctors/doc-ds-1", headers=self.headers, json=payload)
         self.assertEqual(r_ok.status_code, 200, r_ok.text)
 
-        # 3. Verify GET /api/doctors/{id} returns all 6 + instagram_handle + instagram_bio
+        # 3. Verify GET /api/doctors/{id} returns all 6 + instagram_handle + instagram_bio + profile stats
         r_get = self.client.get("/api/doctors/doc-ds-1", headers=self.headers)
         self.assertEqual(r_get.status_code, 200, r_get.text)
         doc_detail = r_get.json()
         for k, v in payload.items():
-            self.assertEqual(doc_detail.get(k), v)
-        self.assertEqual(doc_detail.get("instagram_handle"), "drananya")
+            expected = "drananya_cardio" if k == "instagram_username" else v
+            self.assertEqual(doc_detail.get(k), expected)
+        self.assertEqual(doc_detail.get("instagram_handle"), "drananya_cardio")
 
         # 4. Verify booking-flow doctor card endpoint returns social links, deduped address, and None fee
         r_cards = self.client.get(
@@ -249,7 +254,7 @@ class TestDoctorSocialLinks(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         card = cards[0]
         for k, v in payload.items():
-            if k != "instagram_bio":
+            if k not in {"instagram_bio", "instagram_username", "instagram_display_name", "instagram_followers_count", "instagram_following_count"}:
                 self.assertEqual(card.get(k), v)
         self.assertEqual(card["branch_address"], "108 Anna Salai, Chennai, Tamil Nadu")
         self.assertIsNone(card["consultation_fee"])
@@ -260,7 +265,7 @@ class TestDoctorSocialLinks(unittest.TestCase):
         self.assertEqual(r_land.status_code, 200, r_land.text)
         land_doc = r_land.json()["doctors"][0]
         for k, v in payload.items():
-            if k != "instagram_bio":
+            if k not in {"instagram_bio", "instagram_username", "instagram_display_name", "instagram_followers_count", "instagram_following_count"}:
                 self.assertEqual(land_doc.get(k), v)
 
         # 6. Verify public doctor profile endpoint includes social links + instagram_handle
@@ -268,5 +273,6 @@ class TestDoctorSocialLinks(unittest.TestCase):
         self.assertEqual(r_prof.status_code, 200, r_prof.text)
         prof_doc = r_prof.json()["doctor"]
         for k, v in payload.items():
-            self.assertEqual(prof_doc.get(k), v)
-        self.assertEqual(prof_doc.get("instagram_handle"), "drananya")
+            expected = "drananya_cardio" if k == "instagram_username" else v
+            self.assertEqual(prof_doc.get(k), expected)
+        self.assertEqual(prof_doc.get("instagram_handle"), "drananya_cardio")

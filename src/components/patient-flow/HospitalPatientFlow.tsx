@@ -7,6 +7,7 @@ import { BranchSelectionStep } from './BranchSelectionStep';
 import { HospitalComingSoon } from './HospitalComingSoon';
 import { formatDeduplicatedAddress } from './HospitalLandingTemplate';
 import { DoctorSocialLinks as DoctorSocialIconLinks } from '../common/DoctorSocialLinks';
+import { DoctorSocialProfileCard } from '../common/DoctorSocialProfileCard';
 import {
   DoctorInstagramPip,
   extractInstagramHandle,
@@ -572,6 +573,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
           show_social_public: d?.show_social_public ?? match.show_social_public,
           linkedin_url: d?.linkedin_url ?? (match as any).linkedin_url ?? null,
           instagram_url: d?.instagram_url ?? (match as any).instagram_url ?? null,
+          instagram_username: d?.instagram_username ?? (match as any).instagram_username ?? null,
+          instagram_display_name: d?.instagram_display_name ?? (match as any).instagram_display_name ?? null,
+          instagram_followers_count: d?.instagram_followers_count ?? (match as any).instagram_followers_count ?? null,
+          instagram_following_count: d?.instagram_following_count ?? (match as any).instagram_following_count ?? null,
           instagram_bio: d?.instagram_bio ?? (match as any).instagram_bio ?? null,
           instagram_handle: d?.instagram_handle ?? (match as any).instagram_handle ?? null,
           facebook_url: d?.facebook_url ?? (match as any).facebook_url ?? null,
@@ -612,6 +617,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         show_social_public: d.show_social_public,
         linkedin_url: d.linkedin_url ?? null,
         instagram_url: d.instagram_url ?? null,
+        instagram_username: d.instagram_username ?? null,
+        instagram_display_name: d.instagram_display_name ?? null,
+        instagram_followers_count: d.instagram_followers_count ?? null,
+        instagram_following_count: d.instagram_following_count ?? null,
         instagram_bio: d.instagram_bio ?? null,
         instagram_handle: d.instagram_handle ?? null,
         facebook_url: d.facebook_url ?? null,
@@ -1944,6 +1953,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 })()}
               </DSCard>
             ))}
+
+            {!isDetailsStep && activeDoctor && (
+              <DoctorSocialProfileCard
+                doctor={activeDoctor as any}
+                doctorName={activeDoctor.name}
+                avatarUrl={activeDoctor.avatar_url}
+              />
+            )}
 
             <div
               ref={bookingSectionRef}

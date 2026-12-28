@@ -74,7 +74,7 @@ export function validateHttpsSocialUrl(raw: string): string | null {
   return null;
 }
 
-function getSafeHttpsHref(raw?: string | null): string | null {
+export function getSafeHttpsHref(raw?: string | null): string | null {
   if (!raw) return null;
   const trimmed = String(raw).trim();
   if (!trimmed || !trimmed.toLowerCase().startsWith('https://')) return null;

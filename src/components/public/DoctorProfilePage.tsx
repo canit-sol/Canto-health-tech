@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useRouter, Link } from '../../lib/router';
 import { InitialsTile } from '../common/InitialsTile';
 import { DoctorSocialLinks } from '../common/DoctorSocialLinks';
+import { DoctorSocialProfileCard } from '../common/DoctorSocialProfileCard';
 import { useToast } from '../common/Toast';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
 import { Doctor } from '../../types/database';
@@ -641,6 +642,13 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
             </div>
           </div>
         </section>
+
+        <DoctorSocialProfileCard
+          doctor={doctor as any}
+          doctorName={formattedDoctorName}
+          avatarUrl={doctor.avatar_url}
+          className="mb-8"
+        />
 
         {/* =================================================================== */}
         {/* TWO-COLUMN LAYOUT: LEFT (DETAILS) / RIGHT (BOOKING WIDGET)         */}

@@ -173,6 +173,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   // Section H: Public Presence & Media
   const [website, setWebsite] = useState('');
   const [instagram, setInstagram] = useState('');
+  const [instagramUsername, setInstagramUsername] = useState('');
+  const [instagramDisplayName, setInstagramDisplayName] = useState('');
+  const [instagramFollowersCount, setInstagramFollowersCount] = useState('');
+  const [instagramFollowingCount, setInstagramFollowingCount] = useState('');
   const [instagramBio, setInstagramBio] = useState('');
   const [instagramPost, setInstagramPost] = useState('');
   const [facebook, setFacebook] = useState('');
@@ -329,6 +333,18 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         }
         setLinkedin(doc.linkedin_url || '');
         setInstagram(doc.instagram_url || '');
+        setInstagramUsername(doc.instagram_username || doc.instagram_handle || '');
+        setInstagramDisplayName(doc.instagram_display_name || '');
+        setInstagramFollowersCount(
+          doc.instagram_followers_count !== null && doc.instagram_followers_count !== undefined
+            ? String(doc.instagram_followers_count)
+            : ''
+        );
+        setInstagramFollowingCount(
+          doc.instagram_following_count !== null && doc.instagram_following_count !== undefined
+            ? String(doc.instagram_following_count)
+            : ''
+        );
         setInstagramBio(doc.instagram_bio || '');
         setFacebook(doc.facebook_url || '');
         setTwitterX(doc.x_url || '');
@@ -380,6 +396,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             follow_up_fee: Number(followUpFeeAmount) || undefined,
             linkedin_url: linkedin.trim() || null,
             instagram_url: instagram.trim() || null,
+            instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
+            instagram_display_name: instagramDisplayName.trim() || null,
+            instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
+            instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
             instagram_bio: instagramBio.trim() || null,
             facebook_url: facebook.trim() || null,
             x_url: twitterX.trim() || null,
@@ -501,6 +521,18 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       const sl = pub.social_links || {};
       setWebsite(pub.website_url || sl.website || pub.website || '');
       setInstagram(pub.instagram_url || sl.instagram || '');
+      setInstagramUsername(pub.instagram_username || pub.instagram_handle || '');
+      setInstagramDisplayName(pub.instagram_display_name || '');
+      setInstagramFollowersCount(
+        pub.instagram_followers_count !== null && pub.instagram_followers_count !== undefined
+          ? String(pub.instagram_followers_count)
+          : ''
+      );
+      setInstagramFollowingCount(
+        pub.instagram_following_count !== null && pub.instagram_following_count !== undefined
+          ? String(pub.instagram_following_count)
+          : ''
+      );
       setInstagramBio(pub.instagram_bio || '');
       setInstagramPost(sl.instagram_post || '');
       setFacebook(pub.facebook_url || sl.facebook || '');
@@ -769,6 +801,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           website: website,
           linkedin_url: linkedin.trim() || null,
           instagram_url: instagram.trim() || null,
+          instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
+          instagram_display_name: instagramDisplayName.trim() || null,
+          instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
+          instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
           instagram_bio: instagramBio.trim() || null,
           facebook_url: facebook.trim() || null,
           x_url: twitterX.trim() || null,
@@ -833,6 +869,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             follow_up_fee: Number(followUpFeeAmount) || undefined,
             linkedin_url: linkedin.trim() || null,
             instagram_url: instagram.trim() || null,
+            instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
+            instagram_display_name: instagramDisplayName.trim() || null,
+            instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
+            instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
             instagram_bio: instagramBio.trim() || null,
             facebook_url: facebook.trim() || null,
             x_url: twitterX.trim() || null,
@@ -2366,6 +2406,52 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       </div>
                     );
                   })}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-ink-divider">
+                  <div>
+                    <label className="block text-sm font-semibold text-ink mb-1.5">Instagram Username (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={instagramUsername}
+                      onChange={e => { setInstagramUsername(e.target.value.replace(/^@+/, '')); markDirty(); }}
+                      placeholder="e.g. drananyasharma"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-ink mb-1.5">Instagram Display Name (Optional)</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={instagramDisplayName}
+                      onChange={e => { setInstagramDisplayName(e.target.value.slice(0, 80)); markDirty(); }}
+                      placeholder="e.g. Dr. Ananya Sharma"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-ink mb-1.5">Followers Count (Optional)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={instagramFollowersCount}
+                      onChange={e => { setInstagramFollowersCount(e.target.value); markDirty(); }}
+                      placeholder="e.g. 1188"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-semibold text-ink mb-1.5">Following Count (Optional)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={instagramFollowingCount}
+                      onChange={e => { setInstagramFollowingCount(e.target.value); markDirty(); }}
+                      placeholder="e.g. 47"
+                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
+                    />
+                  </div>
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1.5">

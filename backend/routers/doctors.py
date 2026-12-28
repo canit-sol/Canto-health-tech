@@ -35,8 +35,12 @@ from hospital_profile_utils import (
     DOCTOR_SOCIAL_FIELDS,
     extract_doctor_social_urls,
     extract_doctor_instagram_pip_fields,
+    extract_instagram_handle,
     validate_https_url,
     validate_instagram_bio,
+    validate_instagram_username,
+    validate_instagram_display_name,
+    validate_optional_social_count,
 )
 from config import IS_TEST_MODE
 from email_service import send_email
@@ -89,6 +93,10 @@ class DoctorDetail(BaseModel):
     follow_up_fee: Optional[float] = None
     linkedin_url: Optional[str] = None
     instagram_url: Optional[str] = None
+    instagram_username: Optional[str] = None
+    instagram_display_name: Optional[str] = None
+    instagram_followers_count: Optional[int] = None
+    instagram_following_count: Optional[int] = None
     instagram_bio: Optional[str] = None
     instagram_handle: Optional[str] = None
     facebook_url: Optional[str] = None
@@ -936,6 +944,10 @@ class CreateDoctorRequest(BaseModel):
     custom_slug: Optional[str] = None
     linkedin_url: Optional[str] = None
     instagram_url: Optional[str] = None
+    instagram_username: Optional[str] = None
+    instagram_display_name: Optional[str] = None
+    instagram_followers_count: Optional[int] = None
+    instagram_following_count: Optional[int] = None
     instagram_bio: Optional[str] = None
     instagram_handle: Optional[str] = None
     facebook_url: Optional[str] = None
@@ -1078,6 +1090,16 @@ def create_doctor(
         if cleaned:
             cleaned_social_json[sl_key] = cleaned
 
+    ig_username = validate_instagram_username(
+        req.instagram_username if req.instagram_username is not None else req.instagram_handle
+    )
+    if not ig_username and cleaned_social_cols.get("instagram_url"):
+        ig_username = extract_instagram_handle(cleaned_social_cols["instagram_url"])
+    if ig_username and not cleaned_social_cols.get("instagram_url"):
+        ig_url = f"https://www.instagram.com/{ig_username}"
+        cleaned_social_cols["instagram_url"] = ig_url
+        cleaned_social_json["instagram"] = ig_url
+
     try:
         catalyst_store.insert(
             "doctors",
@@ -1099,7 +1121,15 @@ def create_doctor(
                 "is_verified": True,
                 "registration_verified": False,
                 "social_links": json.dumps(cleaned_social_json) if cleaned_social_json else "{}",
-                "show_social_public": bool(cleaned_social_json),
+                "show_social_public": bool(cleaned_social_json or ig_username),
+                "instagram_username": ig_username,
+                "instagram_display_name": validate_instagram_display_name(req.instagram_display_name),
+                "instagram_followers_count": validate_optional_social_count(
+                    req.instagram_followers_count, "instagram_followers_count"
+                ),
+                "instagram_following_count": validate_optional_social_count(
+                    req.instagram_following_count, "instagram_following_count"
+                ),
                 "instagram_bio": validate_instagram_bio(req.instagram_bio),
                 **cleaned_social_cols,
                 "created_at": now_iso,
@@ -1438,6 +1468,10 @@ class UpdateDoctorRequest(BaseModel):
     hospital_id: Optional[str] = None
     linkedin_url: Optional[str] = None
     instagram_url: Optional[str] = None
+    instagram_username: Optional[str] = None
+    instagram_display_name: Optional[str] = None
+    instagram_followers_count: Optional[int] = None
+    instagram_following_count: Optional[int] = None
     instagram_bio: Optional[str] = None
     instagram_handle: Optional[str] = None
     facebook_url: Optional[str] = None
@@ -1644,6 +1678,30 @@ def update_doctor_profile(
             doc_updates["show_social_public"] = True
     if "instagram_bio" in req.model_fields_set:
         doc_updates["instagram_bio"] = validate_instagram_bio(req.instagram_bio)
+    if "instagram_username" in req.model_fields_set or "instagram_handle" in req.model_fields_set:
+        raw_u = req.instagram_username if "instagram_username" in req.model_fields_set else req.instagram_handle
+        cleaned_u = validate_instagram_username(raw_u)
+        doc_updates["instagram_username"] = cleaned_u
+        if cleaned_u and not (doc_updates.get("instagram_url") or doc.get("instagram_url")):
+            ig_url = f"https://www.instagram.com/{cleaned_u}"
+            doc_updates["instagram_url"] = ig_url
+            existing_sl["instagram"] = ig_url
+            doc_updates["social_links"] = json.dumps(existing_sl)
+            doc_updates["show_social_public"] = True
+    elif "instagram_url" in req.model_fields_set and not (doc.get("instagram_username")):
+        derived_u = extract_instagram_handle(doc_updates.get("instagram_url"))
+        if derived_u:
+            doc_updates["instagram_username"] = derived_u
+    if "instagram_display_name" in req.model_fields_set:
+        doc_updates["instagram_display_name"] = validate_instagram_display_name(req.instagram_display_name)
+    if "instagram_followers_count" in req.model_fields_set:
+        doc_updates["instagram_followers_count"] = validate_optional_social_count(
+            req.instagram_followers_count, "instagram_followers_count"
+        )
+    if "instagram_following_count" in req.model_fields_set:
+        doc_updates["instagram_following_count"] = validate_optional_social_count(
+            req.instagram_following_count, "instagram_following_count"
+        )
 
     if doc_updates:
         try:

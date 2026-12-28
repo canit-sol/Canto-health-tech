@@ -4,6 +4,7 @@ import { Branch, Doctor, Hospital } from '../../types/database';
 import { updatePageMeta } from '../../lib/seo';
 import { useToast } from '../common/Toast';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
+import { DoctorSocialProfileCard } from '../common/DoctorSocialProfileCard';
 import { 
   Building2, Calendar, Clock, MapPin, 
   CheckCircle2, ArrowLeft, ChevronDown, ChevronUp, Copy, Check, 
@@ -679,6 +680,12 @@ export const HospitalDoctorBookingPage: React.FC<HospitalDoctorBookingPageProps>
                   </div>
                 )}
               </div>
+
+              <DoctorSocialProfileCard
+                doctor={doctor as any}
+                doctorName={docFullName}
+                avatarUrl={doctor.profile.avatar_url}
+              />
 
               {/* Hospital and Branch Affiliations Card */}
               <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-xs space-y-4">

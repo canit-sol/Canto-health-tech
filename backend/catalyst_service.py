@@ -4042,7 +4042,14 @@ class CatalystHealthService:
             doc_payload["follow_up_policy"] = json.dumps(payload["follow_up"])
 
         # Public Profile (Section H)
-        from hospital_profile_utils import DOCTOR_SOCIAL_FIELDS, validate_https_url, validate_instagram_bio
+        from hospital_profile_utils import (
+            DOCTOR_SOCIAL_FIELDS,
+            validate_https_url,
+            validate_instagram_bio,
+            validate_instagram_username,
+            validate_instagram_display_name,
+            validate_optional_social_count,
+        )
         pub = payload.get("public_profile", {})
         sl_in = dict(pub.get("social_links") or {}) if isinstance(pub.get("social_links"), dict) else {}
         for col_name, sl_key in DOCTOR_SOCIAL_FIELDS:
@@ -4056,6 +4063,18 @@ class CatalystHealthService:
                     sl_in.pop(sl_key, None)
         if "instagram_bio" in pub:
             doc_payload["instagram_bio"] = validate_instagram_bio(pub.get("instagram_bio"))
+        if "instagram_username" in pub:
+            doc_payload["instagram_username"] = validate_instagram_username(pub.get("instagram_username"))
+        if "instagram_display_name" in pub:
+            doc_payload["instagram_display_name"] = validate_instagram_display_name(pub.get("instagram_display_name"))
+        if "instagram_followers_count" in pub:
+            doc_payload["instagram_followers_count"] = validate_optional_social_count(
+                pub.get("instagram_followers_count"), "instagram_followers_count"
+            )
+        if "instagram_following_count" in pub:
+            doc_payload["instagram_following_count"] = validate_optional_social_count(
+                pub.get("instagram_following_count"), "instagram_following_count"
+            )
         if "social_links" in pub or any(col_name in pub for col_name, _ in DOCTOR_SOCIAL_FIELDS):
             doc_payload["social_links"] = json.dumps(sl_in)
         if "show_social_public" in pub:

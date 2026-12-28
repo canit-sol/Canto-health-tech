@@ -278,6 +278,55 @@ def extract_instagram_handle(instagram_url: Optional[str]) -> Optional[str]:
     return first_seg
 
 
+_IG_USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+
+
+def validate_instagram_username(raw: Optional[str]) -> Optional[str]:
+    """Validates optional Instagram username (strips leading @, 1-30 chars of A-Z, 0-9, ., _)."""
+    if raw is None:
+        return None
+    cleaned = str(raw).strip().lstrip("@").strip()
+    if not cleaned:
+        return None
+    if cleaned.lower() in _RESERVED_IG_SEGMENTS or not _IG_USERNAME_RE.match(cleaned):
+        raise HTTPException(
+            status_code=422,
+            detail="instagram_username must be 1-30 characters (letters, numbers, periods, or underscores).",
+        )
+    return cleaned
+
+
+def validate_instagram_display_name(raw: Optional[str]) -> Optional[str]:
+    """Validates optional Instagram display name (plain text, max 80 chars)."""
+    if raw is None:
+        return None
+    cleaned = strip_html_preserve_breaks(raw).replace("\n", " ").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 80:
+        raise HTTPException(
+            status_code=422,
+            detail="instagram_display_name must be 80 characters or fewer.",
+        )
+    return cleaned
+
+
+def validate_optional_social_count(raw: Any, field_name: str) -> Optional[int]:
+    """Validates optional non-negative follower/following integer count."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a whole number.")
+    if val < 0 or val > 100_000_000:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} must be between 0 and 100,000,000.",
+        )
+    return val
+
+
 def validate_instagram_bio(raw: Optional[str]) -> Optional[str]:
     """Validates optional Instagram bio (plain text, max 150 chars)."""
     if raw is None:
@@ -293,13 +342,29 @@ def validate_instagram_bio(raw: Optional[str]) -> Optional[str]:
     return cleaned
 
 
-def extract_doctor_instagram_pip_fields(doc_row: Dict[str, Any]) -> Dict[str, Optional[str]]:
-    """Returns instagram_handle and instagram_bio for a doctor row."""
+def extract_doctor_instagram_pip_fields(doc_row: Dict[str, Any]) -> Dict[str, Any]:
+    """Returns Instagram social profile fields for a doctor row."""
     urls = extract_doctor_social_urls(doc_row)
-    handle = extract_instagram_handle(urls.get("instagram_url"))
+    stored_username = str(doc_row.get("instagram_username") or "").strip().lstrip("@").strip() or None
+    handle = stored_username or extract_instagram_handle(urls.get("instagram_url"))
     bio_val = str(doc_row.get("instagram_bio") or "").strip() or None
+    display_name = str(doc_row.get("instagram_display_name") or "").strip() or None
+
+    def _to_opt_int(val: Any) -> Optional[int]:
+        if val is None or str(val).strip() == "":
+            return None
+        try:
+            n = int(val)
+            return n if n >= 0 else None
+        except (TypeError, ValueError):
+            return None
+
     return {
+        "instagram_username": handle,
         "instagram_handle": handle,
+        "instagram_display_name": display_name,
+        "instagram_followers_count": _to_opt_int(doc_row.get("instagram_followers_count")),
+        "instagram_following_count": _to_opt_int(doc_row.get("instagram_following_count")),
         "instagram_bio": bio_val,
     }
 
