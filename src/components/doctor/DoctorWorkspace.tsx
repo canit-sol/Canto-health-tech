@@ -44,12 +44,27 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
   const handleSignOut = useCallback(() => {
     if (typeof window !== 'undefined') {
       sessionStorage.removeItem('canto_doctor_session');
+      localStorage.removeItem('canto_doctor_session');
     }
     navigate('/login', { replace: true });
   }, [navigate]);
 
   const handleRefresh = useCallback(() => {
     setReloadTick((t) => t + 1);
+  }, []);
+
+  // Re-validate doctor session when returning to a long-idle background browser tab
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    let lastCheckedAt = Date.now();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastCheckedAt > 5 * 60 * 1000) {
+        lastCheckedAt = Date.now();
+        setReloadTick((t) => t + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
 
   useEffect(() => {

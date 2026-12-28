@@ -10,6 +10,7 @@ import {
   AlertTriangle, Save, Upload, Info
 } from 'lucide-react';
 import { apiUrl, extractApiError } from '../../lib/apiConfig';
+import { useRouter } from '../../lib/router';
 import { useToast } from '../common/Toast';
 import { Drawer } from '../common/Drawer';
 import { MultiSelectPicker } from '../common/MultiSelectPicker';
@@ -93,6 +94,7 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   initialTab
 }) => {
   const { showToast } = useToast();
+  const { navigate } = useRouter();
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -258,6 +260,19 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
     return undefined;
   };
 
+  const redirectExpiredDoctorSession = () => {
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('canto_doctor_session');
+      localStorage.removeItem('canto_doctor_session');
+    }
+    showToast({
+      type: 'error',
+      title: 'Session Expired',
+      message: 'Your doctor session has expired. Please sign in again.',
+    });
+    navigate('/login', { replace: true });
+  };
+
   // Load complete doctor profile
   const fetchCompleteProfile = async () => {
     setIsLoading(true);
@@ -267,6 +282,9 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       const token = getAuthToken();
       if (token) {
         headers['Authorization'] = `Bearer ${token}`;
+      } else if (isDoctorSessionMode) {
+        redirectExpiredDoctorSession();
+        return;
       }
 
       if (isDoctorSessionMode) {
@@ -274,6 +292,10 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}`), { headers }),
           fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(doctorId))}/hospital-options`), { headers }),
         ]);
+        if (res.status === 401 || optsRes.status === 401) {
+          redirectExpiredDoctorSession();
+          return;
+        }
         if (!res.ok) {
           throw await extractApiError(res, `Failed to load doctor profile (HTTP ${res.status})`);
         }
@@ -407,6 +429,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             website_url: website.trim() || null,
           }),
         });
+        if (docRes.status === 401) {
+          redirectExpiredDoctorSession();
+          setIsSaving(false);
+          return;
+        }
         if (!docRes.ok) {
           const errJson = await docRes.json().catch(() => ({}));
           throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);
@@ -880,6 +907,11 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             website_url: website.trim() || null,
           }),
         });
+        if (docRes.status === 401) {
+          redirectExpiredDoctorSession();
+          setIsSaving(false);
+          return;
+        }
         if (!docRes.ok) {
           const errJson = await docRes.json().catch(() => ({}));
           throw new Error(errJson.detail || `Failed to update profile (HTTP ${docRes.status})`);

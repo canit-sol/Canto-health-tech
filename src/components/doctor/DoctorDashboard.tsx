@@ -921,7 +921,7 @@ export const DoctorDashboard: React.FC<DoctorDashboardProps> = ({
       {/* SUBTAB 4: My Profile */}
       {subTab === 'profile' && (
         <div className="space-y-6">
-          <DoctorProfileEditor doctorId={doctor.id} />
+          <DoctorProfileEditor doctorId={doctor.id} mode="doctor" />
           <DoctorAccountSecurityCard email={doctor.profile?.email || ''} />
         </div>
       )}
@@ -1003,10 +1003,13 @@ const DoctorAccountSecurityCard: React.FC<{ email: string }> = ({ email }) => {
       return;
     }
     const token =
+      sessionStorage.getItem('canto_auth_token') ||
       localStorage.getItem('canto_auth_token') ||
       (() => {
         try {
-          const raw = localStorage.getItem('canto_doctor_session');
+          const raw =
+            sessionStorage.getItem('canto_doctor_session') ||
+            localStorage.getItem('canto_doctor_session');
           return raw ? JSON.parse(raw)?.token : '';
         } catch {
           return '';
