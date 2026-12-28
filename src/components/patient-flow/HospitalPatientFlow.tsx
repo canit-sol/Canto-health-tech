@@ -1780,6 +1780,36 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         ))}
                       </div>
                     )}
+
+                    {/* Expertise, Treatments & Languages (shown only when provided in DB) */}
+                    {(() => {
+                      const docAny = activeDoctor as any;
+                      const expertise: string[] = Array.isArray(docAny?.areas_of_expertise) ? docAny.areas_of_expertise.filter(Boolean) : [];
+                      const procedures: string[] = Array.isArray(docAny?.procedures_offered) ? docAny.procedures_offered.filter(Boolean) : [];
+                      const langs: string[] = Array.isArray(docAny?.languages) ? docAny.languages.filter(Boolean) : [];
+                      if (expertise.length === 0 && procedures.length === 0 && langs.length === 0) return null;
+                      return (
+                        <div className="space-y-2.5 pt-2 border-t border-ink-divider/70">
+                          {(expertise.length > 0 || procedures.length > 0) && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {[...expertise, ...procedures].slice(0, 10).map((tag, idx) => (
+                                <span
+                                  key={`${tag}-${idx}`}
+                                  className="px-2.5 py-1 rounded-full bg-canvas border border-ink-divider text-xs font-medium text-ink-body"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {langs.length > 0 && (
+                            <p className="text-xs text-ink-muted">
+                              <span className="font-semibold text-ink">Languages:</span> {langs.join(', ')}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1948,17 +1978,31 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                     )}
 
                     {/* Compact Availability Strip */}
-                    <div className="rounded-xl bg-accent-soft/50 border border-accent-border/35 px-3.5 py-2 flex items-center gap-2 text-[13px] text-accent">
-                      <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>
-                        {knownWorkingDays && knownWorkingDays.length > 0
-                          ? `Consults on ${knownWorkingDays.join(', ')}. Unavailable days are disabled.`
-                          : 'Consultation schedule has not been published for this branch yet.'}
-                      </span>
-                    </div>
+                    {knownWorkingDays && knownWorkingDays.length > 0 ? (
+                      <div className="rounded-xl bg-accent-soft/50 border border-accent-border/35 px-3.5 py-2 flex items-center gap-2 text-[13px] text-accent">
+                        <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          Consults on {knownWorkingDays.join(', ')}. Unavailable days are disabled.
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl bg-canvas border border-ink-divider p-5 text-center space-y-2.5">
+                        <div className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border text-accent flex items-center justify-center mx-auto">
+                          <Clock className="w-5 h-5" aria-hidden="true" />
+                        </div>
+                        <h3 className="text-sm font-semibold text-ink">
+                          Consultation Schedule Not Published Yet
+                        </h3>
+                        <p className="text-xs sm:text-sm text-ink-muted max-w-md mx-auto leading-relaxed">
+                          {activeDoctor?.name || 'This doctor'} has not published clinic hours for this branch yet. Please check back soon or choose another specialist.
+                        </p>
+                      </div>
+                    )}
                   </div>
 
-                  {/* 1. Date Picker (7-day balanced grid with week stepper) */}
+                  {/* 1. Date Picker (hidden cleanly when schedule has not been published) */}
+                  {knownWorkingDays && knownWorkingDays.length > 0 && (
+                  <>
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="font-semibold text-ds-h2 text-ink">
@@ -2197,6 +2241,8 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       {effectiveSlot ? 'Proceed to Book' : 'Select a time to continue'}
                     </DSButton>
                   </div>
+                  </>
+                  )}
                 </DSCard>
                 )}
 

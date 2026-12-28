@@ -28,6 +28,18 @@ function cleanHandle(raw?: string | null): string | null {
   return s || null;
 }
 
+function extractHandleFromUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    const seg = parsed.pathname.split('/').filter(Boolean)[0];
+    if (!seg) return null;
+    return seg.replace(/^@+/, '');
+  } catch {
+    return null;
+  }
+}
+
 function formatWebsiteLabel(url: string): string {
   try {
     const parsed = new URL(url);
@@ -37,7 +49,7 @@ function formatWebsiteLabel(url: string): string {
   }
 }
 
-function formatCompactCount(n: number): string {
+function formatCount(n: number): string {
   return n.toLocaleString('en-IN');
 }
 
@@ -69,7 +81,7 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
   const linkedinUrl = resolveHref('linkedin_url');
   const youtubeUrl = resolveHref('youtube_url');
 
-  const displayName = (doctor.instagram_display_name || '').trim() || null;
+  const displayName = (doctor.instagram_display_name || '').trim() || doctorName || null;
   const igBio = (doctor.instagram_bio || '').trim() || null;
   const hasFollowers =
     doctor.instagram_followers_count !== null &&
@@ -80,25 +92,36 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
     doctor.instagram_following_count !== undefined &&
     !Number.isNaN(Number(doctor.instagram_following_count));
 
-  const hasInstagramBlock = Boolean(igUsername || igUrl || displayName || igBio || hasFollowers || hasFollowing);
-  const hasAnySocial = Boolean(hasInstagramBlock || fbUrl || xUrl || websiteUrl || linkedinUrl || youtubeUrl);
+  const initials = (displayName || doctorName || 'DR')
+    .replace(/^Dr\.?\s+/i, '')
+    .trim()
+    .slice(0, 2)
+    .toUpperCase();
 
-  if (!hasAnySocial) return null;
-
-  const socialCards: Array<{
+  type PipCard = {
     key: string;
-    label: string;
-    sublabel: string;
+    platform: string;
+    handle: string;
     href: string;
+    cta: string;
+    displayName?: string | null;
+    bio?: string | null;
+    showCounts?: boolean;
     icon: React.ReactNode;
-  }> = [];
+  };
+
+  const pipCards: PipCard[] = [];
 
   if (igUrl) {
-    socialCards.push({
+    pipCards.push({
       key: 'instagram',
-      label: 'Instagram',
-      sublabel: igUsername ? `@${igUsername}` : 'View Profile',
+      platform: 'Instagram',
+      handle: igUsername ? `@${igUsername}` : 'Instagram',
       href: igUrl,
+      cta: 'View on Instagram',
+      displayName,
+      bio: igBio,
+      showCounts: hasFollowers || hasFollowing,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
@@ -110,11 +133,14 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
   }
 
   if (fbUrl) {
-    socialCards.push({
+    const fbHandle = extractHandleFromUrl(fbUrl);
+    pipCards.push({
       key: 'facebook',
-      label: 'Facebook',
-      sublabel: 'View Page',
+      platform: 'Facebook',
+      handle: fbHandle ? `@${fbHandle}` : 'Facebook Page',
       href: fbUrl,
+      cta: 'View on Facebook',
+      displayName: doctorName || null,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
@@ -124,11 +150,14 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
   }
 
   if (xUrl) {
-    socialCards.push({
+    const xHandle = extractHandleFromUrl(xUrl);
+    pipCards.push({
       key: 'x',
-      label: 'X (Twitter)',
-      sublabel: 'View Profile',
+      platform: 'X (Twitter)',
+      handle: xHandle ? `@${xHandle}` : 'X Profile',
       href: xUrl,
+      cta: 'View on X',
+      displayName: doctorName || null,
       icon: (
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
           <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
@@ -137,43 +166,43 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
     });
   }
 
+  const extraLinks: Array<{ key: string; label: string; sub: string; href: string; icon: React.ReactNode }> = [];
   if (websiteUrl) {
-    socialCards.push({
+    extraLinks.push({
       key: 'website',
       label: 'Website',
-      sublabel: formatWebsiteLabel(websiteUrl),
+      sub: formatWebsiteLabel(websiteUrl),
       href: websiteUrl,
       icon: <Globe className="w-4 h-4 shrink-0" aria-hidden="true" />,
     });
   }
-
   if (linkedinUrl) {
-    socialCards.push({
+    extraLinks.push({
       key: 'linkedin',
       label: 'LinkedIn',
-      sublabel: 'View Profile',
+      sub: 'Professional Profile',
       href: linkedinUrl,
-      icon: (
-        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
-        </svg>
-      ),
+      icon: <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    });
+  }
+  if (youtubeUrl) {
+    extraLinks.push({
+      key: 'youtube',
+      label: 'YouTube',
+      sub: 'Channel',
+      href: youtubeUrl,
+      icon: <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
     });
   }
 
-  if (youtubeUrl) {
-    socialCards.push({
-      key: 'youtube',
-      label: 'YouTube',
-      sublabel: 'Watch Channel',
-      href: youtubeUrl,
-      icon: (
-        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-        </svg>
-      ),
-    });
-  }
+  if (pipCards.length === 0 && extraLinks.length === 0) return null;
+
+  const gridCols =
+    pipCards.length === 1
+      ? 'grid-cols-1 max-w-md'
+      : pipCards.length === 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3';
 
   return (
     <section
@@ -181,120 +210,120 @@ export const DoctorSocialProfileCard: React.FC<DoctorSocialProfileCardProps> = (
       className={`bg-white border border-ink-divider rounded-2xl p-5 sm:p-6 shadow-xs space-y-4 ${className}`}
     >
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold uppercase tracking-[0.08em] text-ink-muted">
-          Social Media Profile
+        <h2 className="text-xs font-semibold uppercase tracking-[0.1em] text-ink-muted">
+          Connect &amp; Social Profiles
         </h2>
       </div>
 
-      {/* Instagram-style Bio Header (shown when Instagram handle/bio/display name/counts exist) */}
-      {hasInstagramBlock && (
-        <div className="p-4 sm:p-5 rounded-xl bg-canvas border border-ink-divider flex flex-col sm:flex-row sm:items-start gap-4">
-          {avatarUrl ? (
-            <img
-              src={apiUrl(avatarUrl)}
-              alt={displayName || doctorName || 'Doctor profile'}
-              className="w-14 h-14 rounded-full object-cover border border-ink-divider bg-white shrink-0"
-            />
-          ) : (
-            <div className="w-14 h-14 rounded-full bg-accent-soft border border-accent-border text-accent font-semibold text-base flex items-center justify-center shrink-0">
-              {(displayName || doctorName || 'DR').slice(0, 2).toUpperCase()}
-            </div>
-          )}
-
-          <div className="flex-1 min-w-0 space-y-1.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {igUsername && igUrl ? (
-                <a
-                  href={igUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-base font-semibold text-ink hover:text-accent hover:underline inline-flex items-center gap-1.5"
-                >
-                  <span>@{igUsername}</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-                </a>
-              ) : igUrl ? (
-                <a
-                  href={igUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-base font-semibold text-ink hover:text-accent hover:underline inline-flex items-center gap-1.5"
-                >
-                  <span>Instagram Profile</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-ink-muted" aria-hidden="true" />
-                </a>
-              ) : null}
-            </div>
-
-            {(hasFollowers || hasFollowing) && (
-              <div className="flex flex-wrap items-center gap-4 text-sm text-ink-body">
-                {hasFollowers && (
-                  <span>
-                    <strong className="font-semibold text-ink tabular-nums">
-                      {formatCompactCount(Number(doctor.instagram_followers_count))}
-                    </strong>{' '}
-                    followers
+      {/* Individual Picture-in-Picture style preview cards (Instagram / Facebook / X) */}
+      {pipCards.length > 0 && (
+        <div className={`grid ${gridCols} gap-3.5`}>
+          {pipCards.map((card) => (
+            <div
+              key={card.key}
+              className="rounded-2xl border border-ink-divider bg-canvas/70 overflow-hidden flex flex-col justify-between shadow-subtle hover:border-accent/40 transition-colors"
+            >
+              <div>
+                {/* Compact platform chrome bar */}
+                <div className="px-3.5 py-2 bg-white border-b border-ink-divider/80 flex items-center justify-between gap-2 text-xs font-semibold text-ink">
+                  <span className="inline-flex items-center gap-1.5 text-accent">
+                    {card.icon}
+                    <span>{card.platform}</span>
                   </span>
-                )}
-                {hasFollowing && (
-                  <span>
-                    <strong className="font-semibold text-ink tabular-nums">
-                      {formatCompactCount(Number(doctor.instagram_following_count))}
-                    </strong>{' '}
-                    following
-                  </span>
-                )}
+                  <span className="text-ink-muted font-medium truncate">{card.handle}</span>
+                </div>
+
+                {/* Profile preview body */}
+                <div className="p-4 space-y-2.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {avatarUrl ? (
+                      <img
+                        src={apiUrl(avatarUrl)}
+                        alt={card.displayName || card.platform}
+                        className="w-11 h-11 rounded-full object-cover border border-ink-divider bg-white shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-full bg-accent-soft border border-accent-border text-accent font-semibold text-sm flex items-center justify-center shrink-0">
+                        {initials}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      {card.displayName && (
+                        <p className="text-sm font-semibold text-ink truncate leading-tight">
+                          {card.displayName}
+                        </p>
+                      )}
+                      <a
+                        href={card.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-medium text-accent hover:underline truncate block mt-0.5"
+                      >
+                        {card.handle}
+                      </a>
+                    </div>
+                  </div>
+
+                  {card.showCounts && (
+                    <div className="flex items-center gap-4 text-xs text-ink-body pt-0.5">
+                      {hasFollowers && (
+                        <span>
+                          <strong className="font-semibold text-ink tabular-nums">
+                            {formatCount(Number(doctor.instagram_followers_count))}
+                          </strong>{' '}
+                          followers
+                        </span>
+                      )}
+                      {hasFollowing && (
+                        <span>
+                          <strong className="font-semibold text-ink tabular-nums">
+                            {formatCount(Number(doctor.instagram_following_count))}
+                          </strong>{' '}
+                          following
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {card.bio && (
+                    <p className="text-xs text-ink-body leading-relaxed whitespace-pre-line break-words">
+                      {card.bio}
+                    </p>
+                  )}
+                </div>
               </div>
-            )}
 
-            {displayName && (
-              <p className="text-sm font-semibold text-ink">{displayName}</p>
-            )}
-
-            {igBio && (
-              <p className="text-sm text-ink-body leading-relaxed whitespace-pre-line break-words">
-                {igBio}
-              </p>
-            )}
-
-            {websiteUrl && (
-              <div className="pt-0.5">
+              <div className="px-4 pb-4 pt-1">
                 <a
-                  href={websiteUrl}
+                  href={card.href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-accent hover:underline break-all"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
                 >
-                  <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{formatWebsiteLabel(websiteUrl)}</span>
+                  <span>{card.cta}</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                 </a>
               </div>
-            )}
-          </div>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* Clickable Social Profile Cards (Instagram / Facebook / X / Website / etc.) */}
-      {socialCards.length > 0 && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {socialCards.map((card) => (
+      {/* Extra links (Website / LinkedIn / YouTube) */}
+      {extraLinks.length > 0 && (
+        <div className="flex flex-wrap gap-2.5 pt-1">
+          {extraLinks.map((item) => (
             <a
-              key={card.key}
-              href={card.href}
+              key={item.key}
+              href={item.href}
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-ink-divider bg-white hover:border-accent/40 hover:bg-canvas transition-colors"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-ink-divider bg-white hover:border-accent/40 hover:bg-canvas text-xs font-semibold text-ink transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-9 h-9 rounded-lg bg-accent-soft text-accent border border-accent-border/60 flex items-center justify-center shrink-0 group-hover:bg-accent group-hover:text-white transition-colors">
-                  {card.icon}
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-ink leading-tight">{card.label}</p>
-                  <p className="text-xs text-ink-muted truncate mt-0.5">{card.sublabel}</p>
-                </div>
-              </div>
-              <ExternalLink className="w-3.5 h-3.5 text-ink-muted group-hover:text-accent shrink-0" aria-hidden="true" />
+              <span className="text-accent">{item.icon}</span>
+              <span>{item.label}:</span>
+              <span className="font-medium text-ink-muted">{item.sub}</span>
+              <ExternalLink className="w-3 h-3 text-ink-muted" aria-hidden="true" />
             </a>
           ))}
         </div>
