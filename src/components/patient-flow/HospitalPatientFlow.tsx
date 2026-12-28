@@ -1676,10 +1676,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 onAction={() => setRetryCount((c) => c + 1)}
               />
             ) : (
-              <DSCard surface="white" padding="md" className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-5">
-                  {/* Left: Compact Portrait Tile or Soft Mint Initials */}
-                  <div className="w-20 h-20 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0">
+              <section className="rounded-2xl bg-gradient-to-br from-white via-white to-accent-soft/40 border border-ink-divider/80 p-5 sm:p-7 shadow-xs">
+                <div className="flex flex-col lg:flex-row lg:items-start gap-6 lg:gap-7">
+                  {/* Left: Prominent Portrait Tile */}
+                  <div className="w-28 h-28 sm:w-36 sm:h-36 lg:w-40 lg:h-40 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0 shadow-subtle">
                     {activeDoctor?.avatar_url ? (
                       <img
                         src={apiUrl(activeDoctor.avatar_url)}
@@ -1691,67 +1691,54 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         className="w-full h-full flex items-center justify-center text-accent select-none"
                         aria-hidden="true"
                       >
-                        <span className="font-semibold text-2xl sm:text-3xl tracking-tight">
+                        <span className="font-semibold text-3xl sm:text-4xl tracking-tight">
                           {getInitials(activeDoctor?.name) || 'DR'}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Right: Identity, Verified Badge, Action Pill & Bio */}
-                  <div className="flex-1 min-w-0 space-y-2.5 w-full">
-                    <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2
-                            id="booking-step-heading"
-                            className="font-semibold text-ds-h1 text-ink break-words"
-                          >
-                            {activeDoctor?.name}
-                          </h2>
-                          {activeDoctor?.is_verified !== false && (
-                            <DSBadge variant="mint" size="sm">
-                              <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                              Verified Clinician
-                            </DSBadge>
-                          )}
-                        </div>
-
-                        {(activeDoctor?.designation || activeDoctor?.speciality_name || activeSpeciality?.name) && (
-                          <p className="text-sm font-semibold text-accent">
-                            {[
-                              activeDoctor?.designation,
-                              activeDoctor?.speciality_name || activeSpeciality?.name,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        )}
-
-                        {activeDoctor?.qualification && (
-                          <p className="text-[13px] text-ink-muted">
-                            {activeDoctor.qualification}
-                          </p>
+                  {/* Middle: Identity, Qualifications, Bio & Inline Stats */}
+                  <div className="flex-1 min-w-0 space-y-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <h2
+                          id="booking-step-heading"
+                          className="font-semibold text-2xl sm:text-[28px] leading-tight text-ink tracking-[-0.02em] break-words"
+                        >
+                          {activeDoctor?.name}
+                        </h2>
+                        {activeDoctor?.is_verified !== false && (
+                          <DSBadge variant="mint" size="sm">
+                            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                            Verified Clinician
+                          </DSBadge>
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          bookingSectionRef.current?.scrollIntoView({
-                            behavior: 'smooth',
-                            block: 'start',
-                          })
-                        }
-                        className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-accent hover:bg-accent-hover text-white text-[13px] font-semibold transition-colors shrink-0 self-start"
-                      >
-                        <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          {activeDoctor?.next_available?.label
-                            ? `Next: ${activeDoctor.next_available.label}`
-                            : 'Select date & time'}
-                        </span>
-                      </button>
+                      {(activeDoctor?.speciality_name || activeSpeciality?.name || activeDoctor?.designation) && (
+                        <p className="text-sm sm:text-[15px] flex flex-wrap items-center gap-2">
+                          {(activeDoctor?.speciality_name || activeSpeciality?.name) && (
+                            <span className="font-semibold text-accent">
+                              {activeDoctor?.speciality_name || activeSpeciality?.name}
+                            </span>
+                          )}
+                          {(activeDoctor?.speciality_name || activeSpeciality?.name) && activeDoctor?.designation && (
+                            <span className="text-ink-border" aria-hidden="true">|</span>
+                          )}
+                          {activeDoctor?.designation && (
+                            <span className="font-medium text-ink-body">
+                              {activeDoctor.designation}
+                            </span>
+                          )}
+                        </p>
+                      )}
+
+                      {activeDoctor?.qualification && (
+                        <p className="text-sm text-ink-muted">
+                          {activeDoctor.qualification}
+                        </p>
+                      )}
                     </div>
 
                     {activeDoctor?.bio && (
@@ -1760,119 +1747,137 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       </p>
                     )}
 
-                    <DoctorSocialIconLinks doctor={activeDoctor as any} />
-
-                    {/* Accolades & Memberships (only if present in DB) */}
-                    {((activeDoctor?.awards && activeDoctor.awards.length > 0) ||
-                      (activeDoctor?.memberships && activeDoctor.memberships.length > 0)) && (
-                      <div className="flex flex-wrap gap-2 pt-0.5">
-                        {[
-                          ...(activeDoctor?.awards || []),
-                          ...(activeDoctor?.memberships || []),
-                        ].map((item, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-ink-divider bg-white text-[13px] font-medium text-ink"
-                          >
-                            <Award className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
-                            <span>{item}</span>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Expertise, Treatments & Languages (shown only when provided in DB) */}
+                    {/* Inline Icon Stats Row (Experience, Registration, Fee) */}
                     {(() => {
-                      const docAny = activeDoctor as any;
-                      const expertise: string[] = Array.isArray(docAny?.areas_of_expertise) ? docAny.areas_of_expertise.filter(Boolean) : [];
-                      const procedures: string[] = Array.isArray(docAny?.procedures_offered) ? docAny.procedures_offered.filter(Boolean) : [];
-                      const langs: string[] = Array.isArray(docAny?.languages) ? docAny.languages.filter(Boolean) : [];
-                      if (expertise.length === 0 && procedures.length === 0 && langs.length === 0) return null;
+                      const stats: Array<{ label: string; value: string; icon: React.ReactNode }> = [];
+                      if (activeDoctor?.experience_years && activeDoctor.experience_years > 0) {
+                        stats.push({
+                          label: 'Experience',
+                          value: `${activeDoctor.experience_years}+ Years`,
+                          icon: <Award className="w-4 h-4 text-accent" aria-hidden="true" />,
+                        });
+                      }
+                      if (activeDoctor?.medical_license_number) {
+                        stats.push({
+                          label: 'Registration No.',
+                          value: activeDoctor.medical_license_number,
+                          icon: <ShieldCheck className="w-4 h-4 text-accent" aria-hidden="true" />,
+                        });
+                      }
+                      if (activeDoctor?.consultation_fee !== undefined && activeDoctor?.consultation_fee !== null) {
+                        stats.push({
+                          label: 'Consultation Fee',
+                          value: `₹${activeDoctor.consultation_fee}`,
+                          icon: <Stethoscope className="w-4 h-4 text-accent" aria-hidden="true" />,
+                        });
+                      }
+                      if (stats.length === 0) return null;
                       return (
-                        <div className="space-y-2.5 pt-2 border-t border-ink-divider/70">
-                          {(expertise.length > 0 || procedures.length > 0) && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {[...expertise, ...procedures].slice(0, 10).map((tag, idx) => (
-                                <span
-                                  key={`${tag}-${idx}`}
-                                  className="px-2.5 py-1 rounded-full bg-canvas border border-ink-divider text-xs font-medium text-ink-body"
-                                >
-                                  {tag}
+                        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
+                          {stats.map((st) => (
+                            <div key={st.label} className="flex items-center gap-2.5 min-w-0">
+                              <span className="w-9 h-9 rounded-xl bg-accent-soft/80 border border-accent-border/60 flex items-center justify-center shrink-0">
+                                {st.icon}
+                              </span>
+                              <div className="min-w-0 leading-tight">
+                                <span className="block text-sm font-semibold text-ink tabular-nums">
+                                  {st.value}
                                 </span>
-                              ))}
+                                <span className="block text-xs text-ink-muted mt-0.5">
+                                  {st.label}
+                                </span>
+                              </div>
                             </div>
-                          )}
-                          {langs.length > 0 && (
-                            <p className="text-xs text-ink-muted">
-                              <span className="font-semibold text-ink">Languages:</span> {langs.join(', ')}
-                            </p>
-                          )}
+                          ))}
                         </div>
                       );
                     })()}
                   </div>
+
+                  {/* Right: Branch Affiliation, Languages & Expertise (shown only when present) */}
+                  {(() => {
+                    const docAny = activeDoctor as any;
+                    const branchTitle = activeBranch?.name || activeDoctor?.branch_name || '';
+                    const branchAddr = activeBranch
+                      ? formatDeduplicatedAddress([activeBranch.address_line1, activeBranch.city, activeBranch.state])
+                      : activeDoctor?.branch_address || '';
+                    const langs: string[] = Array.isArray(docAny?.languages) ? docAny.languages.filter(Boolean) : [];
+                    const expertise: string[] = Array.isArray(docAny?.areas_of_expertise) ? docAny.areas_of_expertise.filter(Boolean) : [];
+                    const procedures: string[] = Array.isArray(docAny?.procedures_offered) ? docAny.procedures_offered.filter(Boolean) : [];
+                    const tags = [...expertise, ...procedures].slice(0, 8);
+                    const awardsList: string[] = Array.isArray(activeDoctor?.awards) ? activeDoctor.awards.filter(Boolean) : [];
+
+                    if (!branchTitle && langs.length === 0 && tags.length === 0 && awardsList.length === 0) {
+                      return null;
+                    }
+
+                    return (
+                      <div className="w-full lg:w-[290px] xl:w-[310px] shrink-0 space-y-3.5 pt-4 border-t border-ink-divider lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
+                        {branchTitle && (
+                          <div className="flex items-start gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                              <MapPin className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-ink leading-snug">{branchTitle}</p>
+                              {branchAddr && (
+                                <p className="text-xs text-ink-muted leading-snug mt-0.5">{branchAddr}</p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {langs.length > 0 && (
+                          <div className="flex items-start gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                              <Info className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-ink">Languages</p>
+                              <p className="text-xs text-ink-muted mt-0.5">{langs.join(', ')}</p>
+                            </div>
+                          </div>
+                        )}
+
+                        {tags.length > 0 && (
+                          <div className="flex items-start gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                              <Activity className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0 space-y-1.5">
+                              <p className="text-xs font-semibold text-ink">Areas of Expertise</p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {tags.map((tag, idx) => (
+                                  <span
+                                    key={`${tag}-${idx}`}
+                                    className="px-2.5 py-0.5 rounded-full bg-white border border-ink-divider text-xs font-medium text-ink-body"
+                                  >
+                                    {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {awardsList.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {awardsList.map((aw, idx) => (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-ink-divider text-xs font-medium text-ink"
+                              >
+                                <Award className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
+                                <span>{aw}</span>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
-
-                {/* Clean Hairline Spec Metadata Bar */}
-                {(() => {
-                  const branchCount =
-                    directDoctorData?.branches?.length || (activeBranch ? 1 : 0);
-                  const statBoxes: Array<{ label: string; value: string }> = [];
-                  if (activeDoctor?.experience_years && activeDoctor.experience_years > 0) {
-                    statBoxes.push({
-                      label: 'Experience',
-                      value: `${activeDoctor.experience_years}+ Years`,
-                    });
-                  }
-                  if (activeDoctor?.consultation_fee !== undefined && activeDoctor?.consultation_fee !== null) {
-                    statBoxes.push({
-                      label: 'Consultation Fee',
-                      value: `₹${activeDoctor.consultation_fee}`,
-                    });
-                  }
-                  if (branchCount > 0) {
-                    statBoxes.push({
-                      label: branchCount === 1 ? 'Branch' : 'Branches',
-                      value:
-                        branchCount === 1
-                          ? activeBranch?.name || activeDoctor?.branch_name || '1 Branch'
-                          : `${branchCount} Branches`,
-                    });
-                  }
-                  if (activeDoctor?.medical_license_number) {
-                    statBoxes.push({
-                      label: 'Registration',
-                      value: activeDoctor.registration_council
-                        ? `${activeDoctor.registration_council} · ${activeDoctor.medical_license_number}`
-                        : activeDoctor.medical_license_number,
-                    });
-                  }
-
-                  if (statBoxes.length === 0) return null;
-                  const gridColsClass =
-                    statBoxes.length === 4
-                      ? 'grid-cols-2 sm:grid-cols-4'
-                      : statBoxes.length === 3
-                      ? 'grid-cols-2 sm:grid-cols-3'
-                      : 'grid-cols-2';
-                  return (
-                    <div
-                      className={`rounded-xl border border-ink-divider/80 bg-ink-divider/60 grid ${gridColsClass} gap-px overflow-hidden`}
-                    >
-                      {statBoxes.map((box) => (
-                        <div key={box.label} className="px-4 py-3 min-w-0 bg-white">
-                          <DSSectionLabel as="span" className="block">
-                            {box.label}
-                          </DSSectionLabel>
-                          <span className="text-sm font-semibold text-ink block mt-1 leading-snug break-words">
-                            {box.value}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })()}
-              </DSCard>
+              </section>
             ))}
 
             {!isDetailsStep && activeDoctor && (
