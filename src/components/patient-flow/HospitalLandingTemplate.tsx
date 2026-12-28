@@ -233,7 +233,6 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   const isForcedMobile = previewMode && previewViewport === 'mobile';
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [focusImgFailed, setFocusImgFailed] = useState(false);
-  const [aboutExpanded, setAboutExpanded] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -428,7 +427,6 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
   const primaryEmergency = branches.map((b) => (b.emergency_phone || '').trim()).find(Boolean) || '';
 
   const hasAboutSection = Boolean(aboutText || focusText || hasFocusImage || adminHighlights.length > 0 || accreditations.length > 0);
-  const showKnowMore = aboutText.length > 260;
 
   const activeSocialLinks = SOCIAL_LABELS.map((item) => ({
     ...item,
@@ -1391,27 +1389,11 @@ export const HospitalLandingTemplate: React.FC<HospitalLandingTemplateProps> = (
                     <div
                       className={`${
                         focusText || hasFocusImage ? 'lg:col-span-7' : 'lg:col-span-12'
-                      } bg-white/10 rounded-xl p-5 sm:p-6 flex flex-col justify-between gap-4`}
+                      } bg-white/10 rounded-xl p-5 sm:p-6 flex flex-col justify-start gap-4`}
                     >
-                      <p
-                        className={`text-sm sm:text-base leading-[1.65] text-white/95 whitespace-pre-line ${
-                          !aboutExpanded && showKnowMore ? 'line-clamp-4' : ''
-                        }`}
-                      >
+                      <p className="text-sm sm:text-base leading-[1.65] text-white/95 whitespace-pre-line">
                         {aboutText}
                       </p>
-                      {showKnowMore && (
-                        <div>
-                          <button
-                            type="button"
-                            onClick={() => setAboutExpanded((p) => !p)}
-                            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white text-editorial-navy hover:bg-clinical-soft text-xs font-semibold transition-all ${FOCUS_RING}`}
-                          >
-                            <span>{aboutExpanded ? 'Show Less' : 'Know More'}</span>
-                            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      )}
                     </div>
                   )}
 
