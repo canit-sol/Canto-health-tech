@@ -931,6 +931,8 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocBranchIds, setEditDocBranchIds] = useState<string[]>([]);
   const [editDocIsActive, setEditDocIsActive] = useState(true);
   const [editDocBio, setEditDocBio] = useState('');
+  const [editDocLanguages, setEditDocLanguages] = useState('');
+  const [editDocExpertise, setEditDocExpertise] = useState('');
   const [editDocFee, setEditDocFee] = useState<string>('');
   const [editDocAvatar, setEditDocAvatar] = useState('');
   const [editDocDrawerView, setEditDocDrawerView] = useState<'form' | 'specialities'>('form');
@@ -1257,6 +1259,15 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         : ''
     );
     setEditDocInstagramBio(String(doc.instagram_bio || ''));
+    setEditDocLanguages(
+      Array.isArray(doc.languages) ? doc.languages.filter(Boolean).join(', ') : ''
+    );
+    const rawExp = Array.isArray(doc.expertise_areas)
+      ? doc.expertise_areas
+      : Array.isArray(doc.areas_of_expertise)
+      ? doc.areas_of_expertise
+      : [];
+    setEditDocExpertise(rawExp.filter(Boolean).join(', '));
   };
 
   // Edit Doctor Profile Handler (Hospital Admin field-level permission)
@@ -1313,6 +1324,14 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             instagram_followers_count: editDocIgFollowers.trim() === '' ? null : Number(editDocIgFollowers),
             instagram_following_count: editDocIgFollowing.trim() === '' ? null : Number(editDocIgFollowing),
             instagram_bio: editDocInstagramBio.trim() || null,
+            languages: editDocLanguages
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
+            expertise_areas: editDocExpertise
+              .split(',')
+              .map((s) => s.trim())
+              .filter(Boolean),
             ...socialPayload,
             ...(mergedSpecs.length > 0
               ? {
@@ -4326,6 +4345,38 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               placeholder="Senior consultant specializing in..."
               className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
             />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="edit-doc-languages" className="font-semibold text-ink block mb-1.5">
+                Languages Spoken <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="edit-doc-languages"
+                type="text"
+                value={editDocLanguages}
+                onChange={(e) => setEditDocLanguages(e.target.value)}
+                placeholder="English, Tamil, Hindi"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+              />
+              <p className="text-xs text-ink-muted mt-1">Separate multiple languages with commas.</p>
+            </div>
+
+            <div>
+              <label htmlFor="edit-doc-expertise" className="font-semibold text-ink block mb-1.5">
+                Areas of Expertise <span className="font-normal text-ink-muted">(optional)</span>
+              </label>
+              <input
+                id="edit-doc-expertise"
+                type="text"
+                value={editDocExpertise}
+                onChange={(e) => setEditDocExpertise(e.target.value)}
+                placeholder="Heart Failure, Hypertension, Preventive Cardiology"
+                className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
+              />
+              <p className="text-xs text-ink-muted mt-1">Separate areas with commas; shown as chips.</p>
+            </div>
           </div>
 
           <div className="flex items-center gap-2.5 pt-1">

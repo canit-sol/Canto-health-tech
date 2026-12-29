@@ -36,12 +36,16 @@ import {
   Mail,
   Clock,
   Calendar,
+  CalendarCheck,
   CheckCircle2,
   ArrowLeft,
+  ArrowRight,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Stethoscope,
   User,
+  Users,
   ShieldCheck,
   HeartPulse,
   Sparkles,
@@ -56,6 +60,11 @@ import {
   Info,
   AlertCircle,
   RefreshCw,
+  Briefcase,
+  Globe,
+  Menu,
+  X,
+  CreditCard,
 } from 'lucide-react';
 
 interface HospitalPatientFlowProps {
@@ -128,9 +137,13 @@ interface DoctorItem {
     label: string;
   } | null;
   is_verified?: boolean;
+  registration_verified?: boolean;
   medical_license_number?: string | null;
   registration_council?: string | null;
   registration_year?: number | null;
+  languages?: string[];
+  expertise_areas?: string[];
+  areas_of_expertise?: string[];
   awards?: string[];
   memberships?: string[];
   qualifications_detail?: string[];
@@ -162,6 +175,17 @@ function formatTime12Hour(time24?: string | null): string {
   const period = hours >= 12 ? 'PM' : 'AM';
   const h12 = hours % 12 === 0 ? 12 : hours % 12;
   return `${h12}:${String(minutes).padStart(2, '0')} ${period}`;
+}
+
+function formatDateLongLabel(iso?: string | null): string {
+  if (!iso) return '';
+  const parts = iso.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return iso;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  const weekday = d.toLocaleDateString('en-US', { weekday: 'short' });
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = d.toLocaleDateString('en-US', { month: 'short' });
+  return `${weekday}, ${day} ${month} ${d.getFullYear()}`;
 }
 
 type SlotPeriodKey = 'morning' | 'afternoon' | 'evening';
@@ -238,6 +262,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
 
   // Step 4: Active Doctor Details & Booking Data
   const [directDoctorData, setDirectDoctorData] = useState<any>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isLoadingDoctorProfile, setIsLoadingDoctorProfile] = useState(false);
   const [doctorProfileError, setDoctorProfileError] = useState<string>('');
 
@@ -563,9 +588,22 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         return {
           ...match,
           is_verified: d?.is_verified,
+          registration_verified: Boolean(d?.registration_verified),
           medical_license_number: d?.medical_license_number || null,
           registration_council: d?.registration_council || null,
           registration_year: d?.registration_year || null,
+          designation: activeBranchInfo?.designation || d?.designation || match.designation || null,
+          languages: Array.isArray(d?.languages) ? d.languages : [],
+          expertise_areas: Array.isArray(d?.expertise_areas)
+            ? d.expertise_areas
+            : Array.isArray(d?.areas_of_expertise)
+            ? d.areas_of_expertise
+            : [],
+          areas_of_expertise: Array.isArray(d?.areas_of_expertise)
+            ? d.areas_of_expertise
+            : Array.isArray(d?.expertise_areas)
+            ? d.expertise_areas
+            : [],
           awards: Array.isArray(d?.awards) ? d.awards : [],
           memberships: Array.isArray(d?.memberships) ? d.memberships : [],
           qualifications_detail: Array.isArray(d?.qualifications_detail) ? d.qualifications_detail : [],
@@ -598,18 +636,33 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         qualification: d.qualification,
         experience_years: d.experience_years,
         bio: d.bio,
-        designation: activeBranchInfo?.designation || null,
-        speciality_name: activeBranchInfo?.speciality?.name,
+        designation: activeBranchInfo?.designation || d.designation || null,
+        speciality_name: activeBranchInfo?.speciality?.name || d.specialities?.[0]?.name,
         branch_name: activeBranchInfo?.branch_name,
         branch_address: activeBranchInfo?.full_address || activeBranchInfo?.address || null,
-        consultation_fee: activeBranchInfo?.consultation_fee ?? null,
+        consultation_fee:
+          activeBranchInfo?.consultation_fee != null && Number(activeBranchInfo.consultation_fee) > 0
+            ? Number(activeBranchInfo.consultation_fee)
+            : null,
         slot_duration_minutes: activeBranchInfo?.slot_duration_minutes ?? null,
         working_days: activeBranchInfo?.working_days || [],
         next_available: activeBranchInfo?.next_available || null,
         is_verified: d.is_verified,
+        registration_verified: Boolean(d.registration_verified),
         medical_license_number: d.medical_license_number || null,
         registration_council: d.registration_council || null,
         registration_year: d.registration_year || null,
+        languages: Array.isArray(d.languages) ? d.languages : [],
+        expertise_areas: Array.isArray(d.expertise_areas)
+          ? d.expertise_areas
+          : Array.isArray(d.areas_of_expertise)
+          ? d.areas_of_expertise
+          : [],
+        areas_of_expertise: Array.isArray(d.areas_of_expertise)
+          ? d.areas_of_expertise
+          : Array.isArray(d.expertise_areas)
+          ? d.expertise_areas
+          : [],
         awards: Array.isArray(d.awards) ? d.awards : [],
         memberships: Array.isArray(d.memberships) ? d.memberships : [],
         qualifications_detail: Array.isArray(d.qualifications_detail) ? d.qualifications_detail : [],
@@ -1181,151 +1234,249 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   // MAIN PATIENT JOURNEY FLOW
   // ============================================================================
   const hospitalInitial = hospital?.name?.trim().charAt(0).toUpperCase() || '';
+  const isDirectDoctorView = Boolean(directDoctorSlug);
+  const publicHeaderLinks = [
+    { label: 'About', href: `/${hospitalSlug}#about-section` },
+    { label: 'Specialities', href: `/${hospitalSlug}#specialities-section` },
+    { label: 'Doctors', href: `/${hospitalSlug}#doctors-section` },
+    { label: 'Branches', href: `/${hospitalSlug}#branches-section` },
+    { label: 'Contact', href: `/${hospitalSlug}#contact-section` },
+  ];
 
   return (
     <div className="min-h-screen bg-canvas flex flex-col">
-      {/* 1. TOP HOSPITAL BRANDING HEADER (100% DB-DRIVEN) */}
-      <header className="bg-white backdrop-blur-md border-b border-ink-divider sticky top-0 z-20">
-        <DSPageContainer className="py-3 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => navigate(`/${hospitalSlug}`)}
-            className="flex items-center gap-3 text-left group min-w-0 flex-1 rounded-xl focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent"
-          >
-            {hospital?.logo_url ? (
-              <img
-                src={apiUrl(hospital.logo_url)}
-                alt={hospital.name}
-                className="h-10 w-auto max-w-[160px] object-contain shrink-0"
-              />
-            ) : (
-              <div
-                className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-semibold text-base shrink-0"
-                aria-hidden="true"
-              >
-                {hospitalInitial || <Building2 className="w-5 h-5" />}
-              </div>
-            )}
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                {!hospital?.logo_url && (
-                  <span className="font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
+      {/* 1. TOP HOSPITAL BRANDING HEADER */}
+      {isDirectDoctorView ? (
+        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-ink-divider">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-4">
+            <a
+              href={`/${hospitalSlug}`}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(`/${hospitalSlug}`);
+              }}
+              className="flex items-center gap-3 min-w-0 text-left rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {hospital?.logo_url ? (
+                <img
+                  src={apiUrl(hospital.logo_url)}
+                  alt={hospital.name}
+                  className="h-9 md:h-10 w-auto max-w-[170px] object-contain shrink-0"
+                />
+              ) : (
+                <>
+                  <div
+                    className="w-9 h-9 rounded-lg bg-accent text-white flex items-center justify-center font-semibold text-sm shrink-0"
+                    aria-hidden="true"
+                  >
+                    {hospitalInitial || <Building2 className="w-5 h-5" />}
+                  </div>
+                  <span className="font-semibold text-base sm:text-lg text-ink truncate max-w-[180px] sm:max-w-[240px]">
                     {hospital?.name}
                   </span>
-                )}
-                {hospital?.accreditations && hospital.accreditations.length > 0 && (
-                  <DSBadge variant="mint" size="sm" className="hidden sm:inline-flex">
-                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                    {hospital.accreditations[0]}
-                  </DSBadge>
+                </>
+              )}
+            </a>
+
+            <nav className="hidden lg:flex items-center gap-7" aria-label="Hospital navigation">
+              {publicHeaderLinks.map((item) => (
+                <a
+                  key={item.label}
+                  href={item.href}
+                  className="text-sm font-medium text-ink-body hover:text-accent transition-colors whitespace-nowrap"
+                >
+                  {item.label}
+                </a>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isDetailsStep) {
+                    patientDetailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  } else {
+                    bookingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }
+                }}
+                className="hidden sm:inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-semibold transition-colors shadow-subtle whitespace-nowrap"
+              >
+                <CalendarCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Book Appointment</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen((prev) => !prev)}
+                aria-label="Toggle navigation menu"
+                aria-expanded={mobileNavOpen}
+                className="lg:hidden p-2.5 rounded-xl border border-ink-divider text-ink hover:bg-canvas transition-colors"
+              >
+                {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
+          </div>
+
+          {mobileNavOpen && (
+            <div className="lg:hidden bg-white border-t border-ink-divider px-4 py-4 space-y-1">
+              {publicHeaderLinks.map((item) => (
+                <a
+                  key={item.label}
+                  href={item.href}
+                  onClick={() => setMobileNavOpen(false)}
+                  className="block w-full text-left px-4 py-3 rounded-xl text-base font-medium text-ink-body hover:bg-canvas hover:text-accent transition-colors"
+                >
+                  {item.label}
+                </a>
+              ))}
+            </div>
+          )}
+        </header>
+      ) : (
+        <header className="bg-white backdrop-blur-md border-b border-ink-divider sticky top-0 z-20">
+          <DSPageContainer className="py-3 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => navigate(`/${hospitalSlug}`)}
+              className="flex items-center gap-3 text-left group min-w-0 flex-1 rounded-xl focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-accent"
+            >
+              {hospital?.logo_url ? (
+                <img
+                  src={apiUrl(hospital.logo_url)}
+                  alt={hospital.name}
+                  className="h-10 w-auto max-w-[160px] object-contain shrink-0"
+                />
+              ) : (
+                <div
+                  className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border/40 text-accent flex items-center justify-center font-semibold text-base shrink-0"
+                  aria-hidden="true"
+                >
+                  {hospitalInitial || <Building2 className="w-5 h-5" />}
+                </div>
+              )}
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  {!hospital?.logo_url && (
+                    <span className="font-semibold text-base sm:text-lg text-ink leading-tight break-words group-hover:text-accent transition-colors">
+                      {hospital?.name}
+                    </span>
+                  )}
+                  {hospital?.accreditations && hospital.accreditations.length > 0 && (
+                    <DSBadge variant="mint" size="sm" className="hidden sm:inline-flex">
+                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      {hospital.accreditations[0]}
+                    </DSBadge>
+                  )}
+                </div>
+                {(hospital?.tagline || hospital?.city) && (
+                  <p className="text-sm text-ink-muted truncate mt-0.5">
+                    {[hospital?.city, hospital?.tagline].filter(Boolean).join(' · ')}
+                  </p>
                 )}
               </div>
-              {(hospital?.tagline || hospital?.city) && (
-                <p className="text-[13px] text-ink-muted truncate mt-0.5">
-                  {[hospital?.city, hospital?.tagline].filter(Boolean).join(' · ')}
-                </p>
-              )}
-            </div>
-          </button>
+            </button>
 
-          {hospital?.contact_phone && (
-            <a
-              href={`tel:${hospital.contact_phone}`}
-              aria-label={`Call ${hospital.name} at ${hospital.contact_phone}`}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] min-w-[44px] px-3 py-1.5 text-[13px] font-semibold text-ink bg-white hover:bg-canvas border border-ink-divider rounded-xl transition-colors shadow-subtle shrink-0"
-            >
-              <Phone className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{hospital.contact_phone}</span>
-            </a>
-          )}
-        </DSPageContainer>
-
-        {/* 4-STEP PROGRESS INDICATOR (Branch -> Speciality -> Doctor -> Book) */}
-        <div className="bg-white/85 border-t border-ink-divider py-2">
-          <DSPageContainer>
-            <nav aria-label="Booking progress">
-            <ol className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
-              {progressSteps.map((step, idx) => {
-                const isCompleted = idx < currentStepIndex;
-                const isActive = idx === currentStepIndex;
-
-                const pillBase =
-                  'w-full min-h-[40px] px-1 sm:px-3 py-1.5 rounded-xl border flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-all text-center';
-
-                if (isCompleted && step.canNavigateBack) {
-                  return (
-                    <li key={step.key}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleBackStep(step.key as 'branch' | 'speciality' | 'doctors')
-                        }
-                        className={`${pillBase} bg-accent-soft border-accent-border text-accent hover:bg-accent-soft active:scale-[0.98] cursor-pointer`}
-                        aria-label={`Go back to step ${step.number}: ${step.label}`}
-                      >
-                        <span
-                          className="w-5 h-5 rounded-full bg-accent text-white inline-flex items-center justify-center shrink-0"
-                          aria-hidden="true"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                        </span>
-                        <span className="text-[11px] sm:text-sm font-semibold leading-none whitespace-nowrap">
-                          {step.label}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                }
-
-                if (isActive) {
-                  return (
-                    <li key={step.key} aria-current="step">
-                      <div
-                        className={`${pillBase} bg-accent border-accent text-white shadow-subtle`}
-                      >
-                        <span
-                          className="w-5 h-5 rounded-full bg-white text-accent-hover text-xs font-bold inline-flex items-center justify-center shrink-0"
-                          aria-hidden="true"
-                        >
-                          {step.number}
-                        </span>
-                        <span className="text-[11px] sm:text-sm font-semibold leading-none whitespace-nowrap">
-                          {step.label}
-                        </span>
-                      </div>
-                    </li>
-                  );
-                }
-
-                return (
-                  <li key={step.key}>
-                    <div
-                      className={`${pillBase} bg-white border-ink-divider text-ink-muted`}
-                    >
-                      <span
-                        className="w-5 h-5 rounded-full bg-canvas-subtle text-ink-muted text-xs font-semibold inline-flex items-center justify-center shrink-0"
-                        aria-hidden="true"
-                      >
-                        {step.number}
-                      </span>
-                      <span className="text-[11px] sm:text-sm font-medium leading-none whitespace-nowrap">
-                        {step.label}
-                      </span>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          </nav>
+            {hospital?.contact_phone && (
+              <a
+                href={`tel:${hospital.contact_phone}`}
+                aria-label={`Call ${hospital.name} at ${hospital.contact_phone}`}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[38px] min-w-[44px] px-3 py-1.5 text-sm font-semibold text-ink bg-white hover:bg-canvas border border-ink-divider rounded-xl transition-colors shadow-subtle shrink-0"
+              >
+                <Phone className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{hospital.contact_phone}</span>
+              </a>
+            )}
           </DSPageContainer>
-        </div>
-      </header>
+
+          {/* 4-STEP PROGRESS INDICATOR (Browse flow only — never on direct doctor URLs) */}
+          <div className="bg-white/85 border-t border-ink-divider py-2">
+            <DSPageContainer>
+              <nav aria-label="Booking progress">
+                <ol className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
+                  {progressSteps.map((step, idx) => {
+                    const isCompleted = idx < currentStepIndex;
+                    const isActive = idx === currentStepIndex;
+
+                    const pillBase =
+                      'w-full min-h-[40px] px-1 sm:px-3 py-1.5 rounded-xl border flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 transition-all text-center';
+
+                    if (isCompleted && step.canNavigateBack) {
+                      return (
+                        <li key={step.key}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleBackStep(step.key as 'branch' | 'speciality' | 'doctors')
+                            }
+                            className={`${pillBase} bg-accent-soft border-accent-border text-accent hover:bg-accent-soft active:scale-[0.98] cursor-pointer`}
+                            aria-label={`Go back to step ${step.number}: ${step.label}`}
+                          >
+                            <span
+                              className="w-5 h-5 rounded-full bg-accent text-white inline-flex items-center justify-center shrink-0"
+                              aria-hidden="true"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </span>
+                            <span className="text-xs sm:text-sm font-semibold leading-none whitespace-nowrap">
+                              {step.label}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    }
+
+                    if (isActive) {
+                      return (
+                        <li key={step.key} aria-current="step">
+                          <div
+                            className={`${pillBase} bg-accent border-accent text-white shadow-subtle`}
+                          >
+                            <span
+                              className="w-5 h-5 rounded-full bg-white text-accent-hover text-xs font-bold inline-flex items-center justify-center shrink-0"
+                              aria-hidden="true"
+                            >
+                              {step.number}
+                            </span>
+                            <span className="text-xs sm:text-sm font-semibold leading-none whitespace-nowrap">
+                              {step.label}
+                            </span>
+                          </div>
+                        </li>
+                      );
+                    }
+
+                    return (
+                      <li key={step.key}>
+                        <div
+                          className={`${pillBase} bg-white border-ink-divider text-ink-muted`}
+                        >
+                          <span
+                            className="w-5 h-5 rounded-full bg-canvas-subtle text-ink-muted text-xs font-semibold inline-flex items-center justify-center shrink-0"
+                            aria-hidden="true"
+                          >
+                            {step.number}
+                          </span>
+                          <span className="text-xs sm:text-sm font-medium leading-none whitespace-nowrap">
+                            {step.label}
+                          </span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+            </DSPageContainer>
+          </div>
+        </header>
+      )}
 
       {/* 2. MAIN STEP CONTENT */}
       <main
-        className={`flex-1 max-w-[1120px] w-full mx-auto px-4 sm:px-6 pt-6 sm:pt-8 ${
-          isDetailsStep ? 'pb-28 lg:pb-12' : 'pb-12'
+        className={`flex-1 w-full mx-auto px-4 sm:px-6 ${
+          isDirectDoctorView
+            ? 'max-w-[1160px] lg:px-8 pt-8 lg:pt-12 pb-28 lg:pb-24'
+            : `max-w-[1120px] pt-6 sm:pt-8 ${isDetailsStep ? 'pb-28 lg:pb-12' : 'pb-12'}`
         }`}
       >
         {/* ==================================================================== */}
@@ -1639,34 +1790,33 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         {/* STEP 4: DOCTOR PROFILE, SLOT PICKER & PATIENT DETAILS FORM */}
         {/* ==================================================================== */}
         {selectedDoctorSlug && (
-          <section aria-labelledby="booking-step-heading" className="space-y-5">
-            <div>
-              <DSButton
-                variant="ghost"
-                size="sm"
-                icon={<ArrowLeft className="w-4 h-4" />}
-                onClick={() => {
-                  if (isDetailsStep) {
-                    handleBackToSchedule();
-                  } else if (directDoctorSlug && !selectedSpecSlug) {
-                    navigate(`/${hospitalSlug}`);
-                  } else {
-                    handleBackStep('doctors');
-                  }
-                }}
-                className="-ml-3"
-              >
-                {isDetailsStep
-                  ? 'Back to Date & Time'
-                  : directDoctorSlug && !selectedSpecSlug
-                  ? `All Specialities at ${hospital?.name || 'Hospital'}`
-                  : 'Back to Doctors List'}
-              </DSButton>
-            </div>
+          <section
+            aria-labelledby="booking-step-heading"
+            className={isDirectDoctorView ? 'space-y-6 lg:space-y-8' : 'space-y-6'}
+          >
+            {(!isDirectDoctorView || isDetailsStep) && (
+              <div>
+                <DSButton
+                  variant="ghost"
+                  size="sm"
+                  icon={<ArrowLeft className="w-4 h-4" />}
+                  onClick={() => {
+                    if (isDetailsStep) {
+                      handleBackToSchedule();
+                    } else {
+                      handleBackStep('doctors');
+                    }
+                  }}
+                  className="-ml-3"
+                >
+                  {isDetailsStep ? 'Back to Date & Time' : 'Back to Doctors List'}
+                </DSButton>
+              </div>
+            )}
 
             {/* HERO DOCTOR PROFILE CARD (Doctor Profile & Slot Step) */}
             {!isDetailsStep && (isLoadingDoctorProfile && !activeDoctor ? (
-              <DSSkeletonCard lines={4} />
+              <DSSkeletonCard lines={5} />
             ) : doctorProfileError && !activeDoctor ? (
               <DSEmptyState
                 icon={<AlertCircle className="w-8 h-8" />}
@@ -1676,10 +1826,33 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                 onAction={() => setRetryCount((c) => c + 1)}
               />
             ) : (
-              <section className="rounded-2xl bg-gradient-to-br from-white via-white to-accent-soft/40 border border-ink-divider/80 p-5 sm:p-7 shadow-xs">
-                <div className="flex flex-col lg:flex-row lg:items-start gap-6 lg:gap-7">
-                  {/* Left: Prominent Portrait Tile */}
-                  <div className="w-28 h-28 sm:w-36 sm:h-36 lg:w-40 lg:h-40 rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0 shadow-subtle">
+              <section className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-white via-white to-accent-soft/45 border border-ink-divider/80 p-6 sm:p-8 shadow-xs">
+                {/* Subtle heart-pulse watermark decoration at top-right */}
+                <svg
+                  viewBox="0 0 220 180"
+                  fill="none"
+                  aria-hidden="true"
+                  className="pointer-events-none select-none hidden sm:block absolute -top-3 -right-3 w-52 h-44 text-accent opacity-[0.07]"
+                >
+                  <path
+                    d="M110 156C110 156 34 112 34 62C34 38 52 22 74 22C90 22 103 31 110 44C117 31 130 22 146 22C168 22 186 38 186 62C186 112 110 156 110 156Z"
+                    stroke="currentColor"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M18 92H78L94 64L114 118L130 82L142 92H204"
+                    stroke="currentColor"
+                    strokeWidth="6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+
+                <div className="relative z-10 flex flex-col lg:flex-row lg:items-start gap-6 lg:gap-8">
+                  {/* Left: Large 4:5 Portrait */}
+                  <div className="w-44 sm:w-48 lg:w-[200px] aspect-[4/5] rounded-2xl overflow-hidden border border-ink-divider bg-gradient-to-br from-accent-soft via-white to-accent-soft shrink-0 shadow-subtle mx-auto sm:mx-0">
                     {activeDoctor?.avatar_url ? (
                       <img
                         src={apiUrl(activeDoctor.avatar_url)}
@@ -1691,35 +1864,39 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         className="w-full h-full flex items-center justify-center text-accent select-none"
                         aria-hidden="true"
                       >
-                        <span className="font-semibold text-3xl sm:text-4xl tracking-tight">
+                        <span className="font-semibold text-4xl tracking-tight">
                           {getInitials(activeDoctor?.name) || 'DR'}
                         </span>
                       </div>
                     )}
                   </div>
 
-                  {/* Middle: Identity, Qualifications, Bio & Inline Stats */}
-                  <div className="flex-1 min-w-0 space-y-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <h2
+                  {/* Middle: Identity, Bio & 3 Icon Stats */}
+                  <div className="flex-1 min-w-0 space-y-3.5">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h1
                           id="booking-step-heading"
-                          className="font-semibold text-2xl sm:text-[28px] leading-tight text-ink tracking-[-0.02em] break-words"
+                          className="font-bold text-[32px] sm:text-[36px] lg:text-[38px] leading-[1.12] text-ink tracking-[-0.02em] break-words"
                         >
                           {activeDoctor?.name}
-                        </h2>
-                        {activeDoctor?.is_verified !== false && (
-                          <DSBadge variant="mint" size="sm">
-                            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                            Verified Clinician
-                          </DSBadge>
+                        </h1>
+                        {Boolean(
+                          activeDoctor?.registration_verified ||
+                            (activeDoctor?.medical_license_number &&
+                              activeDoctor.medical_license_number.trim())
+                        ) && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent-soft border border-accent-border/60 text-accent text-sm font-medium">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            <span>Verified Clinician</span>
+                          </span>
                         )}
                       </div>
 
                       {(activeDoctor?.speciality_name || activeSpeciality?.name || activeDoctor?.designation) && (
-                        <p className="text-sm sm:text-[15px] flex flex-wrap items-center gap-2">
+                        <p className="text-base flex flex-wrap items-center gap-2.5">
                           {(activeDoctor?.speciality_name || activeSpeciality?.name) && (
-                            <span className="font-semibold text-accent">
+                            <span className="font-semibold text-ink">
                               {activeDoctor?.speciality_name || activeSpeciality?.name}
                             </span>
                           )}
@@ -1735,55 +1912,59 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                       )}
 
                       {activeDoctor?.qualification && (
-                        <p className="text-sm text-ink-muted">
+                        <p className="text-base text-ink-muted">
                           {activeDoctor.qualification}
                         </p>
                       )}
                     </div>
 
                     {activeDoctor?.bio && (
-                      <p className="text-sm text-ink-body leading-relaxed max-w-2xl">
+                      <p className="text-base text-ink-body leading-relaxed max-w-2xl">
                         {activeDoctor.bio}
                       </p>
                     )}
 
-                    {/* Inline Icon Stats Row (Experience, Registration, Fee) */}
+                    {/* 3 Icon Stats Row (Experience, Registration No., Consultation Fee) */}
                     {(() => {
                       const stats: Array<{ label: string; value: string; icon: React.ReactNode }> = [];
                       if (activeDoctor?.experience_years && activeDoctor.experience_years > 0) {
                         stats.push({
                           label: 'Experience',
                           value: `${activeDoctor.experience_years}+ Years`,
-                          icon: <Award className="w-4 h-4 text-accent" aria-hidden="true" />,
+                          icon: <Briefcase className="w-5 h-5 text-accent" aria-hidden="true" />,
                         });
                       }
-                      if (activeDoctor?.medical_license_number) {
+                      if (activeDoctor?.medical_license_number && activeDoctor.medical_license_number.trim()) {
                         stats.push({
                           label: 'Registration No.',
                           value: activeDoctor.medical_license_number,
-                          icon: <ShieldCheck className="w-4 h-4 text-accent" aria-hidden="true" />,
+                          icon: <ShieldCheck className="w-5 h-5 text-accent" aria-hidden="true" />,
                         });
                       }
-                      if (activeDoctor?.consultation_fee !== undefined && activeDoctor?.consultation_fee !== null) {
+                      if (
+                        activeDoctor?.consultation_fee !== undefined &&
+                        activeDoctor?.consultation_fee !== null &&
+                        Number(activeDoctor.consultation_fee) > 0
+                      ) {
                         stats.push({
                           label: 'Consultation Fee',
-                          value: `₹${activeDoctor.consultation_fee}`,
-                          icon: <Stethoscope className="w-4 h-4 text-accent" aria-hidden="true" />,
+                          value: `₹${Number(activeDoctor.consultation_fee).toLocaleString('en-IN')}`,
+                          icon: <CreditCard className="w-5 h-5 text-accent" aria-hidden="true" />,
                         });
                       }
                       if (stats.length === 0) return null;
                       return (
-                        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 pt-2">
+                        <div className="flex flex-wrap items-center gap-x-7 gap-y-4 pt-2">
                           {stats.map((st) => (
-                            <div key={st.label} className="flex items-center gap-2.5 min-w-0">
-                              <span className="w-9 h-9 rounded-xl bg-accent-soft/80 border border-accent-border/60 flex items-center justify-center shrink-0">
+                            <div key={st.label} className="flex items-center gap-3 min-w-0">
+                              <span className="w-10 h-10 rounded-full bg-accent-soft/80 border border-accent-border/60 flex items-center justify-center shrink-0">
                                 {st.icon}
                               </span>
-                              <div className="min-w-0 leading-tight">
-                                <span className="block text-sm font-semibold text-ink tabular-nums">
+                              <div className="min-w-0 leading-snug">
+                                <span className="block text-base font-semibold text-ink tabular-nums">
                                   {st.value}
                                 </span>
-                                <span className="block text-xs text-ink-muted mt-0.5">
+                                <span className="block text-sm text-ink-muted">
                                   {st.label}
                                 </span>
                               </div>
@@ -1794,83 +1975,72 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                     })()}
                   </div>
 
-                  {/* Right: Branch Affiliation, Languages & Expertise (shown only when present) */}
+                  {/* Right Column: Branch, Languages & Areas of Expertise (hidden when empty) */}
                   {(() => {
-                    const docAny = activeDoctor as any;
                     const branchTitle = activeBranch?.name || activeDoctor?.branch_name || '';
                     const branchAddr = activeBranch
                       ? formatDeduplicatedAddress([activeBranch.address_line1, activeBranch.city, activeBranch.state])
                       : activeDoctor?.branch_address || '';
-                    const langs: string[] = Array.isArray(docAny?.languages) ? docAny.languages.filter(Boolean) : [];
-                    const expertise: string[] = Array.isArray(docAny?.areas_of_expertise) ? docAny.areas_of_expertise.filter(Boolean) : [];
-                    const procedures: string[] = Array.isArray(docAny?.procedures_offered) ? docAny.procedures_offered.filter(Boolean) : [];
-                    const tags = [...expertise, ...procedures].slice(0, 8);
-                    const awardsList: string[] = Array.isArray(activeDoctor?.awards) ? activeDoctor.awards.filter(Boolean) : [];
+                    const langs: string[] = Array.isArray(activeDoctor?.languages)
+                      ? activeDoctor.languages.filter(Boolean)
+                      : [];
+                    const rawExp = Array.isArray(activeDoctor?.expertise_areas)
+                      ? activeDoctor.expertise_areas
+                      : Array.isArray(activeDoctor?.areas_of_expertise)
+                      ? activeDoctor.areas_of_expertise
+                      : [];
+                    const expertiseChips = rawExp.filter(Boolean).slice(0, 10);
 
-                    if (!branchTitle && langs.length === 0 && tags.length === 0 && awardsList.length === 0) {
+                    if (!branchTitle && langs.length === 0 && expertiseChips.length === 0) {
                       return null;
                     }
 
                     return (
-                      <div className="w-full lg:w-[290px] xl:w-[310px] shrink-0 space-y-3.5 pt-4 border-t border-ink-divider lg:pt-0 lg:border-t-0 lg:border-l lg:pl-6">
+                      <div className="w-full lg:w-[300px] xl:w-[320px] shrink-0 space-y-5 pt-5 border-t border-ink-divider lg:pt-0 lg:border-t-0 lg:border-l lg:pl-7">
                         {branchTitle && (
-                          <div className="flex items-start gap-2.5">
-                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                          <div className="flex items-start gap-3">
+                            <span className="w-8 h-8 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
                               <MapPin className="w-4 h-4" aria-hidden="true" />
                             </span>
                             <div className="min-w-0">
-                              <p className="text-sm font-semibold text-ink leading-snug">{branchTitle}</p>
+                              <p className="text-base font-semibold text-ink leading-snug">{branchTitle}</p>
                               {branchAddr && (
-                                <p className="text-xs text-ink-muted leading-snug mt-0.5">{branchAddr}</p>
+                                <p className="text-sm text-ink-muted leading-snug mt-0.5">{branchAddr}</p>
                               )}
                             </div>
                           </div>
                         )}
 
                         {langs.length > 0 && (
-                          <div className="flex items-start gap-2.5">
-                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
-                              <Info className="w-4 h-4" aria-hidden="true" />
+                          <div className="flex items-start gap-3">
+                            <span className="w-8 h-8 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                              <Globe className="w-4 h-4" aria-hidden="true" />
                             </span>
                             <div className="min-w-0">
-                              <p className="text-xs font-semibold text-ink">Languages</p>
-                              <p className="text-xs text-ink-muted mt-0.5">{langs.join(', ')}</p>
+                              <p className="text-sm font-semibold text-ink">Languages</p>
+                              <p className="text-base text-ink-body mt-0.5">{langs.join(', ')}</p>
                             </div>
                           </div>
                         )}
 
-                        {tags.length > 0 && (
-                          <div className="flex items-start gap-2.5">
-                            <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
-                              <Activity className="w-4 h-4" aria-hidden="true" />
+                        {expertiseChips.length > 0 && (
+                          <div className="flex items-start gap-3">
+                            <span className="w-8 h-8 rounded-full bg-accent-soft text-accent flex items-center justify-center shrink-0 mt-0.5">
+                              <HeartPulse className="w-4 h-4" aria-hidden="true" />
                             </span>
-                            <div className="min-w-0 space-y-1.5">
-                              <p className="text-xs font-semibold text-ink">Areas of Expertise</p>
-                              <div className="flex flex-wrap gap-1.5">
-                                {tags.map((tag, idx) => (
+                            <div className="min-w-0 space-y-2">
+                              <p className="text-sm font-semibold text-ink">Areas of Expertise</p>
+                              <div className="flex flex-wrap gap-2">
+                                {expertiseChips.map((tag, idx) => (
                                   <span
                                     key={`${tag}-${idx}`}
-                                    className="px-2.5 py-0.5 rounded-full bg-white border border-ink-divider text-xs font-medium text-ink-body"
+                                    className="px-3 py-1 rounded-full bg-accent-soft/75 border border-accent-border/50 text-sm font-medium text-ink"
                                   >
                                     {tag}
                                   </span>
                                 ))}
                               </div>
                             </div>
-                          </div>
-                        )}
-
-                        {awardsList.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {awardsList.map((aw, idx) => (
-                              <span
-                                key={idx}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-ink-divider text-xs font-medium text-ink"
-                              >
-                                <Award className="w-3 h-3 text-accent shrink-0" aria-hidden="true" />
-                                <span>{aw}</span>
-                              </span>
-                            ))}
                           </div>
                         )}
                       </div>
@@ -1892,361 +2062,374 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
               ref={bookingSectionRef}
               className={
                 isDetailsStep
-                  ? 'grid grid-cols-1 lg:grid-cols-[1fr_310px] gap-5 items-start scroll-mt-36'
-                  : 'scroll-mt-36'
+                  ? 'grid grid-cols-1 lg:grid-cols-[1fr_310px] gap-6 items-start scroll-mt-28'
+                  : 'scroll-mt-28'
               }
             >
               {/* LEFT COLUMN: SCHEDULE STEP OR PATIENT DETAILS STEP */}
-              <div className="space-y-5 min-w-0">
+              <div className="space-y-6 min-w-0">
                 {!isDetailsStep && (
-                <DSCard surface="white" padding="md" className="space-y-5">
-                  <div className="space-y-3 border-b border-ink-divider/70 pb-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <DSCard surface="white" padding="lg" className="space-y-6">
+                  {/* Booking Card Header */}
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-ink-divider pb-5">
+                    <div className="flex items-start gap-3.5">
+                      <span
+                        className="w-11 h-11 rounded-xl bg-accent-soft border border-accent-border/60 text-accent flex items-center justify-center shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      >
+                        <Calendar className="w-5 h-5" />
+                      </span>
                       <div>
-                        <h3 className="font-semibold text-ds-h2 text-ink">
-                          Schedule an Appointment
-                        </h3>
-                        {activeBranch ? (
-                          <div className="text-[13px] text-ink-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <span className="inline-flex items-center gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 shrink-0 text-accent" aria-hidden="true" />
-                              <span>
-                                <span className="font-semibold text-ink">{activeBranch.name}</span>
-                                {(() => {
-                                  const deduped = formatDeduplicatedAddress([activeBranch.address_line1, activeBranch.city]);
-                                  return deduped ? ` · ${deduped}` : '';
-                                })()}
-                              </span>
-                            </span>
-                            {activeBranch.map_url && (
-                              <a
-                                href={activeBranch.map_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-semibold text-accent hover:underline"
-                              >
-                                View on Map ↗
-                              </a>
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                      <DSBadge variant="mint" size="sm" className="self-start sm:self-center">
-                        In-Person Consultation
-                      </DSBadge>
-                    </div>
-
-                    {/* Branch selector cards (multi-branch only) */}
-                    {directDoctorData?.branches && directDoctorData.branches.length > 1 && (
-                      <div className="pt-1 space-y-1.5">
-                        <span className="text-[13px] font-semibold text-ink block">
-                          Choose Hospital Branch:
-                        </span>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                          {directDoctorData.branches.map((bInfo: any) => {
-                            const isCurrent = selectedBranchSlug === bInfo.branch_slug;
-                            return (
-                              <button
-                                key={bInfo.branch_id}
-                                type="button"
-                                onClick={() => handleSelectBranch(bInfo.branch_slug)}
-                                className={`text-left px-3.5 py-2.5 rounded-xl border transition-colors ${
-                                  isCurrent
-                                    ? 'bg-accent-soft/40 border-accent text-ink ring-1 ring-accent'
-                                    : 'bg-white border-ink-divider text-ink hover:border-accent-vivid'
-                                }`}
-                              >
-                                <span className="text-sm font-semibold block">
-                                  {bInfo.branch_name}
-                                </span>
-                                {(bInfo.full_address || bInfo.address) && (
-                                  <span className="text-[13px] text-ink-muted block truncate mt-0.5">
-                                    {bInfo.full_address || bInfo.address}
-                                  </span>
-                                )}
-                                {bInfo.map_url && (
-                                  <a
-                                    href={bInfo.map_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline mt-1"
-                                  >
-                                    <span>View on Map ↗</span>
-                                  </a>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Compact Availability Strip */}
-                    {knownWorkingDays && knownWorkingDays.length > 0 ? (
-                      <div className="rounded-xl bg-accent-soft/50 border border-accent-border/35 px-3.5 py-2 flex items-center gap-2 text-[13px] text-accent">
-                        <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          Consults on {knownWorkingDays.join(', ')}. Unavailable days are disabled.
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-canvas border border-ink-divider p-5 text-center space-y-2.5">
-                        <div className="w-10 h-10 rounded-xl bg-accent-soft border border-accent-border text-accent flex items-center justify-center mx-auto">
-                          <Clock className="w-5 h-5" aria-hidden="true" />
-                        </div>
-                        <h3 className="text-sm font-semibold text-ink">
-                          Consultation Schedule Not Published Yet
-                        </h3>
-                        <p className="text-xs sm:text-sm text-ink-muted max-w-md mx-auto leading-relaxed">
-                          {activeDoctor?.name || 'This doctor'} has not published clinic hours for this branch yet. Please check back soon or choose another specialist.
+                        <h2 className="font-bold text-2xl text-ink leading-tight">
+                          Book an Appointment
+                        </h2>
+                        <p className="text-base text-ink-muted mt-1">
+                          Select a date and time that works for you
                         </p>
                       </div>
-                    )}
-                  </div>
-
-                  {/* 1. Date Picker (hidden cleanly when schedule has not been published) */}
-                  {knownWorkingDays && knownWorkingDays.length > 0 && (
-                  <>
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-semibold text-ds-h2 text-ink">
-                        1. Select Date
-                      </h3>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13px] font-medium text-ink-muted mr-1">
-                          {dateWeekPage === 0 ? 'Next 7 days' : 'Following 7 days'}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Previous 7 days"
-                          disabled={dateWeekPage === 0}
-                          onClick={() => setDateWeekPage(0)}
-                          className="w-8 h-8 rounded-lg border border-ink-divider bg-white flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
-                        >
-                          <ChevronLeft className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Next 7 days"
-                          disabled={dateWeekPage === 1}
-                          onClick={() => setDateWeekPage(1)}
-                          className="w-8 h-8 rounded-lg border border-ink-divider bg-white flex items-center justify-center text-ink disabled:opacity-40 disabled:cursor-not-allowed hover:border-accent"
-                        >
-                          <ChevronRight className="w-4 h-4" />
-                        </button>
-                      </div>
                     </div>
 
-                    <div
-                      className="grid grid-cols-4 sm:grid-cols-7 gap-2"
-                      role="group"
-                      aria-label="Available dates"
-                    >
-                      {dateOptions.slice(dateWeekPage * 7, dateWeekPage * 7 + 7).map((item) => {
-                        const isSelected = selectedDate === item.iso;
-                        const isDisabled = !item.isScheduled;
+                    <div className="flex flex-wrap items-center gap-3">
+                      {(() => {
+                        const assignedBranches: any[] = Array.isArray(directDoctorData?.branches)
+                          ? directDoctorData.branches
+                          : [];
+                        if (assignedBranches.length >= 2) {
+                          return (
+                            <div className="relative inline-flex items-center">
+                              <MapPin
+                                className="w-4 h-4 text-accent pointer-events-none absolute left-3.5"
+                                aria-hidden="true"
+                              />
+                              <select
+                                aria-label="Select hospital branch"
+                                value={selectedBranchSlug || assignedBranches[0]?.branch_slug || ''}
+                                onChange={(e) => handleSelectBranch(e.target.value)}
+                                className="appearance-none rounded-full border border-ink-divider bg-white hover:border-accent pl-10 pr-9 py-2.5 text-sm font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer"
+                              >
+                                {assignedBranches.map((bInfo: any) => (
+                                  <option key={bInfo.branch_id} value={bInfo.branch_slug}>
+                                    {bInfo.branch_name}
+                                  </option>
+                                ))}
+                              </select>
+                              <ChevronDown
+                                className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3"
+                                aria-hidden="true"
+                              />
+                            </div>
+                          );
+                        }
+                        const singleName =
+                          assignedBranches[0]?.branch_name ||
+                          activeBranch?.name ||
+                          activeDoctor?.branch_name ||
+                          '';
+                        if (!singleName) return null;
                         return (
-                          <button
-                            key={item.iso}
-                            ref={isSelected ? selectedDateButtonRef : undefined}
-                            type="button"
-                            disabled={isDisabled}
-                            aria-disabled={isDisabled}
-                            aria-pressed={isSelected}
-                            aria-label={`${item.weekday} ${item.dayNum} ${item.month}${isDisabled ? ' — no clinic schedule' : ''}`}
-                            onClick={() => {
-                              if (!isDisabled) setSelectedDate(item.iso);
-                            }}
-                            className={`h-[72px] py-2 px-1.5 rounded-xl flex flex-col items-center justify-center border transition-all duration-150 ${
-                              isDisabled
-                                ? 'bg-canvas-subtle text-ink-muted/50 border-ink-divider/60 opacity-60 cursor-not-allowed'
-                                : isSelected
-                                ? 'bg-accent text-white border-accent shadow-subtle'
-                                : 'bg-white text-ink border-ink-divider hover:border-accent-vivid hover:bg-accent-soft/40'
-                            }`}
-                          >
-                            <span className="text-[11px] uppercase font-semibold tracking-wider leading-none">
-                              {item.isToday ? 'Today' : item.weekday}
-                            </span>
-                            <span className="font-semibold text-lg leading-tight my-1">
-                              {item.dayNum}
-                            </span>
-                            <span className="text-[12px] font-medium leading-none">{item.month}</span>
-                          </button>
+                          <span className="inline-flex items-center gap-2 rounded-full border border-ink-divider bg-white px-4 py-2.5 text-sm font-semibold text-ink">
+                            <MapPin className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                            <span>{singleName}</span>
+                          </span>
                         );
-                      })}
+                      })()}
+
+                      <span className="inline-flex items-center gap-2 rounded-full border border-accent-border/60 bg-accent-soft/50 px-4 py-2.5 text-sm font-medium text-ink">
+                        <Users className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                        <span>In-Person Consultation</span>
+                      </span>
                     </div>
                   </div>
 
-                  {/* 2. Slot Picker */}
-                  <div className="pt-5 border-t border-ink-divider/70 space-y-3.5">
-                    {(() => {
-                      const bookableSlots = slots.filter((s) => s.status !== 'booked');
-                      const appointmentDuration =
-                        bookableSlots[0]?.duration_minutes ??
-                        activeDoctor?.slot_duration_minutes ??
-                        null;
-                      const groupedSlots = SLOT_PERIOD_GROUPS.map((grp) => ({
-                        ...grp,
-                        items: bookableSlots.filter((s) => getSlotPeriod(s.start_time) === grp.key),
-                      })).filter((grp) => grp.items.length > 0);
-
-                      return (
-                        <>
-                          <div className="flex items-baseline justify-between gap-2">
-                            <h3 className="font-semibold text-ds-h2 text-ink">
-                              2. Select Time Slot
-                            </h3>
-                            {appointmentDuration && (
-                              <span className="text-[13px] text-ink-muted">
-                                {appointmentDuration} min appointments
-                              </span>
-                            )}
+                  {/* Schedule Not Published State */}
+                  {knownWorkingDays && knownWorkingDays.length === 0 ? (
+                    <div className="rounded-2xl bg-canvas border border-ink-divider p-8 text-center space-y-3">
+                      <div className="w-12 h-12 rounded-xl bg-accent-soft border border-accent-border text-accent flex items-center justify-center mx-auto">
+                        <Clock className="w-6 h-6" aria-hidden="true" />
+                      </div>
+                      <h3 className="text-base font-semibold text-ink">
+                        No slots available, try another date
+                      </h3>
+                      <p className="text-base text-ink-muted max-w-md mx-auto leading-relaxed">
+                        {activeDoctor?.name || 'This doctor'} has not published clinic hours for this branch yet.
+                      </p>
+                    </div>
+                  ) : (
+                    /* Two-column Booking Body: Left (Date + Time) | Right (Your Selection) */
+                    <div className="grid grid-cols-1 lg:grid-cols-[1fr_310px] gap-8 items-start">
+                      {/* Left Column: 1 Choose Date & 2 Choose Time Slot */}
+                      <div className="space-y-7 min-w-0">
+                        {/* 1. Choose Date */}
+                        <div className="space-y-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className="w-7 h-7 rounded-full bg-accent text-white text-sm font-bold inline-flex items-center justify-center shrink-0"
+                              aria-hidden="true"
+                            >
+                              1
+                            </span>
+                            <h3 className="font-semibold text-base text-ink">Choose Date</h3>
                           </div>
 
-                          {isLoadingSlots ? (
-                            <DSSkeletonSlotGrid count={12} />
-                          ) : slotsError ? (
-                            <div className="rounded-[20px] bg-status-dangerBg border border-status-dangerBorder px-4 py-4 text-center max-w-md mx-auto space-y-2.5">
-                              <div className="w-8 h-8 rounded-full bg-white border border-status-dangerBorder text-status-dangerInk flex items-center justify-center mx-auto">
-                                <AlertCircle className="w-4 h-4" aria-hidden="true" />
-                              </div>
-                              <p className="font-sans text-sm font-semibold text-status-dangerInk">
-                                Unable to Load Time Slots
-                              </p>
-                              <p className="text-[13px] text-status-dangerInk leading-relaxed">
-                                {slotsError}
-                              </p>
-                              <DSButton
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                icon={<RefreshCw className="w-3.5 h-3.5" />}
-                                onClick={() => setRetryCount((c) => c + 1)}
-                              >
-                                Retry
-                              </DSButton>
-                            </div>
-                          ) : groupedSlots.length === 0 ? (
-                            <div className="rounded-[20px] bg-white border border-ink-divider/80 px-4 py-4 text-center max-w-md mx-auto">
-                              <div className="w-8 h-8 rounded-full bg-white border border-ink-divider text-ink-muted flex items-center justify-center mx-auto mb-2">
-                                <Clock className="w-4 h-4" aria-hidden="true" />
-                              </div>
-                              <p className="font-sans text-sm font-semibold text-ink">
-                                {knownWorkingDays && knownWorkingDays.length === 0
-                                  ? 'No Clinic Schedule Published'
-                                  : 'No Slots Available on This Date'}
-                              </p>
-                              <p className="text-[13px] text-ink-muted mt-1 leading-relaxed">
-                                {knownWorkingDays && knownWorkingDays.length === 0
-                                  ? 'Clinic hours have not been configured for this branch yet.'
-                                  : slotEmptyReason ||
-                                    'The doctor is off-duty or fully booked on this date. Choose another available date above.'}
-                              </p>
-                            </div>
-                          ) : (
-                            <div className="space-y-4">
-                              {groupedSlots.map((group) => {
-                                const isExpanded = !!expandedSlotGroups[group.key];
-                                const visibleItems = isExpanded
-                                  ? group.items
-                                  : group.items.slice(0, 12);
-                                const remainingCount = group.items.length - visibleItems.length;
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              aria-label="Previous 7 days"
+                              disabled={dateWeekPage === 0}
+                              onClick={() => setDateWeekPage(0)}
+                              className="w-9 h-9 rounded-full border border-ink-divider bg-white flex items-center justify-center text-ink shrink-0 disabled:opacity-35 disabled:cursor-not-allowed hover:border-accent transition-colors"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
 
+                            <div
+                              className="grid grid-cols-4 sm:grid-cols-7 gap-2 flex-1 min-w-0"
+                              role="group"
+                              aria-label="Available dates"
+                            >
+                              {dateOptions.slice(dateWeekPage * 7, dateWeekPage * 7 + 7).map((item) => {
+                                const isSelected = selectedDate === item.iso;
+                                const isDisabled = !item.isScheduled;
                                 return (
-                                  <div key={group.key} className="space-y-2">
-                                    <div className="flex items-center gap-1.5">
-                                      <DSSectionLabel as="span">{group.label}</DSSectionLabel>
-                                      <span className="text-xs text-ink-muted font-medium">({group.items.length})</span>
-                                    </div>
-
-                                    <div
-                                      className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-2"
-                                      role="group"
-                                      aria-label={`${group.label} appointment time slots`}
-                                    >
-                                      {visibleItems.map((slot) => {
-                                        const isChosen =
-                                          selectedSlot?.start_time === slot.start_time;
-                                        return (
-                                          <button
-                                            key={slot.start_time}
-                                            type="button"
-                                            aria-pressed={isChosen}
-                                            onClick={() => handleSelectSlot(slot)}
-                                            className={`h-[40px] px-1.5 rounded-[10px] border font-sans text-[14px] font-medium tabular-nums whitespace-nowrap flex items-center justify-center transition-colors ${
-                                              isChosen
-                                                ? 'bg-accent text-white border-accent'
-                                                : 'bg-white text-ink border-ink-divider hover:border-accent hover:bg-accent-soft/40'
-                                            }`}
-                                          >
-                                            {formatTime12Hour(slot.start_time)}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-
-                                    {group.items.length > 12 && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setExpandedSlotGroups((prev) => ({
-                                            ...prev,
-                                            [group.key]: !prev[group.key],
-                                          }))
-                                        }
-                                        className="text-[13px] font-semibold text-accent hover:text-accent-hover hover:underline pt-0.5"
-                                      >
-                                        {isExpanded
-                                          ? 'Show less'
-                                          : `Show more (${remainingCount} more)`}
-                                      </button>
-                                    )}
-                                  </div>
+                                  <button
+                                    key={item.iso}
+                                    ref={isSelected ? selectedDateButtonRef : undefined}
+                                    type="button"
+                                    disabled={isDisabled}
+                                    aria-disabled={isDisabled}
+                                    aria-pressed={isSelected}
+                                    aria-label={`${item.weekday} ${item.dayNum} ${item.month}${isDisabled ? ' — unavailable' : ''}`}
+                                    onClick={() => {
+                                      if (!isDisabled) setSelectedDate(item.iso);
+                                    }}
+                                    className={`min-h-[82px] py-2.5 px-1.5 rounded-xl flex flex-col items-center justify-center border transition-all duration-150 ${
+                                      isDisabled
+                                        ? 'bg-canvas-subtle text-ink-muted/50 border-ink-divider/60 opacity-55 cursor-not-allowed'
+                                        : isSelected
+                                        ? 'bg-accent text-white border-accent shadow-subtle'
+                                        : 'bg-white text-ink border-ink-divider hover:border-accent hover:bg-accent-soft/40'
+                                    }`}
+                                  >
+                                    <span className="text-sm font-medium leading-none">
+                                      {item.weekday}
+                                    </span>
+                                    <span className="font-bold text-xl leading-tight my-1 tabular-nums">
+                                      {item.dayNum}
+                                    </span>
+                                    <span className="text-sm font-medium leading-none">
+                                      {item.month}
+                                    </span>
+                                  </button>
                                 );
                               })}
                             </div>
-                          )}
-                        </>
-                      );
-                    })()}
-                  </div>
 
-                  {/* Proceed to Book CTA Bar below Slots */}
-                  <div
-                    ref={proceedSectionRef}
-                    className="rounded-xl bg-white border border-ink-divider px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 scroll-mt-36"
-                  >
-                    <div className="text-sm text-ink-body">
-                      {effectiveSlot ? (
-                        <>
-                          Selected slot:{' '}
-                          <span className="font-semibold text-ink tabular-nums">
-                            {effectiveDate} · {formatTime12Hour(effectiveSlot.start_time)}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-ink-muted">
-                          Select a time slot above to continue to patient details.
-                        </span>
-                      )}
+                            <button
+                              type="button"
+                              aria-label="Next 7 days"
+                              disabled={dateWeekPage === 1}
+                              onClick={() => setDateWeekPage(1)}
+                              className="w-9 h-9 rounded-full border border-ink-divider bg-white flex items-center justify-center text-ink shrink-0 disabled:opacity-35 disabled:cursor-not-allowed hover:border-accent transition-colors"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* 2. Choose Time Slot */}
+                        <div className="space-y-3.5">
+                          {(() => {
+                            const bookableSlots = slots.filter((s) => s.status !== 'booked');
+                            const shouldGroupByPeriod = bookableSlots.length > 8;
+                            const groupedSlots = SLOT_PERIOD_GROUPS.map((grp) => ({
+                              ...grp,
+                              items: bookableSlots.filter((s) => getSlotPeriod(s.start_time) === grp.key),
+                            })).filter((grp) => grp.items.length > 0);
+
+                            return (
+                              <>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2.5">
+                                    <span
+                                      className="w-7 h-7 rounded-full bg-accent text-white text-sm font-bold inline-flex items-center justify-center shrink-0"
+                                      aria-hidden="true"
+                                    >
+                                      2
+                                    </span>
+                                    <h3 className="font-semibold text-base text-ink">
+                                      Choose Time Slot
+                                    </h3>
+                                  </div>
+                                </div>
+
+                                {isLoadingSlots ? (
+                                  <DSSkeletonSlotGrid count={8} />
+                                ) : slotsError ? (
+                                  <div className="rounded-2xl bg-status-dangerBg border border-status-dangerBorder px-5 py-5 text-center space-y-3">
+                                    <p className="text-base font-semibold text-status-dangerInk">
+                                      Unable to Load Time Slots
+                                    </p>
+                                    <p className="text-sm text-status-dangerInk leading-relaxed">
+                                      {slotsError}
+                                    </p>
+                                    <DSButton
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      icon={<RefreshCw className="w-4 h-4" />}
+                                      onClick={() => setRetryCount((c) => c + 1)}
+                                    >
+                                      Retry
+                                    </DSButton>
+                                  </div>
+                                ) : bookableSlots.length === 0 ? (
+                                  <div className="rounded-2xl bg-canvas border border-ink-divider px-5 py-6 text-center space-y-1.5">
+                                    <Clock className="w-6 h-6 text-ink-muted mx-auto" aria-hidden="true" />
+                                    <p className="text-base font-semibold text-ink">
+                                      No slots available, try another date
+                                    </p>
+                                    {slotEmptyReason && (
+                                      <p className="text-sm text-ink-muted">{slotEmptyReason}</p>
+                                    )}
+                                  </div>
+                                ) : !shouldGroupByPeriod ? (
+                                  <div
+                                    className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                                    role="group"
+                                    aria-label="Available appointment time slots"
+                                  >
+                                    {bookableSlots.map((slot) => {
+                                      const isChosen = selectedSlot?.start_time === slot.start_time;
+                                      return (
+                                        <button
+                                          key={slot.start_time}
+                                          type="button"
+                                          aria-pressed={isChosen}
+                                          onClick={() => handleSelectSlot(slot)}
+                                          className={`min-h-[44px] px-3 rounded-xl border text-sm font-semibold tabular-nums whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                            isChosen
+                                              ? 'bg-accent text-white border-accent shadow-subtle'
+                                              : 'bg-white text-ink border-ink-divider hover:border-accent hover:bg-accent-soft/40'
+                                          }`}
+                                        >
+                                          <span>{formatTime12Hour(slot.start_time)}</span>
+                                          {isChosen && <Check className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="space-y-4">
+                                    {groupedSlots.map((group) => {
+                                      const isExpanded = !!expandedSlotGroups[group.key];
+                                      const visibleItems = isExpanded
+                                        ? group.items
+                                        : group.items.slice(0, 12);
+                                      const remainingCount = group.items.length - visibleItems.length;
+
+                                      return (
+                                        <div key={group.key} className="space-y-2.5">
+                                          <p className="text-sm font-semibold text-ink-muted">
+                                            {group.label} ({group.items.length})
+                                          </p>
+                                          <div
+                                            className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+                                            role="group"
+                                            aria-label={`${group.label} appointment time slots`}
+                                          >
+                                            {visibleItems.map((slot) => {
+                                              const isChosen =
+                                                selectedSlot?.start_time === slot.start_time;
+                                              return (
+                                                <button
+                                                  key={slot.start_time}
+                                                  type="button"
+                                                  aria-pressed={isChosen}
+                                                  onClick={() => handleSelectSlot(slot)}
+                                                  className={`min-h-[44px] px-3 rounded-xl border text-sm font-semibold tabular-nums whitespace-nowrap inline-flex items-center justify-center gap-1.5 transition-colors ${
+                                                    isChosen
+                                                      ? 'bg-accent text-white border-accent shadow-subtle'
+                                                      : 'bg-white text-ink border-ink-divider hover:border-accent hover:bg-accent-soft/40'
+                                                  }`}
+                                                >
+                                                  <span>{formatTime12Hour(slot.start_time)}</span>
+                                                  {isChosen && (
+                                                    <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                                                  )}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                          {group.items.length > 12 && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setExpandedSlotGroups((prev) => ({
+                                                  ...prev,
+                                                  [group.key]: !prev[group.key],
+                                                }))
+                                              }
+                                              className="text-sm font-semibold text-accent hover:underline pt-1"
+                                            >
+                                              {isExpanded
+                                                ? 'Show fewer times'
+                                                : `Show ${remainingCount} more times`}
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </>
+                            );
+                          })()}
+                        </div>
+                      </div>
+
+                      {/* Right Column: Your Selection Panel */}
+                      <aside
+                        ref={proceedSectionRef}
+                        aria-label="Your appointment selection"
+                        className="rounded-2xl bg-canvas border border-ink-divider p-5 space-y-4 lg:sticky lg:top-24 scroll-mt-28"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <Calendar className="w-5 h-5 text-accent shrink-0" aria-hidden="true" />
+                          <h3 className="text-base font-semibold text-ink">Your Selection</h3>
+                        </div>
+
+                        <div className="rounded-xl bg-white border border-ink-divider p-4 space-y-3">
+                          <div className="flex items-center gap-2.5 text-sm">
+                            <Calendar className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                            <span className="font-semibold text-ink">
+                              {effectiveDate ? formatDateLongLabel(effectiveDate) : 'Select a date'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2.5 text-sm">
+                            <Clock className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                            <span
+                              className={
+                                effectiveSlot
+                                  ? 'font-semibold text-ink tabular-nums'
+                                  : 'font-medium text-ink-muted'
+                              }
+                            >
+                              {effectiveSlot ? formatTime12Hour(effectiveSlot.start_time) : 'Select a time'}
+                            </span>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={!effectiveSlot}
+                          onClick={handleProceedToDetails}
+                          className="w-full min-h-[48px] px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-white text-base font-semibold inline-flex items-center justify-center gap-2 transition-colors shadow-subtle"
+                        >
+                          <span>Continue to Patient Details</span>
+                          <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        </button>
+                      </aside>
                     </div>
-
-                    <DSButton
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      icon={effectiveSlot ? <ChevronRight className="w-4 h-4" /> : undefined}
-                      iconPosition="right"
-                      disabled={!effectiveSlot}
-                      onClick={handleProceedToDetails}
-                      className="w-full sm:w-auto shrink-0"
-                    >
-                      {effectiveSlot ? 'Proceed to Book' : 'Select a time to continue'}
-                    </DSButton>
-                  </div>
-                  </>
                   )}
                 </DSCard>
                 )}
@@ -2686,7 +2869,32 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         )}
       </main>
 
-      {selectedDoctorSlug && activeDoctor && !isDetailsStep && !confirmedReceipt && (
+      {/* Mobile Sticky Selection Bar (Direct Doctor Schedule Step) */}
+      {selectedDoctorSlug && !isDetailsStep && !confirmedReceipt && knownWorkingDays && knownWorkingDays.length > 0 && (
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-ink-divider shadow-elevated px-4 py-3">
+          <div className="max-w-[1160px] mx-auto flex items-center justify-between gap-3">
+            <div className="min-w-0 leading-snug">
+              <p className="text-sm font-semibold text-ink truncate">
+                {effectiveDate ? formatDateLongLabel(effectiveDate) : 'Select a date'}
+              </p>
+              <p className="text-sm text-ink-muted truncate tabular-nums">
+                {effectiveSlot ? formatTime12Hour(effectiveSlot.start_time) : 'Select a time'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!effectiveSlot}
+              onClick={handleProceedToDetails}
+              className="min-h-[44px] px-5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-45 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              <span>Continue</span>
+              <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selectedDoctorSlug && !isDirectDoctorView && activeDoctor && !isDetailsStep && !confirmedReceipt && (
         <DoctorInstagramPip
           photo={activeDoctor.avatar_url}
           name={activeDoctor.name}

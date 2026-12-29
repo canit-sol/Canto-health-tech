@@ -109,12 +109,88 @@ class DoctorDetail(BaseModel):
     username: Optional[str] = None
     last_login_at: Optional[str] = None
     is_verified: bool
+    registration_verified: bool = False
+    languages: List[str] = []
+    expertise_areas: List[str] = []
+    areas_of_expertise: List[str] = []
     primary_speciality_id: Optional[str] = None
     speciality_ids: List[str] = []
     specialities: List[SpecialityData]
     assignments: List[AssignmentSummary]
     schedule_rules: List[Dict[str, Any]] = []
     options: Optional[Dict[str, Any]] = None
+
+
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _parse_string_list(raw: Any) -> List[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str):
+        s = raw.strip()
+        if not s:
+            return []
+        try:
+            parsed = json.loads(s)
+            if isinstance(parsed, list):
+                items = parsed
+            else:
+                items = [x.strip() for x in s.split(",") if x.strip()]
+        except Exception:
+            items = [x.strip() for x in s.split(",") if x.strip()]
+    else:
+        return []
+    out: List[str] = []
+    seen: Set[str] = set()
+    for item in items:
+        cleaned = _CTRL_CHARS_RE.sub("", _HTML_TAG_RE.sub("", str(item or ""))).strip()
+        cleaned = re.sub(r"\s+", " ", cleaned)
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
+
+
+def _validate_string_list(
+    values: Optional[List[str]],
+    field_name: str,
+    *,
+    max_items: int = 20,
+    max_len: int = 60,
+) -> List[str]:
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise HTTPException(status_code=422, detail=f"{field_name} must be a list of strings.")
+    cleaned_list: List[str] = []
+    seen: Set[str] = set()
+    for raw_item in values:
+        item = _CTRL_CHARS_RE.sub("", _HTML_TAG_RE.sub("", str(raw_item or ""))).strip()
+        item = re.sub(r"\s+", " ", item)
+        if not item:
+            continue
+        if len(item) > max_len:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Each entry in {field_name} must be at most {max_len} characters.",
+            )
+        key = item.lower()
+        if key not in seen:
+            seen.add(key)
+            cleaned_list.append(item)
+    if len(cleaned_list) > max_items:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} can contain at most {max_items} items.",
+        )
+    return cleaned_list
 
 
 def _write_audit_log(
@@ -581,6 +657,10 @@ def list_doctors(
                     follow_up_days=doc.get("follow_up_days"),
                     follow_up_fee=float(doc["follow_up_fee"]) if doc.get("follow_up_fee") is not None else None,
                     is_verified=bool(doc.get("is_verified", True)),
+                    registration_verified=bool(doc.get("registration_verified")),
+                    languages=_parse_string_list(doc.get("languages")),
+                    expertise_areas=_parse_string_list(doc.get("areas_of_expertise")),
+                    areas_of_expertise=_parse_string_list(doc.get("areas_of_expertise")),
                     primary_speciality_id=primary_spec_id,
                     speciality_ids=[s.id for s in specs],
                     specialities=specs,
@@ -633,7 +713,11 @@ def get_doctor_by_id(
         next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None
     )
 
-    raw_assigns = catalyst_store.select("doctor_assignments", where={"doctor_id": id, "is_active": True})
+    raw_assigns = [
+        da
+        for da in catalyst_store.select("doctor_assignments", where={"doctor_id": id, "is_active": True})
+        if str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
     bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
     dept_by_id = {d["id"]: d for d in catalyst_store.list_all("departments")}
     branch_by_id = {b["id"]: b for b in catalyst_store.list_all("branches")}
@@ -743,6 +827,10 @@ def get_doctor_by_id(
         username=u.get("username") or u.get("email") or "",
         last_login_at=u.get("last_login_at"),
         is_verified=bool(doc.get("is_verified", True)),
+        registration_verified=bool(doc.get("registration_verified")),
+        languages=_parse_string_list(doc.get("languages")),
+        expertise_areas=_parse_string_list(doc.get("areas_of_expertise")),
+        areas_of_expertise=_parse_string_list(doc.get("areas_of_expertise")),
         primary_speciality_id=primary_spec_id,
         speciality_ids=[s.id for s in specs],
         specialities=specs,
@@ -954,6 +1042,9 @@ class CreateDoctorRequest(BaseModel):
     x_url: Optional[str] = None
     youtube_url: Optional[str] = None
     website_url: Optional[str] = None
+    languages: Optional[List[str]] = None
+    expertise_areas: Optional[List[str]] = None
+    areas_of_expertise: Optional[List[str]] = None
 
 
 @router.post("", status_code=201)
@@ -1131,6 +1222,15 @@ def create_doctor(
                     req.instagram_following_count, "instagram_following_count"
                 ),
                 "instagram_bio": validate_instagram_bio(req.instagram_bio),
+                "languages": json.dumps(_validate_string_list(req.languages, "languages")) if req.languages is not None else "[]",
+                "areas_of_expertise": json.dumps(
+                    _validate_string_list(
+                        req.expertise_areas if req.expertise_areas is not None else req.areas_of_expertise,
+                        "expertise_areas",
+                    )
+                )
+                if (req.expertise_areas is not None or req.areas_of_expertise is not None)
+                else "[]",
                 **cleaned_social_cols,
                 "created_at": now_iso,
             },
@@ -1478,6 +1578,9 @@ class UpdateDoctorRequest(BaseModel):
     x_url: Optional[str] = None
     youtube_url: Optional[str] = None
     website_url: Optional[str] = None
+    languages: Optional[List[str]] = None
+    expertise_areas: Optional[List[str]] = None
+    areas_of_expertise: Optional[List[str]] = None
 
 
 @router.get("/{id}/hospital-options")
@@ -1702,6 +1805,15 @@ def update_doctor_profile(
         doc_updates["instagram_following_count"] = validate_optional_social_count(
             req.instagram_following_count, "instagram_following_count"
         )
+    if "languages" in req.model_fields_set:
+        doc_updates["languages"] = json.dumps(_validate_string_list(req.languages, "languages"))
+    if "expertise_areas" in req.model_fields_set or "areas_of_expertise" in req.model_fields_set:
+        raw_exp = (
+            req.expertise_areas
+            if "expertise_areas" in req.model_fields_set
+            else req.areas_of_expertise
+        )
+        doc_updates["areas_of_expertise"] = json.dumps(_validate_string_list(raw_exp, "expertise_areas"))
 
     if doc_updates:
         try:

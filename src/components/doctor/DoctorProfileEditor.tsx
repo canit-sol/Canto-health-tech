@@ -372,6 +372,14 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         setTwitterX(doc.x_url || '');
         setYoutube(doc.youtube_url || '');
         setWebsite(doc.website_url || '');
+        setLanguages(Array.isArray(doc.languages) ? doc.languages : []);
+        setAreasOfExpertise(
+          Array.isArray(doc.expertise_areas)
+            ? doc.expertise_areas
+            : Array.isArray(doc.areas_of_expertise)
+            ? doc.areas_of_expertise
+            : []
+        );
         setFollowUpDays(doc.follow_up_days ?? 7);
         setFollowUpFeeAmount(doc.follow_up_fee ?? 0);
         setIsLoading(false);
@@ -427,6 +435,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             x_url: twitterX.trim() || null,
             youtube_url: youtube.trim() || null,
             website_url: website.trim() || null,
+            languages,
+            expertise_areas: areasOfExpertise,
           }),
         });
         if (docRes.status === 401) {
@@ -905,6 +915,8 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             x_url: twitterX.trim() || null,
             youtube_url: youtube.trim() || null,
             website_url: website.trim() || null,
+            languages,
+            expertise_areas: areasOfExpertise,
           }),
         });
         if (docRes.status === 401) {

@@ -1042,22 +1042,39 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
     }
     spec_by_id = {sp["id"]: sp for sp in catalyst_store.list_all("specialities") if sp.get("id")}
 
-    raw_assignments = catalyst_store.select(
-        "doctor_assignments",
-        where={"doctor_id": doctor_id, "is_active": True},
-    )
-    assignments: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    raw_assignments = [
+        da
+        for da in catalyst_store.select(
+            "doctor_assignments",
+            where={"doctor_id": doctor_id, "is_active": True},
+        )
+        if str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
+    all_active_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
+    rule_counts_by_da: Dict[str, int] = {}
+    for rl in all_active_rules:
+        da_id = rl.get("doctor_assignment_id")
+        if da_id:
+            rule_counts_by_da[da_id] = rule_counts_by_da.get(da_id, 0) + 1
+
+    # Strictly keep ONLY active assignments whose branch belongs to this hospital,
+    # deduplicated by branch_id (preferring an assignment that has published schedule rules).
+    assignments_by_branch: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = {}
     for da in raw_assignments:
         bd = bd_by_id.get(da.get("branch_department_id") or "")
-        bid = (bd.get("branch_id") if bd else None) or da.get("branch_id")
-        b = active_branches_by_id.get(bid or "")
+        bid = da.get("branch_id") or (bd.get("branch_id") if bd else None)
+        if not bid:
+            continue
+        b = active_branches_by_id.get(bid)
         if not b:
             continue
-        assignments.append((da, b))
+        existing = assignments_by_branch.get(bid)
+        if existing is None or rule_counts_by_da.get(da["id"], 0) > rule_counts_by_da.get(existing[0]["id"], 0):
+            assignments_by_branch[bid] = (da, b)
 
+    assignments: List[Tuple[Dict[str, Any], Dict[str, Any]]] = list(assignments_by_branch.values())
     assignments.sort(key=lambda pair: _branch_name(pair[1]).lower())
 
-    all_active_rules = catalyst_store.select("schedule_rules", where={"is_active": True})
     all_exceptions = catalyst_store.list_all("schedule_exceptions")
     all_appts = catalyst_store.list_all("appointments")
 
@@ -1105,6 +1122,12 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
             }
 
+        raw_fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
+        try:
+            clean_fee = float(raw_fee) if raw_fee is not None and float(raw_fee) > 0 else None
+        except (TypeError, ValueError):
+            clean_fee = None
+
         branches_data.append(
             {
                 "assignment_id": da["id"],
@@ -1117,8 +1140,8 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 "image_url": b.get("image_url"),
                 "map_url": b.get("map_url"),
                 "timezone": b.get("timezone"),
-                "consultation_fee": da.get("consultation_fee") or d.get("consultation_fee"),
-                "designation": da.get("designation") or None,
+                "consultation_fee": clean_fee,
+                "designation": da.get("designation") or d.get("designation") or None,
                 "speciality": spec_obj,
                 "slot_duration_minutes": slot_duration,
                 "working_days": working_days_text,
@@ -1165,6 +1188,13 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 seen_s.add(bd["speciality"]["id"])
                 doc_specialities.append(bd["speciality"])
 
+    raw_languages = _parse_json_field(d.get("languages"), [])
+    languages_list = [str(x).strip() for x in raw_languages if str(x).strip()] if isinstance(raw_languages, list) else []
+    raw_expertise = _parse_json_field(d.get("areas_of_expertise"), [])
+    expertise_list = [str(x).strip() for x in raw_expertise if str(x).strip()] if isinstance(raw_expertise, list) else []
+    reg_verified = bool(d.get("registration_verified"))
+    has_reg_num = bool((d.get("medical_license_number") or "").strip())
+
     return {
         "doctor": {
             "id": doctor_id,
@@ -1176,11 +1206,16 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
             "qualification": d.get("qualification"),
             "experience_years": d.get("experience_years") if d.get("experience_years") is not None else 0,
             "bio": d.get("bio"),
+            "designation": d.get("designation"),
             "specialities": doc_specialities,
             "medical_license_number": d.get("medical_license_number"),
             "registration_council": d.get("registration_council"),
             "registration_year": d.get("registration_year"),
-            "is_verified": bool(d.get("is_verified", True)),
+            "registration_verified": reg_verified,
+            "is_verified": reg_verified or has_reg_num,
+            "languages": languages_list,
+            "expertise_areas": expertise_list,
+            "areas_of_expertise": expertise_list,
             "awards": _parse_json_field(d.get("awards"), []),
             "memberships": _parse_json_field(d.get("memberships"), []),
             "qualifications_detail": _parse_json_field(d.get("qualifications_detail"), []),
