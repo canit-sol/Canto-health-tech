@@ -10,8 +10,6 @@ export interface DoctorSocialProfileData extends DoctorSocialLinkData {
   instagram_username?: string | null;
   instagram_handle?: string | null;
   instagram_display_name?: string | null;
-  instagram_followers_count?: number | null;
-  instagram_following_count?: number | null;
   instagram_bio?: string | null;
 }
 

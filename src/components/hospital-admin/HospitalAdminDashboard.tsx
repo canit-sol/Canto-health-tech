@@ -942,8 +942,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocSocialUrls, setEditDocSocialUrls] = useState<Record<string, string>>({});
   const [editDocIgUsername, setEditDocIgUsername] = useState('');
   const [editDocIgDisplayName, setEditDocIgDisplayName] = useState('');
-  const [editDocIgFollowers, setEditDocIgFollowers] = useState('');
-  const [editDocIgFollowing, setEditDocIgFollowing] = useState('');
   const [editDocInstagramBio, setEditDocInstagramBio] = useState('');
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
   const [isDocLoginBusy, setIsDocLoginBusy] = useState(false);
@@ -1259,16 +1257,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
     setEditDocSocialUrls(nextSocial);
     setEditDocIgUsername(String(doc.instagram_username || doc.instagram_handle || ''));
     setEditDocIgDisplayName(String(doc.instagram_display_name || ''));
-    setEditDocIgFollowers(
-      doc.instagram_followers_count !== null && doc.instagram_followers_count !== undefined
-        ? String(doc.instagram_followers_count)
-        : ''
-    );
-    setEditDocIgFollowing(
-      doc.instagram_following_count !== null && doc.instagram_following_count !== undefined
-        ? String(doc.instagram_following_count)
-        : ''
-    );
     setEditDocInstagramBio(String(doc.instagram_bio || ''));
     setEditDocLanguages(
       Array.isArray(doc.languages) ? doc.languages.filter(Boolean).join(', ') : ''
@@ -1373,8 +1361,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             consultation_fee: String(editDocFee).trim() === '' ? null : Number(editDocFee),
             instagram_username: editDocIgUsername.trim().replace(/^@+/, '') || null,
             instagram_display_name: editDocIgDisplayName.trim() || null,
-            instagram_followers_count: editDocIgFollowers.trim() === '' ? null : Number(editDocIgFollowers),
-            instagram_following_count: editDocIgFollowing.trim() === '' ? null : Number(editDocIgFollowing),
             instagram_bio: editDocInstagramBio.trim() || null,
             languages: editDocLanguages
               .split(',')
@@ -4336,28 +4322,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                       value={editDocIgDisplayName}
                       onChange={(e) => setEditDocIgDisplayName(e.target.value.slice(0, 80))}
                       placeholder="e.g. Dr. Ananya Sharma"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-ink block mb-1.5">Followers Count (Optional)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={editDocIgFollowers}
-                      onChange={(e) => setEditDocIgFollowers(e.target.value)}
-                      placeholder="e.g. 1188"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-ink block mb-1.5">Following Count (Optional)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={editDocIgFollowing}
-                      onChange={(e) => setEditDocIgFollowing(e.target.value)}
-                      placeholder="e.g. 47"
                       className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                     />
                   </div>

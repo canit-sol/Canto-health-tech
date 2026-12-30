@@ -177,8 +177,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
   const [instagram, setInstagram] = useState('');
   const [instagramUsername, setInstagramUsername] = useState('');
   const [instagramDisplayName, setInstagramDisplayName] = useState('');
-  const [instagramFollowersCount, setInstagramFollowersCount] = useState('');
-  const [instagramFollowingCount, setInstagramFollowingCount] = useState('');
   const [instagramBio, setInstagramBio] = useState('');
   const [instagramPost, setInstagramPost] = useState('');
   const [facebook, setFacebook] = useState('');
@@ -357,16 +355,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
         setInstagram(doc.instagram_url || '');
         setInstagramUsername(doc.instagram_username || doc.instagram_handle || '');
         setInstagramDisplayName(doc.instagram_display_name || '');
-        setInstagramFollowersCount(
-          doc.instagram_followers_count !== null && doc.instagram_followers_count !== undefined
-            ? String(doc.instagram_followers_count)
-            : ''
-        );
-        setInstagramFollowingCount(
-          doc.instagram_following_count !== null && doc.instagram_following_count !== undefined
-            ? String(doc.instagram_following_count)
-            : ''
-        );
         setInstagramBio(doc.instagram_bio || '');
         setFacebook(doc.facebook_url || '');
         setTwitterX(doc.x_url || '');
@@ -428,8 +416,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             instagram_url: instagram.trim() || null,
             instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
             instagram_display_name: instagramDisplayName.trim() || null,
-            instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
-            instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
             instagram_bio: instagramBio.trim() || null,
             facebook_url: facebook.trim() || null,
             x_url: twitterX.trim() || null,
@@ -560,16 +546,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
       setInstagram(pub.instagram_url || sl.instagram || '');
       setInstagramUsername(pub.instagram_username || pub.instagram_handle || '');
       setInstagramDisplayName(pub.instagram_display_name || '');
-      setInstagramFollowersCount(
-        pub.instagram_followers_count !== null && pub.instagram_followers_count !== undefined
-          ? String(pub.instagram_followers_count)
-          : ''
-      );
-      setInstagramFollowingCount(
-        pub.instagram_following_count !== null && pub.instagram_following_count !== undefined
-          ? String(pub.instagram_following_count)
-          : ''
-      );
       setInstagramBio(pub.instagram_bio || '');
       setInstagramPost(sl.instagram_post || '');
       setFacebook(pub.facebook_url || sl.facebook || '');
@@ -840,8 +816,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
           instagram_url: instagram.trim() || null,
           instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
           instagram_display_name: instagramDisplayName.trim() || null,
-          instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
-          instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
           instagram_bio: instagramBio.trim() || null,
           facebook_url: facebook.trim() || null,
           x_url: twitterX.trim() || null,
@@ -908,8 +882,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
             instagram_url: instagram.trim() || null,
             instagram_username: instagramUsername.trim().replace(/^@+/, '') || null,
             instagram_display_name: instagramDisplayName.trim() || null,
-            instagram_followers_count: instagramFollowersCount.trim() === '' ? null : Number(instagramFollowersCount),
-            instagram_following_count: instagramFollowingCount.trim() === '' ? null : Number(instagramFollowingCount),
             instagram_bio: instagramBio.trim() || null,
             facebook_url: facebook.trim() || null,
             x_url: twitterX.trim() || null,
@@ -2471,28 +2443,6 @@ export const DoctorProfileEditor: React.FC<DoctorProfileEditorProps> = ({
                       value={instagramDisplayName}
                       onChange={e => { setInstagramDisplayName(e.target.value.slice(0, 80)); markDirty(); }}
                       placeholder="e.g. Dr. Ananya Sharma"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-ink mb-1.5">Followers Count (Optional)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={instagramFollowersCount}
-                      onChange={e => { setInstagramFollowersCount(e.target.value); markDirty(); }}
-                      placeholder="e.g. 1188"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-ink mb-1.5">Following Count (Optional)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={instagramFollowingCount}
-                      onChange={e => { setInstagramFollowingCount(e.target.value); markDirty(); }}
-                      placeholder="e.g. 47"
                       className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink"
                     />
                   </div>

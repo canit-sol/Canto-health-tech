@@ -1248,7 +1248,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       {/* 1. TOP HOSPITAL BRANDING HEADER */}
       {isDirectDoctorView ? (
         <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-ink-divider">
-          <div className="max-w-[1160px] mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-4">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-4">
             <a
               href={`/${hospitalSlug}`}
               onClick={(e) => {
@@ -1475,7 +1475,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       <main
         className={`flex-1 w-full mx-auto px-4 sm:px-6 ${
           isDirectDoctorView
-            ? 'max-w-[1160px] lg:px-8 pt-8 lg:pt-12 pb-28 lg:pb-24'
+            ? 'max-w-[1280px] lg:px-8 pt-6 lg:pt-8 pb-28 lg:pb-16'
             : `max-w-[1120px] pt-6 sm:pt-8 ${isDetailsStep ? 'pb-28 lg:pb-12' : 'pb-12'}`
         }`}
       >

@@ -1446,7 +1446,7 @@ def create_doctor(
 def _authorize_doctor_admin(doc_id: str, user: UserContext) -> tuple[Dict[str, Any], Dict[str, Any], str]:
     doc = catalyst_store.find_one("doctors", id=doc_id)
     u = catalyst_store.find_one("users", id=doc_id)
-    if not doc or not u:
+    if not doc or _is_doctor_deleted(doc) or not u:
         raise HTTPException(status_code=404, detail="Doctor not found.")
     doc_hosps = _get_doctor_hospital_ids(doc_id)
     if not user.is_super_admin:
@@ -2170,13 +2170,13 @@ def delete_doctor_profile(
     # 1. Archive doctor record (preserves historical appointments, consultations & prescriptions)
     catalyst_store.update_by_rowid("doctors", str(doc["ROWID"]), {"status": "deleted"})
 
-    # 2. Deactivate user login & revoke all active sessions / one-time tokens
+    # 2. Deactivate user login, wipe credentials & revoke all active sessions / one-time tokens
     user_row = catalyst_store.find_one("users", id=id)
     if user_row and user_row.get("ROWID"):
         catalyst_store.update_by_rowid(
             "users",
             str(user_row["ROWID"]),
-            {"is_active": False, "updated_at": now_iso},
+            {"is_active": False, "password_hash": None, "updated_at": now_iso},
         )
     catalyst_store.delete_where("user_sessions", {"user_id": id})
     invalidate_user_tokens(id)

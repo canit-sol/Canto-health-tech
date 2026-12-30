@@ -371,6 +371,10 @@ def get_current_user_optional(authorization: Optional[str] = Header(None)) -> Op
     profile = catalyst_store.find_one("users", id=user_id)
     if not profile or profile.get("is_active") is False:
         return None
+    doc_row = catalyst_store.find_one("doctors", id=user_id)
+    if doc_row and str(doc_row.get("status") or "active").strip().lower() in ("deleted", "archived"):
+        catalyst_store.delete_where("user_sessions", {"user_id": user_id})
+        return None
 
     role_rows = catalyst_store.select("user_roles", where={"user_id": user_id})
     roles = [

@@ -396,6 +396,93 @@ class TestDoctorLifecycleAndConsistency(unittest.TestCase):
         landing_after = self.client.get("/api/catalyst/public/flow/alpha-care/landing").json()
         self.assertNotIn(doc_id, [d["id"] for d in landing_after["doctors"]])
 
+    def test_04_deleted_doctor_login_token_and_recovery_completely_blocked(self):
+        adm_a_headers = {"Authorization": f"Bearer {self.adm_a_token}"}
+        create_res = self.client.post(
+            "/api/doctors",
+            headers=adm_a_headers,
+            json={
+                "first_name": "Sanjay",
+                "last_name": "Verma",
+                "email": "sanjay@alpha.test",
+                "hospital_id": "hosp-a",
+                "branch_id": "br-a1",
+                "primary_speciality_id": "spec-cardio",
+                "speciality_ids": ["spec-cardio"],
+            },
+        )
+        self.assertEqual(create_res.status_code, 201, create_res.text)
+        body = create_res.json()
+        doc_id = body["doctor"]["id"]
+        invite_token = body["set_password_token"]
+
+        # 1. Doctor sets password & logs in cleanly before deletion
+        set_res = self.client.post(
+            "/api/auth/set-password",
+            json={"token": invite_token, "new_password": "DoctorSecure!2026"},
+        )
+        self.assertEqual(set_res.status_code, 200, set_res.text)
+
+        login_before = self.client.post(
+            "/api/auth/login",
+            json={"email": "sanjay@alpha.test", "password": "DoctorSecure!2026"},
+        )
+        self.assertEqual(login_before.status_code, 200, login_before.text)
+        old_token = login_before.json()["token"]
+
+        # Verify old token works before deletion
+        me_before = self.client.get(
+            f"/api/doctors/{doc_id}",
+            headers={"Authorization": f"Bearer {old_token}"},
+        )
+        self.assertEqual(me_before.status_code, 200, me_before.text)
+
+        # Generate a pre-deletion password reset token to prove recovery is blocked after delete
+        fp_before = self.client.post(
+            "/api/auth/forgot-password",
+            json={"email": "sanjay@alpha.test"},
+        )
+        self.assertEqual(fp_before.status_code, 200, fp_before.text)
+        pre_delete_reset_token = fp_before.json().get("reset_token")
+        self.assertTrue(pre_delete_reset_token)
+
+        # 2. Hospital Admin deletes the doctor
+        del_res = self.client.delete(f"/api/doctors/{doc_id}", headers=adm_a_headers)
+        self.assertEqual(del_res.status_code, 200, del_res.text)
+
+        # 3. Previously issued Bearer token is immediately rejected (401)
+        me_after = self.client.get(
+            f"/api/doctors/{doc_id}",
+            headers={"Authorization": f"Bearer {old_token}"},
+        )
+        self.assertEqual(me_after.status_code, 401)
+
+        # 4. Actual login attempt with old email + password is blocked (403)
+        login_after = self.client.post(
+            "/api/auth/login",
+            json={"email": "sanjay@alpha.test", "password": "DoctorSecure!2026"},
+        )
+        self.assertEqual(login_after.status_code, 403, login_after.text)
+
+        # 5. Forgot-password does NOT issue a recovery token for the deleted doctor
+        fp_after = self.client.post(
+            "/api/auth/forgot-password",
+            json={"email": "sanjay@alpha.test"},
+        )
+        self.assertEqual(fp_after.status_code, 200)
+        self.assertNotIn("reset_token", fp_after.json())
+
+        # 6. Pre-deletion reset token cannot restore access
+        reset_after = self.client.post(
+            "/api/auth/reset-password",
+            json={"token": pre_delete_reset_token, "new_password": "NewAttempt!2026"},
+        )
+        self.assertIn(reset_after.status_code, (400, 403), reset_after.text)
+
+        # 7. Admin cannot re-enable login on a deleted doctor (404)
+        reenable = self.client.post(f"/api/doctors/{doc_id}/enable-login", headers=adm_a_headers)
+        self.assertEqual(reenable.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

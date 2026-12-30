@@ -151,6 +151,13 @@ def _find_user_by_email_or_username(identifier: str) -> Optional[Dict[str, Any]]
     return None
 
 
+def _is_deleted_doctor_account(user_id: str) -> bool:
+    doc = catalyst_store.find_one("doctors", id=user_id)
+    if not doc:
+        return False
+    return str(doc.get("status") or "active").strip().lower() in ("deleted", "archived")
+
+
 @router.post("/login")
 def login(req: LoginRequest, request: Request):
     """
@@ -187,7 +194,7 @@ def login(req: LoginRequest, request: Request):
             detail="Invalid email or password.",
         )
 
-    if user.get("is_active") is False:
+    if user.get("is_active") is False or _is_deleted_doctor_account(user["id"]):
         _write_auth_audit(
             user["id"],
             "LOGIN_BLOCKED",
@@ -354,7 +361,7 @@ def forgot_password(req: ForgotPasswordRequest, request: Request, background_tas
 
     generic_message = "If an account exists with this email address, a password reset link has been sent."
     user = _find_user_by_email_or_username(normalized_email)
-    if not user or user.get("is_active") is False:
+    if not user or user.get("is_active") is False or _is_deleted_doctor_account(user["id"]):
         return {
             "success": True,
             "message": generic_message,
@@ -411,7 +418,7 @@ def public_resend_invite(req: ForgotPasswordRequest, request: Request):
 
     generic_message = "If an eligible pending account exists for this email address, a fresh link has been sent."
     user = _find_user_by_email_or_username(normalized_email)
-    if not user or user.get("is_active") is False:
+    if not user or user.get("is_active") is False or _is_deleted_doctor_account(user["id"]):
         return {"success": True, "message": generic_message}
 
     has_pwd = bool(user.get("password_hash") and str(user.get("password_hash")).strip())
@@ -512,6 +519,12 @@ def set_or_reset_password(req: SetPasswordRequest, request: Request):
 
     user_id = token_row["user_id"]
     profile_row = catalyst_store.find_one("users", id=user_id)
+    if not profile_row or profile_row.get("is_active") is False or _is_deleted_doctor_account(user_id):
+        invalidate_user_tokens(user_id)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been deactivated and cannot be recovered.",
+        )
     user_email = profile_row.get("email") if profile_row else None
     validate_password_strength(req.new_password, email=user_email)
 
