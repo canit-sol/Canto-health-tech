@@ -933,6 +933,9 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocBio, setEditDocBio] = useState('');
   const [editDocLanguages, setEditDocLanguages] = useState('');
   const [editDocExpertise, setEditDocExpertise] = useState('');
+  const [deletingDoctor, setDeletingDoctor] = useState<any | null>(null);
+  const [isDeletingDoctor, setIsDeletingDoctor] = useState(false);
+  const addDocIdempotencyRef = React.useRef<string>('');
   const [editDocFee, setEditDocFee] = useState<string>('');
   const [editDocAvatar, setEditDocAvatar] = useState('');
   const [editDocDrawerView, setEditDocDrawerView] = useState<'form' | 'specialities'>('form');
@@ -1052,8 +1055,8 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         const parts = cleanName.split(/\s+/).filter(Boolean);
         const firstName = parts[0] || 'Doctor';
         const lastName = parts.slice(1).join(' ') || '';
-        const targetBranchId = String(newDocBranchId || branches[0]?.ROWID || branches[0]?.id || '');
-        const targetSpecId = String(newDocSpecId || specialitiesCatalog[0]?.id || '');
+        const targetBranchId = String(newDocBranchId || (branches.length === 1 ? branches[0]?.ROWID || branches[0]?.id : '') || '');
+        const targetSpecId = String(newDocSpecId || '').trim();
         if (!targetBranchId) {
           throw new Error('Please select a hospital branch so patients can book appointments.');
         }
@@ -1061,12 +1064,16 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           throw new Error('Please select a primary speciality for this doctor.');
         }
         const licenseNo = newDocLicense.trim() || undefined;
+        if (!addDocIdempotencyRef.current) {
+          addDocIdempotencyRef.current = `add-doc-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        }
 
         const res = await fetch(apiUrl('/api/doctors'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${session.token}`,
+            'Idempotency-Key': addDocIdempotencyRef.current,
           },
           body: JSON.stringify({
             first_name: firstName,
@@ -1140,6 +1147,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           });
         }
 
+        addDocIdempotencyRef.current = '';
         setIsAddDoctorOpen(false);
         setNewDocName('');
         setNewDocEmail('');
@@ -1214,7 +1222,10 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
     setEditDocAvatar(doc.avatar_url || doc.profile?.avatar_url || '');
     setEditDocIsActive(doc.is_active !== false);
 
-    const primSpec = String(doc.speciality_id || doc.specialities?.[0]?.id || specialitiesCatalog[0]?.id || '');
+    const rawDocSpecId = String(doc.primary_speciality_id || doc.speciality_id || '').trim();
+    const cleanDocSpecId =
+      rawDocSpecId && rawDocSpecId.toLowerCase() !== 'unassigned' ? rawDocSpecId : '';
+    const primSpec = cleanDocSpecId || String(doc.specialities?.[0]?.id || '');
     const allSpecIds: string[] = Array.isArray(doc.speciality_ids) && doc.speciality_ids.length > 0
       ? doc.speciality_ids.map(String)
       : Array.isArray(doc.specialities) && doc.specialities.length > 0
@@ -1268,6 +1279,47 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
       ? doc.areas_of_expertise
       : [];
     setEditDocExpertise(rawExp.filter(Boolean).join(', '));
+  };
+
+  const handleConfirmDeleteDoctor = async () => {
+    if (!session?.token || !deletingDoctor) return;
+    const docId = deletingDoctor.id || deletingDoctor.ROWID;
+    if (!docId) return;
+    setIsDeletingDoctor(true);
+    try {
+      const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${session.token}`,
+        },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || 'Failed to delete doctor profile.');
+      }
+      const docLabel =
+        deletingDoctor.profile?.name ||
+        `${deletingDoctor.profile?.first_name || ''} ${deletingDoctor.profile?.last_name || ''}`.trim() ||
+        deletingDoctor.name ||
+        'Doctor';
+      showToast({
+        type: 'success',
+        title: 'Doctor Profile Archived',
+        message: `${docLabel} has been removed from public listings and new bookings. Historical records are preserved.`,
+      });
+      setDeletingDoctor(null);
+      setEditingDoctorProfile(null);
+      setEditDocDrawerView('form');
+      fetchDashboardData();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: err.message || 'Could not delete doctor profile.',
+      });
+    } finally {
+      setIsDeletingDoctor(false);
+    }
   };
 
   // Edit Doctor Profile Handler (Hospital Admin field-level permission)
@@ -4455,6 +4507,24 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             </div>
           )}
 
+          {editingDoctorProfile && (
+            <div className="p-4 bg-status-dangerBg/50 border border-status-dangerBorder rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-semibold text-status-dangerInk">Delete Doctor Profile</h4>
+                <p className="text-sm text-ink-muted">
+                  Removes this doctor from public listings and new bookings while preserving historical appointments and medical records.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingDoctor(editingDoctorProfile)}
+                className="px-3.5 py-2 rounded-lg border border-status-dangerBorder bg-white hover:bg-status-dangerBg text-status-dangerInk text-sm font-semibold shrink-0 transition-colors"
+              >
+                Delete Doctor
+              </button>
+            </div>
+          )}
+
           <div className="sticky bottom-0 bg-white pt-4 pb-1 flex justify-end gap-3 border-t border-ink-divider">
             <button
               type="button"
@@ -4478,6 +4548,56 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
         </form>
         )}
       </Drawer>
+
+      {/* CONFIRM DELETE DOCTOR MODAL */}
+      {deletingDoctor && (
+        <div
+          className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-doctor-modal-title"
+        >
+          <div className="bg-white border border-ink-divider rounded-2xl shadow-elevated max-w-md w-full p-6 space-y-4">
+            <div className="space-y-1.5">
+              <h3 id="delete-doctor-modal-title" className="text-lg font-bold text-ink">
+                Archive &amp; Delete Doctor Profile?
+              </h3>
+              <p className="text-sm text-ink-body leading-relaxed">
+                Are you sure you want to remove{' '}
+                <strong className="text-ink">
+                  {deletingDoctor.profile?.name ||
+                    `${deletingDoctor.profile?.first_name || ''} ${deletingDoctor.profile?.last_name || ''}`.trim() ||
+                    deletingDoctor.name ||
+                    'this doctor'}
+                </strong>
+                ? Their account login, branch assignments, and clinic schedules will be deactivated and they will no longer appear on public pages or accept new bookings.
+              </p>
+              <p className="text-sm text-ink-muted">
+                All past appointments, consultations, prescriptions, and audit logs will be safely preserved.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-ink-divider">
+              <button
+                type="button"
+                disabled={isDeletingDoctor}
+                onClick={() => setDeletingDoctor(null)}
+                className="px-4 py-2 rounded-lg border border-ink-border text-sm font-semibold text-ink-body hover:bg-canvas disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingDoctor}
+                onClick={handleConfirmDeleteDoctor}
+                className="px-4 py-2 rounded-lg bg-status-dangerInk hover:opacity-90 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+              >
+                {isDeletingDoctor && <RefreshCw className="w-4 h-4 animate-spin" />}
+                <span>Confirm Delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ============================================================== */}
       {/* MODAL 4: MANAGE PRACTICE SCHEDULE & SESSIONS                   */}

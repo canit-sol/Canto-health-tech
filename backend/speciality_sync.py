@@ -751,6 +751,11 @@ def get_branch_active_specialities(
             return []
 
     spec_by_id = {s["id"]: s for s in catalyst_store.list_all("specialities")}
+    active_doc_ids = {
+        d["id"]
+        for d in catalyst_store.list_all("doctors")
+        if d.get("id") and str(d.get("status") or "active").strip().lower() not in ("deleted", "archived")
+    }
     active_bds = {
         bd["id"]
         for bd in catalyst_store.select("branch_departments", where={"branch_id": branch_id, "is_active": True})
@@ -758,7 +763,9 @@ def get_branch_active_specialities(
     branch_assignments = [
         da
         for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
-        if da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds
+        if da.get("doctor_id") in active_doc_ids
+        and str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+        and (da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds)
     ]
     if not branch_assignments:
         return []

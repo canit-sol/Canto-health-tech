@@ -120,6 +120,15 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
     if template == "account_invite":
         subject = f"Welcome to CANTO Health Tech, {raw_name}"
         public_line_txt = f"Hospital Public Link: {public_url}\n" if public_url else ""
+        is_doctor_role = raw_role.strip().lower() == "doctor"
+        next_steps_txt = (
+            "\nNext steps:\n"
+            "1. Open the Set your password link below within 48 hours.\n"
+            "2. Sign in with your email address to access your Doctor Workspace.\n"
+            "3. Review your profile details, branch assignments, and clinic schedule.\n"
+            if is_doctor_role
+            else ""
+        )
         text = (
             f"Hello {raw_name},\n\n"
             f"Your {raw_role} account for {raw_hospital} on CANTO is ready.\n\n"
@@ -127,7 +136,8 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
             f"{public_line_txt}"
             f"Username (Email): {raw_username}\n\n"
             f"Set your password using this single-use link (expires in 48 hours):\n"
-            f"{action_url}\n\n"
+            f"{action_url}\n"
+            f"{next_steps_txt}\n"
             "For your security, passwords are never sent by email.\n"
             f"Need help? Contact us at {raw_support_email}.\n"
         )
@@ -138,6 +148,19 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
               <a href="{html.escape(public_url)}" style="color:#021245;text-decoration:underline;">{html.escape(public_url)}</a>
             </div>"""
             if public_url
+            else ""
+        )
+        next_steps_html = (
+            """
+          <div style="background-color:#F7F9FC;border:1px solid #E3E8EF;border-radius:12px;padding:14px 16px;margin:0 0 18px 0;">
+            <div style="font-size:13px;font-weight:600;color:#0B1220;margin-bottom:6px;">Next steps</div>
+            <ol style="margin:0;padding-left:18px;font-size:13px;color:#334155;line-height:1.6;">
+              <li>Click <strong>Set your password</strong> above within 48 hours.</li>
+              <li>Sign in with your email address to open your Doctor Workspace.</li>
+              <li>Review your profile details, branch assignments, and clinic schedule.</li>
+            </ol>
+          </div>"""
+            if is_doctor_role
             else ""
         )
         body_html = f"""
@@ -156,7 +179,7 @@ def _render_template(template: str, context: Dict[str, Any]) -> Tuple[str, str, 
             <a href="{html.escape(action_url)}" style="display:inline-block;background-color:#021245;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 22px;border-radius:10px;">
               Set your password
             </a>
-          </p>
+          </p>{next_steps_html}
           <p style="margin:0 0 10px 0;font-size:13px;color:#556274;">For your security, passwords are never sent by email.</p>
           <p style="margin:0;font-size:13px;color:#556274;">Need help? Contact us at <a href="mailto:{support_email}" style="color:#021245;text-decoration:underline;">{support_email}</a>.</p>
         """
@@ -312,12 +335,13 @@ def _sanitize_error(err: Exception) -> str:
     return msg[:500]
 
 
-def _write_email_log(recipient: str, template: str, status: str, error: Optional[str], attempts: int) -> None:
+def _write_email_log(recipient: str, template: str, status: str, error: Optional[str], attempts: int) -> Optional[str]:
+    log_id = f"eml-{secrets.token_hex(6)}"
     try:
         catalyst_store.insert(
             "email_log",
             {
-                "id": f"eml-{secrets.token_hex(6)}",
+                "id": log_id,
                 "recipient": recipient[:200],
                 "template": template[:64],
                 "status": status[:20],
@@ -326,8 +350,9 @@ def _write_email_log(recipient: str, template: str, status: str, error: Optional
                 "sent_at": datetime.now(timezone.utc).isoformat(),
             },
         )
+        return log_id
     except Exception:
-        pass
+        return None
 
 
 def send_email(
@@ -352,8 +377,14 @@ def send_email(
     if provider is None:
         cfg = _smtp_config()
         if not cfg["host"] or not cfg["user"] or not cfg["password"]:
-            _write_email_log(recipient, template, "sandbox", None, 1)
-            return {"status": "sandbox", "recipient": recipient, "template": template}
+            log_id = _write_email_log(recipient, template, "sandbox", None, 1)
+            return {
+                "status": "sandbox",
+                "recipient": recipient,
+                "template": template,
+                "attempts": 1,
+                "email_log_id": log_id,
+            }
         provider = SMTPEmailProvider(
             host=cfg["host"],
             port=int(cfg["port"]),
@@ -367,12 +398,25 @@ def send_email(
     for attempt in range(1, attempts + 1):
         try:
             provider.deliver(recipient, subject, text_body, html_body)
-            _write_email_log(recipient, template, "sent", None, attempt)
-            return {"status": "sent", "recipient": recipient, "template": template, "attempts": attempt}
+            log_id = _write_email_log(recipient, template, "sent", None, attempt)
+            return {
+                "status": "sent",
+                "recipient": recipient,
+                "template": template,
+                "attempts": attempt,
+                "email_log_id": log_id,
+            }
         except Exception as exc:
             last_err = _sanitize_error(exc)
             if attempt < attempts and not IS_TEST_MODE:
                 time.sleep(0.5 * (2 ** (attempt - 1)))
 
-    _write_email_log(recipient, template, "failed", last_err, attempts)
-    return {"status": "failed", "recipient": recipient, "template": template, "error": last_err, "attempts": attempts}
+    log_id = _write_email_log(recipient, template, "failed", last_err, attempts)
+    return {
+        "status": "failed",
+        "recipient": recipient,
+        "template": template,
+        "error": last_err,
+        "attempts": attempts,
+        "email_log_id": log_id,
+    }

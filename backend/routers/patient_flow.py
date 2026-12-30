@@ -168,6 +168,22 @@ def _coming_soon_for_row(h_row: Dict[str, Any], extra: Optional[Dict[str, Any]] 
     return build_coming_soon_payload(dict(h_row), extra=extra)
 
 
+def _is_doctor_deleted(doc: Optional[Dict[str, Any]]) -> bool:
+    if not doc:
+        return True
+    return str(doc.get("status") or "active").strip().lower() in ("deleted", "archived")
+
+
+def _resolve_active_doctor_by_slug(hospital_id: str, slug: str) -> Optional[Dict[str, Any]]:
+    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=hospital_id, slug=slug)
+    if not hds:
+        return None
+    d = catalyst_store.find_one("doctors", id=hds["doctor_id"])
+    if _is_doctor_deleted(d):
+        return None
+    return hds
+
+
 @router.get("/resolve/{path:path}")
 def resolve_slug_route(path: str):
     """
@@ -261,7 +277,7 @@ def resolve_slug_route(path: str):
                 "is_published": True,
             }
 
-        hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=second)
+        hds = _resolve_active_doctor_by_slug(h["id"], second)
         if hds:
             return {
                 "type": "doctor",
@@ -314,7 +330,7 @@ def resolve_slug_route(path: str):
             "name": h["name"],
         }
 
-    hds = catalyst_store.find_one("hospital_doctor_slugs", hospital_id=h["id"], slug=doc_slug)
+    hds = _resolve_active_doctor_by_slug(h["id"], doc_slug)
     if hds:
         return {
             "type": "doctor_book",
@@ -526,7 +542,15 @@ def get_hospital_flow_data(hospital_slug: str):
     branches.sort(key=lambda b: _branch_name(b).lower())
 
     active_bds = catalyst_store.select("branch_departments", where={"is_active": True})
-    active_das = catalyst_store.select("doctor_assignments", where={"is_active": True})
+    non_deleted_doc_ids = {
+        d["id"] for d in catalyst_store.list_all("doctors") if d.get("id") and not _is_doctor_deleted(d)
+    }
+    active_das = [
+        da
+        for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
+        if da.get("doctor_id") in non_deleted_doc_ids
+        and str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
 
     bds_by_branch: Dict[str, set] = {}
     for bd in active_bds:
@@ -698,20 +722,35 @@ def get_hospital_public_landing(hospital_slug: str):
                     if bslug not in existing_s:
                         existing_s.append(bslug)
             spec_slug_by_id = {str(hs.get("speciality_id") or ""): (hs.get("slug") or "") for hs in hs_rows if hs.get("speciality_id")}
+            active_ds_rows = [
+                ds
+                for ds in catalyst_store.select("doctor_specialities", where={"is_active": True})
+                if ds.get("hospital_id") in (hosp_id, None, "") and ds.get("doctor_id") and ds.get("speciality_id")
+            ]
+            primary_spec_by_doc: Dict[str, str] = {}
+            for ds in sorted(active_ds_rows, key=lambda r: (0 if r.get("is_primary") else 1, str(r.get("id") or ""))):
+                ds_did = str(ds["doctor_id"])
+                ds_sid = str(ds["speciality_id"])
+                if ds_did not in primary_spec_by_doc and ds_sid in spec_name_by_id:
+                    primary_spec_by_doc[ds_did] = ds_sid
             for did in active_doc_ids:
                 d = all_docs.get(did)
-                if not d or not bool(d.get("is_active", True)):
+                if not d or _is_doctor_deleted(d) or not bool(d.get("is_active", True)):
                     continue
                 u = all_users.get(str(d.get("user_id") or "")) or {}
                 full_name = (u.get("name") or f"{u.get('first_name') or ''} {u.get('last_name') or ''}").strip() or "Doctor"
                 doc_slug = slug_by_doc.get(did) or d.get("slug") or did
+                raw_doc_sid = str(d.get("speciality_id") or "").strip()
+                resolved_sid = primary_spec_by_doc.get(did) or (
+                    raw_doc_sid if raw_doc_sid and raw_doc_sid.lower() != "unassigned" and raw_doc_sid in spec_name_by_id else ""
+                )
                 doctors_list.append({
                     "id": did,
                     "name": full_name,
                     "slug": doc_slug,
                     "avatar_url": u.get("avatar_url") or d.get("avatar_url") or "",
-                    "speciality_name": spec_name_by_id.get(str(d.get("speciality_id") or "")) or "",
-                    "speciality_slug": spec_slug_by_id.get(str(d.get("speciality_id") or "")) or "",
+                    "speciality_name": spec_name_by_id.get(resolved_sid) or "",
+                    "speciality_slug": spec_slug_by_id.get(resolved_sid) or "",
                     "experience_years": d.get("experience_years"),
                     "qualification": d.get("qualification") or "",
                     "branch_names": doc_branch_names.get(did, []),
@@ -888,7 +927,7 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
         d = doctors_by_id.get(doc_id)
         p = users_by_id.get(doc_id)
         hds = hds_by_doc.get(doc_id)
-        if not d or not p or not hds:
+        if not d or _is_doctor_deleted(d) or not p or not hds:
             continue
         fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
         matched_rows.append(
@@ -1026,7 +1065,7 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
 
     d = catalyst_store.find_one("doctors", id=doctor_id)
     p = catalyst_store.find_one("users", id=doctor_id)
-    if not d or not p:
+    if not d or _is_doctor_deleted(d) or not p:
         raise HTTPException(status_code=404, detail="Doctor profile data missing")
 
     active_branches_by_id = {
@@ -1493,6 +1532,9 @@ def get_doctor_available_slots(hospital_slug: str, doctor_slug: str, branch_slug
         raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
 
     doctor_id = hds["doctor_id"]
+    d = catalyst_store.find_one("doctors", id=doctor_id)
+    if not d or _is_doctor_deleted(d):
+        raise HTTPException(status_code=404, detail="Doctor not found at this hospital")
 
     branch_bd_ids = {
         bd["id"]
@@ -1741,7 +1783,7 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
         raise HTTPException(status_code=404, detail="Speciality not found or inactive for this hospital")
 
     d = catalyst_store.find_one("doctors", id=doctor_id)
-    if not d:
+    if not d or _is_doctor_deleted(d):
         raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
 
     branch_bd_ids = {

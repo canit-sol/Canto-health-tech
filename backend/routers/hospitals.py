@@ -261,7 +261,11 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
         if bd.get("branch_id") in branch_by_id
     }
     depts_by_id = {d["id"]: d for d in catalyst_store.list_all("departments") if d.get("id")}
-    docs_by_id = {d["id"]: d for d in catalyst_store.list_all("doctors") if d.get("id")}
+    docs_by_id = {
+        d["id"]: d
+        for d in catalyst_store.list_all("doctors")
+        if d.get("id") and str(d.get("status") or "active").strip().lower() not in ("deleted", "archived")
+    }
     users_by_id = {u["id"]: u for u in catalyst_store.list_all("users") if u.get("id")}
     hs_by_sid = {
         hs["speciality_id"]: hs
@@ -279,6 +283,24 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
     for ds in active_ds_rows:
         if ds.get("hospital_id") in (None, "", hosp_id) and ds.get("doctor_id"):
             ds_by_doc.setdefault(ds["doctor_id"], []).append(ds)
+
+    def _parse_json_list_or_csv(raw: Any) -> List[str]:
+        if raw is None:
+            return []
+        if isinstance(raw, list):
+            return [str(x).strip() for x in raw if str(x).strip()]
+        if isinstance(raw, str):
+            s = raw.strip()
+            if not s:
+                return []
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except Exception:
+                pass
+            return [x.strip() for x in s.split(",") if x.strip()]
+        return []
 
     def _resolve_spec_dict(sid: str) -> Optional[Dict[str, Any]]:
         sp = specs_by_id.get(sid)
@@ -316,6 +338,9 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                 "experience_years": doc.get("experience_years"),
                 "bio": doc.get("bio"),
                 "medical_license_number": doc.get("medical_license_number"),
+                "languages": _parse_json_list_or_csv(doc.get("languages")),
+                "expertise_areas": _parse_json_list_or_csv(doc.get("areas_of_expertise")),
+                "areas_of_expertise": _parse_json_list_or_csv(doc.get("areas_of_expertise")),
                 "social_urls": {**extract_doctor_social_urls(doc), **extract_doctor_instagram_pip_fields(doc)},
                 "invite_status": (
                     "Deactivated"
@@ -389,6 +414,9 @@ def get_hospital_by_slug(slug: str, user: UserContext = Depends(get_current_user
                 "experience_years": row["experience_years"],
                 "bio": row["bio"],
                 "medical_license_number": row["medical_license_number"],
+                "languages": row.get("languages") or [],
+                "expertise_areas": row.get("expertise_areas") or [],
+                "areas_of_expertise": row.get("areas_of_expertise") or [],
                 "speciality_id": primary_spec["id"] if primary_spec else None,
                 "speciality_name": primary_spec["name"] if primary_spec else None,
                 "additional_specialities": [

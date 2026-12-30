@@ -10,8 +10,10 @@ CANTO Health Tech — Doctors & Multi-Branch Assignments Router
 import json
 import re
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Dict, Any, Set
+from typing import List, Optional, Dict, Any, Set, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
@@ -49,6 +51,35 @@ from routers.auth import create_one_time_token, frontend_base_url, invalidate_us
 
 router = APIRouter(prefix="/api/doctors", tags=["Doctors & Assignments"])
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_CREATE_DOCTOR_IDEMPOTENCY_LOCK = threading.Lock()
+_CREATE_DOCTOR_IDEMPOTENCY: Dict[Tuple[str, str, str], Tuple[float, Dict[str, Any]]] = {}
+_CREATE_DOCTOR_IDEMPOTENCY_TTL_SECONDS = 600.0
+
+
+def reset_doctor_idempotency_store() -> None:
+    with _CREATE_DOCTOR_IDEMPOTENCY_LOCK:
+        _CREATE_DOCTOR_IDEMPOTENCY.clear()
+
+
+def _is_doctor_deleted(doc: Optional[Dict[str, Any]]) -> bool:
+    if not doc:
+        return True
+    return str(doc.get("status") or "active").strip().lower() in ("deleted", "archived")
+
+
+def _invalidate_hospital_landing_cache(hospital_id: Optional[str]) -> None:
+    if not hospital_id:
+        return
+    try:
+        from routers.patient_flow import invalidate_landing_cache
+
+        hosp = catalyst_store.find_one("hospitals", id=hospital_id)
+        invalidate_landing_cache(
+            hospital_id=hospital_id,
+            slug=hosp.get("slug") if hosp else None,
+        )
+    except Exception:
+        pass
 
 
 class ProfileData(BaseModel):
@@ -82,6 +113,7 @@ class AssignmentSummary(BaseModel):
 
 class DoctorDetail(BaseModel):
     id: str
+    slug: Optional[str] = None
     hospital_id: Optional[str] = None
     profile: ProfileData
     medical_license_number: str
@@ -485,11 +517,22 @@ def list_doctors(
             "hospital_specialities",
             "specialities",
             "schedule_rules",
+            "hospital_doctor_slugs",
         ]
     )
     users_by_id = {u["id"]: u for u in batch["users"]}
-    all_doctors = batch["doctors"]
-    all_assignments = [da for da in batch["doctor_assignments"] if da.get("is_active")]
+    all_doctors = [d for d in batch["doctors"] if not _is_doctor_deleted(d)]
+    all_assignments = [
+        da
+        for da in batch["doctor_assignments"]
+        if da.get("is_active")
+        and str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
+    slug_by_doc_id = {
+        str(r.get("doctor_id") or ""): r.get("slug")
+        for r in batch["hospital_doctor_slugs"]
+        if r.get("doctor_id") and r.get("slug")
+    }
     bd_by_id = {bd["id"]: bd for bd in batch["branch_departments"]}
     dept_by_id = {d["id"]: d for d in batch["departments"]}
     branch_by_id = {b["id"]: b for b in batch["branches"]}
@@ -686,7 +729,7 @@ def get_doctor_by_id(
     Enforces tenant boundaries for hospital administrators.
     """
     doc = catalyst_store.find_one("doctors", id=id)
-    if not doc:
+    if not doc or _is_doctor_deleted(doc):
         raise HTTPException(status_code=404, detail="Doctor not found.")
     u = catalyst_store.find_one("users", id=id)
     if not u:
@@ -801,8 +844,15 @@ def get_doctor_by_id(
     login_active = u.get("is_active") is not False
     inv_status = "Deactivated" if not login_active else ("Active" if has_pwd else "Pending")
 
+    hds_row = (
+        catalyst_store.find_one("hospital_doctor_slugs", doctor_id=doc["id"], hospital_id=resolved_hospital_id)
+        if resolved_hospital_id
+        else catalyst_store.find_one("hospital_doctor_slugs", doctor_id=doc["id"])
+    )
+
     return DoctorDetail(
         id=doc["id"],
+        slug=hds_row.get("slug") if hds_row else None,
         hospital_id=resolved_hospital_id,
         profile=ProfileData(
             id=doc["id"],
@@ -1050,12 +1100,13 @@ class CreateDoctorRequest(BaseModel):
 @router.post("", status_code=201)
 def create_doctor(
     req: CreateDoctorRequest,
+    request: Request,
     user: UserContext = Depends(require_hospital_admin),
 ):
     """
     Creates a new doctor user, credentials, role, specialities, hospital slug,
     optional branch assignment(s), and one-time password setup token in Catalyst Data Store.
-    Enforces single-hospital invariant and tenant boundaries.
+    Enforces single-hospital invariant, idempotency on retries, and tenant boundaries.
     """
     if not user.is_super_admin:
         if req.hospital_id and req.hospital_id not in user.hospital_ids:
@@ -1076,6 +1127,15 @@ def create_doctor(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="hospital_id is required when creating a doctor (one doctor belongs to one hospital).",
         )
+
+    idemp_key = (request.headers.get("Idempotency-Key") or "").strip()[:128]
+    if idemp_key:
+        cache_k = (user.user_id, str(req.hospital_id), idemp_key)
+        now_mono = time.monotonic()
+        with _CREATE_DOCTOR_IDEMPOTENCY_LOCK:
+            cached = _CREATE_DOCTOR_IDEMPOTENCY.get(cache_k)
+            if cached and (now_mono - cached[0]) < _CREATE_DOCTOR_IDEMPOTENCY_TTL_SECONDS:
+                return dict(cached[1])
 
     now_iso = datetime.now(timezone.utc).isoformat()
     doc_id = f"doc-{secrets.token_hex(4)}"
@@ -1332,6 +1392,7 @@ def create_doctor(
     )
 
     check_and_send_license_warnings(req.hospital_id)
+    _invalidate_hospital_landing_cache(req.hospital_id)
 
     _write_audit_log(
         user.user_id,
@@ -1346,6 +1407,7 @@ def create_doctor(
             "branch_ids": target_branch_ids,
             "speciality_ids": validated_spec_ids,
             "email_status": email_res.get("status"),
+            "email_log_id": email_res.get("email_log_id"),
         },
     )
 
@@ -1354,6 +1416,7 @@ def create_doctor(
         "invite_sent": email_res.get("status") == "sent",
         "email_status": email_res.get("status"),
         "email_error": email_res.get("error"),
+        "email_log_id": email_res.get("email_log_id"),
         "doctor": {
             "id": doc_id,
             "name": full_name,
@@ -1371,6 +1434,12 @@ def create_doctor(
     if IS_TEST_MODE:
         resp["set_password_token"] = raw_token
         resp["set_password_link"] = f"/set-password?token={raw_token}"
+    if idemp_key:
+        with _CREATE_DOCTOR_IDEMPOTENCY_LOCK:
+            _CREATE_DOCTOR_IDEMPOTENCY[(user.user_id, str(req.hospital_id), idemp_key)] = (
+                time.monotonic(),
+                dict(resp),
+            )
     return resp
 
 
@@ -1661,7 +1730,7 @@ def update_doctor_profile(
     Default-deny RBAC: super_admin, affiliated hospital_admin, or the doctor themselves.
     """
     doc = catalyst_store.find_one("doctors", id=id)
-    if not doc:
+    if not doc or _is_doctor_deleted(doc):
         raise HTTPException(status_code=404, detail="Doctor not found.")
     user_row = catalyst_store.find_one("users", id=id)
 
@@ -2052,6 +2121,8 @@ def update_doctor_profile(
             except CatalystDuplicateError:
                 pass
 
+    _invalidate_hospital_landing_cache(target_hospital_id)
+
     _write_audit_log(
         user.user_id,
         "update",
@@ -2068,3 +2139,104 @@ def update_doctor_profile(
     )
 
     return {"success": True, "message": "Doctor profile updated successfully.", "doctor_id": id}
+
+
+@router.delete("/{id}")
+def delete_doctor_profile(
+    id: str,
+    user: UserContext = Depends(require_hospital_admin),
+):
+    """
+    Soft-deletes (archives) a doctor profile so historical appointments, consultations,
+    prescriptions, and audit logs remain intact while immediately removing the doctor
+    from public listings, new bookings, and active branch/speciality assignments.
+    Authorized strictly for Super Admin or Hospital Admin of the doctor's hospital.
+    """
+    doc = catalyst_store.find_one("doctors", id=id)
+    if not doc or _is_doctor_deleted(doc):
+        raise HTTPException(status_code=404, detail="Doctor not found.")
+
+    doc_hosp_ids = _get_doctor_hospital_ids(id)
+    if not user.is_super_admin:
+        if not user.hospital_ids or not (doc_hosp_ids & user.hospital_ids):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Forbidden: Cannot delete a doctor belonging to another hospital.",
+            )
+
+    target_hospital_id = doc.get("hospital_id") or (next(iter(sorted(doc_hosp_ids))) if doc_hosp_ids else None)
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # 1. Archive doctor record (preserves historical appointments, consultations & prescriptions)
+    catalyst_store.update_by_rowid("doctors", str(doc["ROWID"]), {"status": "deleted"})
+
+    # 2. Deactivate user login & revoke all active sessions / one-time tokens
+    user_row = catalyst_store.find_one("users", id=id)
+    if user_row and user_row.get("ROWID"):
+        catalyst_store.update_by_rowid(
+            "users",
+            str(user_row["ROWID"]),
+            {"is_active": False, "updated_at": now_iso},
+        )
+    catalyst_store.delete_where("user_sessions", {"user_id": id})
+    invalidate_user_tokens(id)
+
+    # 3. Deactivate all branch assignments & their schedule rules
+    deactivated_assign_ids: Set[str] = set()
+    for da in catalyst_store.select("doctor_assignments", where={"doctor_id": id}):
+        if da.get("id"):
+            deactivated_assign_ids.add(da["id"])
+        if da.get("ROWID") and (
+            bool(da.get("is_active", True))
+            or str(da.get("status") or "active").strip().lower() != "inactive"
+        ):
+            catalyst_store.update_by_rowid(
+                "doctor_assignments",
+                str(da["ROWID"]),
+                {"is_active": False, "status": "inactive"},
+            )
+
+    deactivated_rules = 0
+    if deactivated_assign_ids:
+        for rl in catalyst_store.select("schedule_rules", where={"is_active": True}):
+            if rl.get("doctor_assignment_id") in deactivated_assign_ids and rl.get("ROWID"):
+                catalyst_store.update_by_rowid(
+                    "schedule_rules",
+                    str(rl["ROWID"]),
+                    {"is_active": False},
+                )
+                deactivated_rules += 1
+
+    # 4. Deactivate all doctor_specialities rows
+    deactivated_specs = 0
+    for ds in catalyst_store.select("doctor_specialities", where={"doctor_id": id, "is_active": True}):
+        if ds.get("ROWID"):
+            catalyst_store.update_by_rowid(
+                "doctor_specialities",
+                str(ds["ROWID"]),
+                {"is_active": False},
+            )
+            deactivated_specs += 1
+
+    _invalidate_hospital_landing_cache(target_hospital_id)
+
+    _write_audit_log(
+        user.user_id,
+        "delete",
+        "doctor",
+        id,
+        old_values={"status": doc.get("status"), "hospital_id": target_hospital_id},
+        new_values={
+            "status": "deleted",
+            "deactivated_assignments": len(deactivated_assign_ids),
+            "deactivated_schedule_rules": deactivated_rules,
+            "deactivated_specialities": deactivated_specs,
+        },
+    )
+
+    return {
+        "success": True,
+        "doctor_id": id,
+        "status": "deleted",
+        "message": "Doctor profile archived and removed from public listings.",
+    }
