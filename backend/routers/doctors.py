@@ -2016,8 +2016,10 @@ def update_doctor_profile(
             catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), fee_follow_updates)
 
     # Multi-speciality update (Rule 2 + Rule 7)
-    resolved_primary_spec_id: Optional[str] = None
-    if req.speciality_ids is not None or req.primary_speciality_id is not None:
+    # When branch_assignments is provided, branch_assignments is the single source of truth
+    # so primary_speciality_id never overrides per-branch specialities.
+    resolved_primary_spec_id: Optional[str] = req.primary_speciality_id
+    if req.branch_assignments is None and (req.speciality_ids is not None or req.primary_speciality_id is not None):
         if not target_hospital_id:
             raise HTTPException(
                 status_code=422,

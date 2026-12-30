@@ -1345,12 +1345,17 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
 
     try {
       if (!isCatalystNumeric) {
-        const mergedSpecs = Array.from(
-          new Set([editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean))
-        );
         if (editDocBranchIds.length === 0) {
           throw new Error('Please assign at least one hospital branch.');
         }
+        const branchUnionSpecs = Array.from(
+          new Set(
+            editDocBranchIds.flatMap((bid) => (editDocBranchSpecMap[bid] || []).filter(Boolean))
+          )
+        );
+        const effectivePrimarySpec = branchUnionSpecs.includes(editDocPrimarySpecId)
+          ? editDocPrimarySpecId
+          : branchUnionSpecs[0] || '';
         for (const def of DOCTOR_SOCIAL_FIELD_DEFS) {
           const urlErr = validateHttpsSocialUrl(editDocSocialUrls[def.key] || '');
           if (urlErr) {
@@ -1362,6 +1367,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
           const val = (editDocSocialUrls[def.key] || '').trim();
           socialPayload[def.key] = val || null;
         });
+        const defaultFee = String(editDocFee).trim() === '' ? null : Number(editDocFee);
         const res = await fetch(apiUrl(`/api/doctors/${encodeURIComponent(String(docId))}`), {
           method: 'PUT',
           headers: {
@@ -1373,7 +1379,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             qualification: editDocQual,
             experience_years: Number(editDocExp),
             bio: editDocBio,
-            consultation_fee: String(editDocFee).trim() === '' ? null : Number(editDocFee),
+            consultation_fee: defaultFee,
             languages: editDocLanguages
               .split(',')
               .map((s) => s.trim())
@@ -1383,30 +1389,18 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
               .map((s) => s.trim())
               .filter(Boolean),
             ...socialPayload,
-            ...(mergedSpecs.length > 0
-              ? {
-                  primary_speciality_id: editDocPrimarySpecId || mergedSpecs[0],
-                  speciality_ids: mergedSpecs,
-                }
-              : {}),
+            ...(effectivePrimarySpec ? { primary_speciality_id: effectivePrimarySpec } : {}),
             branch_ids: editDocBranchIds,
             branch_assignments: editDocBranchIds.map((bid) => {
               const specsForBranch = (editDocBranchSpecMap[bid] || []).filter(Boolean);
-              const fallbackSpecs =
-                specsForBranch.length > 0
-                  ? specsForBranch
-                  : editDocPrimarySpecId
-                  ? [editDocPrimarySpecId]
-                  : mergedSpecs.slice(0, 1);
-              const defaultFee = String(editDocFee).trim() === '' ? null : Number(editDocFee);
               const specialityFees: Record<string, number | null> = {};
-              fallbackSpecs.forEach((sid) => {
+              specsForBranch.forEach((sid) => {
                 const rawPairFee = (editDocBranchSpecFeeMap[`${bid}::${sid}`] ?? '').trim();
                 specialityFees[sid] = rawPairFee !== '' ? Number(rawPairFee) : defaultFee;
               });
               return {
                 branch_id: bid,
-                speciality_ids: fallbackSpecs,
+                speciality_ids: specsForBranch,
                 consultation_fee: defaultFee,
                 speciality_fees: specialityFees,
               };
@@ -4204,26 +4198,30 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                 </select>
               ) : (
                 <select
-                  value={editDocPrimarySpecId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    const prevId = editDocPrimarySpecId;
-                    setEditDocPrimarySpecId(nextId);
-                    setEditDocMultiSpecIds((prev) =>
-                      Array.from(new Set([prevId, nextId, ...prev].filter(Boolean)))
+                  value={(() => {
+                    const unionIds = Array.from(
+                      new Set(
+                        editDocBranchIds.flatMap((bid) => (editDocBranchSpecMap[bid] || []).filter(Boolean))
+                      )
                     );
-                  }}
+                    return unionIds.includes(editDocPrimarySpecId)
+                      ? editDocPrimarySpecId
+                      : unionIds[0] || '';
+                  })()}
+                  onChange={(e) => setEditDocPrimarySpecId(e.target.value)}
                   className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
                 >
                   {(() => {
                     const assignedSet = new Set(
-                      [editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean).map(String)
+                      editDocBranchIds
+                        .flatMap((bid) => (editDocBranchSpecMap[bid] || []).filter(Boolean))
+                        .map(String)
                     );
                     const assignedOptions = specialitiesCatalog.filter((sp: any) =>
                       assignedSet.has(String(sp.id))
                     );
                     if (assignedOptions.length === 0) {
-                      return <option value="">No specialities assigned yet</option>;
+                      return <option value="">Assign specialities per branch below</option>;
                     }
                     return assignedOptions.map((sp: any) => (
                       <option key={sp.id} value={sp.id}>
@@ -4255,23 +4253,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             />
           ) : (
             <>
-              <SpecialityChipsField
-                label="Hospital Specialities"
-                options={specialitiesCatalog.map((sp: any) => ({
-                  id: String(sp.id),
-                  label: sp.name,
-                }))}
-                selectedIds={Array.from(
-                  new Set([editDocPrimarySpecId, ...editDocMultiSpecIds].filter(Boolean))
-                )}
-                primaryId={String(editDocPrimarySpecId || '')}
-                onRemove={(id) =>
-                  setEditDocMultiSpecIds((prev) => prev.filter((item) => String(item) !== String(id)))
-                }
-                onOpenPicker={() => setEditDocDrawerView('specialities')}
-                helperText={`Only specialities configured for ${currentHospital.name} are listed here.`}
-              />
-
               {/* SECTION: BRANCH-WISE SPECIALITY ASSIGNMENTS & CONSULTATION FEES */}
               <div className="space-y-3 pt-2 border-t border-ink-divider">
                 <div className="flex flex-wrap items-center justify-between gap-2">
