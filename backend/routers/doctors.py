@@ -1971,10 +1971,8 @@ def update_doctor_profile(
             existing_sl["instagram"] = ig_url
             doc_updates["social_links"] = json.dumps(existing_sl)
             doc_updates["show_social_public"] = True
-    elif "instagram_url" in req.model_fields_set and not (doc.get("instagram_username")):
-        derived_u = extract_instagram_handle(doc_updates.get("instagram_url"))
-        if derived_u:
-            doc_updates["instagram_username"] = derived_u
+    elif "instagram_url" in req.model_fields_set:
+        doc_updates["instagram_username"] = extract_instagram_handle(doc_updates.get("instagram_url"))
     if "instagram_display_name" in req.model_fields_set:
         doc_updates["instagram_display_name"] = validate_instagram_display_name(req.instagram_display_name)
     if "instagram_followers_count" in req.model_fields_set:

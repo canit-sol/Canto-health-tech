@@ -942,9 +942,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocAvatar, setEditDocAvatar] = useState('');
   const [editDocDrawerView, setEditDocDrawerView] = useState<'form' | 'specialities'>('form');
   const [editDocSocialUrls, setEditDocSocialUrls] = useState<Record<string, string>>({});
-  const [editDocIgUsername, setEditDocIgUsername] = useState('');
-  const [editDocIgDisplayName, setEditDocIgDisplayName] = useState('');
-  const [editDocInstagramBio, setEditDocInstagramBio] = useState('');
   const [isSubmittingDocProfile, setIsSubmittingDocProfile] = useState(false);
   const [isDocLoginBusy, setIsDocLoginBusy] = useState(false);
 
@@ -1276,9 +1273,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
       nextSocial[def.key] = String(doc[def.key] || sl[def.slKey] || (def.slKey === 'x' ? sl.twitter : '') || '');
     });
     setEditDocSocialUrls(nextSocial);
-    setEditDocIgUsername(String(doc.instagram_username || doc.instagram_handle || ''));
-    setEditDocIgDisplayName(String(doc.instagram_display_name || ''));
-    setEditDocInstagramBio(String(doc.instagram_bio || ''));
     setEditDocLanguages(
       Array.isArray(doc.languages) ? doc.languages.filter(Boolean).join(', ') : ''
     );
@@ -1380,9 +1374,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
             experience_years: Number(editDocExp),
             bio: editDocBio,
             consultation_fee: String(editDocFee).trim() === '' ? null : Number(editDocFee),
-            instagram_username: editDocIgUsername.trim().replace(/^@+/, '') || null,
-            instagram_display_name: editDocIgDisplayName.trim() || null,
-            instagram_bio: editDocInstagramBio.trim() || null,
             languages: editDocLanguages
               .split(',')
               .map((s) => s.trim())
@@ -4509,52 +4500,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-ink-divider">
-                  <div>
-                    <label className="text-sm font-semibold text-ink block mb-1.5">Instagram Username</label>
-                    <input
-                      type="text"
-                      maxLength={32}
-                      value={editDocIgUsername}
-                      onChange={(e) => setEditDocIgUsername(e.target.value.replace(/^@+/, ''))}
-                      placeholder="e.g. drananyasharma"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-ink block mb-1.5">Instagram Display Name</label>
-                    <input
-                      type="text"
-                      maxLength={80}
-                      value={editDocIgDisplayName}
-                      onChange={(e) => setEditDocIgDisplayName(e.target.value.slice(0, 80))}
-                      placeholder="e.g. Dr. Ananya Sharma"
-                      className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="text-sm font-semibold text-ink">Instagram Bio (Optional)</label>
-                    <span className="text-sm text-ink-muted tabular-nums">
-                      {editDocInstagramBio.length} / 150
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    maxLength={150}
-                    value={editDocInstagramBio}
-                    onChange={(e) => setEditDocInstagramBio(e.target.value.slice(0, 150))}
-                    placeholder="e.g. Sharing heart-health tips and clinic updates."
-                    className="w-full px-3 py-2 bg-canvas border border-ink-border rounded-lg text-sm text-ink focus:ring-1 focus:ring-accent focus:outline-none"
-                  />
-                </div>
-                {DOCTOR_SOCIAL_FIELD_DEFS.some((d) => (editDocSocialUrls[d.key] || '').trim()) && (
-                  <div className="p-3 bg-canvas border border-ink-divider rounded-xl flex items-center justify-between gap-3">
-                    <span className="text-sm text-ink-muted font-medium">Preview:</span>
-                    <DoctorSocialLinks doctor={editDocSocialUrls as any} />
-                  </div>
-                )}
               </div>
             </>
           )}
