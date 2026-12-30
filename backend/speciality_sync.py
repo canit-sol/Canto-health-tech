@@ -241,8 +241,10 @@ def sync_doctor_specialities_from_doctor(
     hospital_id: str,
     spec_ids: List[str],
     primary_spec_id: str,
+    *,
+    preserve_branch_specialities: bool = False,
 ) -> None:
-    """Writes `doctor_specialities` rows and updates `doctor_assignments.speciality_id` in `hospital_id`."""
+    """Writes `doctor_specialities` rows and keeps `doctor_assignments.speciality_id` consistent in `hospital_id`."""
     spec_set = set(spec_ids)
     existing_ds = catalyst_store.select("doctor_specialities", where={"doctor_id": doctor_id})
 
@@ -280,11 +282,15 @@ def sync_doctor_specialities_from_doctor(
     if doc_row:
         catalyst_store.update_by_rowid("doctors", str(doc_row["ROWID"]), {"speciality_id": primary_spec_id})
 
-    # Update doctor_assignments.speciality_id for assignments in this hospital
-    hosp_branches, hosp_bds = _get_hospital_branch_department_ids(hospital_id)
-    for da in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id}):
-        if da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds:
-            catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), {"speciality_id": primary_spec_id})
+    # Update doctor_assignments.speciality_id ONLY when not preserving branch-specific specialities
+    # and only if the assignment has no valid speciality in spec_set.
+    if not preserve_branch_specialities:
+        hosp_branches, hosp_bds = _get_hospital_branch_department_ids(hospital_id)
+        for da in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id}):
+            if da.get("branch_id") in hosp_branches or da.get("branch_department_id") in hosp_bds:
+                curr_sid = da.get("speciality_id")
+                if not curr_sid or curr_sid not in spec_set:
+                    catalyst_store.update_by_rowid("doctor_assignments", str(da["ROWID"]), {"speciality_id": primary_spec_id})
 
 
 def sync_speciality_doctors_two_way(
@@ -760,15 +766,29 @@ def get_branch_active_specialities(
         bd["id"]
         for bd in catalyst_store.select("branch_departments", where={"branch_id": branch_id, "is_active": True})
     }
-    branch_assignments = [
+    all_active_das = [
         da
         for da in catalyst_store.select("doctor_assignments", where={"is_active": True})
         if da.get("doctor_id") in active_doc_ids
         and str(da.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
-        and (da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds)
+    ]
+    branch_assignments = [
+        da
+        for da in all_active_das
+        if da.get("branch_id") == branch_id or da.get("branch_department_id") in active_bds
     ]
     if not branch_assignments:
         return []
+
+    # Track specialities explicitly assigned to each doctor at OTHER branches
+    other_branch_specs_by_doc: Dict[str, Set[str]] = {}
+    for da in all_active_das:
+        did = da.get("doctor_id")
+        sid = da.get("speciality_id")
+        if not did or not sid:
+            continue
+        if da.get("branch_id") != branch_id and da.get("branch_department_id") not in active_bds:
+            other_branch_specs_by_doc.setdefault(did, set()).add(sid)
 
     active_ds = catalyst_store.select("doctor_specialities", where={"is_active": True})
     doc_specs: Dict[str, Set[str]] = {}
@@ -784,7 +804,9 @@ def get_branch_active_specialities(
             did = da.get("doctor_id")
             if not did:
                 continue
-            if da.get("speciality_id") == sid or sid in doc_specs.get(did, set()):
+            if da.get("speciality_id") == sid:
+                matched_doctors.add(did)
+            elif sid in doc_specs.get(did, set()) and sid not in other_branch_specs_by_doc.get(did, set()):
                 matched_doctors.add(did)
         if not matched_doctors:
             continue

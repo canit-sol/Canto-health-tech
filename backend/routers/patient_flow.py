@@ -915,20 +915,47 @@ def get_doctors_for_speciality(hospital_slug: str, branch_slug: str, spec_slug: 
         and ds.get("hospital_id") in (h["id"], None, "")
     }
 
+    # Track specialities explicitly assigned to a doctor at OTHER branches
+    other_branch_specs_by_doc: Dict[str, set] = {}
+    for x in batch["doctor_assignments"]:
+        if not x.get("is_active"):
+            continue
+        if str(x.get("status") or "active").strip().lower() in ("inactive", "deleted", "archived", "disabled"):
+            continue
+        xdid = x.get("doctor_id")
+        xsid = x.get("speciality_id")
+        if xdid and xsid and x.get("branch_department_id") not in branch_bd_ids and x.get("branch_id") != b["id"]:
+            other_branch_specs_by_doc.setdefault(xdid, set()).add(xsid)
+
     matched_rows: List[Dict[str, Any]] = []
-    for da in [x for x in batch["doctor_assignments"] if x.get("is_active")]:
+    seen_matched_docs: set = set()
+    for da in [
+        x
+        for x in batch["doctor_assignments"]
+        if x.get("is_active")
+        and str(x.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]:
         if da.get("branch_department_id") not in branch_bd_ids and da.get("branch_id") != b["id"]:
             continue
         doc_id = da.get("doctor_id")
-        if not doc_id:
+        if not doc_id or doc_id in seen_matched_docs:
             continue
-        if da.get("speciality_id") != s["id"] and doc_id not in docs_with_spec:
+        da_sid = da.get("speciality_id")
+        if da_sid == s["id"]:
+            pass
+        elif (
+            doc_id in docs_with_spec
+            and s["id"] not in other_branch_specs_by_doc.get(doc_id, set())
+        ):
+            pass
+        else:
             continue
         d = doctors_by_id.get(doc_id)
         p = users_by_id.get(doc_id)
         hds = hds_by_doc.get(doc_id)
         if not d or _is_doctor_deleted(d) or not p or not hds:
             continue
+        seen_matched_docs.add(doc_id)
         fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
         matched_rows.append(
             {
@@ -1096,9 +1123,9 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
         if da_id:
             rule_counts_by_da[da_id] = rule_counts_by_da.get(da_id, 0) + 1
 
-    # Strictly keep ONLY active assignments whose branch belongs to this hospital,
-    # deduplicated by branch_id (preferring an assignment that has published schedule rules).
-    assignments_by_branch: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = {}
+    # Group ALL active assignments by branch_id so a doctor can practise
+    # different specialities (or multiple specialities) at different branches.
+    assignments_grouped_by_branch: Dict[str, Tuple[Dict[str, Any], List[Dict[str, Any]]]] = {}
     for da in raw_assignments:
         bd = bd_by_id.get(da.get("branch_department_id") or "")
         bid = da.get("branch_id") or (bd.get("branch_id") if bd else None)
@@ -1107,69 +1134,130 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
         b = active_branches_by_id.get(bid)
         if not b:
             continue
-        existing = assignments_by_branch.get(bid)
-        if existing is None or rule_counts_by_da.get(da["id"], 0) > rule_counts_by_da.get(existing[0]["id"], 0):
-            assignments_by_branch[bid] = (da, b)
+        if bid not in assignments_grouped_by_branch:
+            assignments_grouped_by_branch[bid] = (b, [])
+        assignments_grouped_by_branch[bid][1].append(da)
 
-    assignments: List[Tuple[Dict[str, Any], Dict[str, Any]]] = list(assignments_by_branch.values())
-    assignments.sort(key=lambda pair: _branch_name(pair[1]).lower())
+    grouped_branches = list(assignments_grouped_by_branch.values())
+    grouped_branches.sort(key=lambda pair: _branch_name(pair[0]).lower())
 
     all_exceptions = catalyst_store.list_all("schedule_exceptions")
     all_appts = catalyst_store.list_all("appointments")
 
     day_names = {0: "Sun", 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat"}
     branches_data = []
-    for da, b in assignments:
-        rules = [
-            rl
-            for rl in all_active_rules
-            if rl.get("doctor_assignment_id") == da["id"]
-        ]
-        rules.sort(
-            key=lambda rl: (
-                int(rl["day_of_week"]) if rl.get("day_of_week") is not None else 99,
-                str(rl.get("start_time") or ""),
+    valid_combinations = []
+
+    for b, branch_das in grouped_branches:
+        # Sort assignments at this branch: those with schedule rules first, then by speciality name
+        branch_das.sort(
+            key=lambda a: (
+                -rule_counts_by_da.get(a["id"], 0),
+                str(a.get("speciality_id") or ""),
             )
         )
-
-        working_days = sorted(list({int(r["day_of_week"]) for r in rules if r.get("day_of_week") is not None}))
-        working_days_text = [day_names.get(w, "Mon") for w in working_days]
-        slot_duration = rules[0].get("slot_duration_minutes") if rules else None
-        branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
-        next_available = _find_next_available_slot(
-            da["id"],
-            b["id"],
-            h["id"],
-            branch_tz,
-            all_rules=all_active_rules,
-            all_exceptions=all_exceptions,
-            all_appts=all_appts,
-        )
-
         addr_line1 = _branch_address_line1(b)
         full_branch_address = dedupe_address_parts([addr_line1, b.get("city")])
+        branch_tz = get_timezone_obj(b.get("timezone") or "Asia/Kolkata")
 
-        da_spec_id = da.get("speciality_id")
-        hs = active_hs_by_spec.get(da_spec_id or "") if da_spec_id else None
-        sp = spec_by_id.get(da_spec_id or "") if hs else None
-        spec_obj = None
-        if hs and sp:
-            spec_obj = {
-                "id": sp["id"],
-                "name": (hs.get("name") or "").strip() or sp.get("name"),
-                "slug": (hs.get("slug") or "").strip() or sp.get("slug"),
-                "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+        branch_specs_list = []
+        seen_spec_ids_in_branch: set = set()
+        primary_da = branch_das[0]
+
+        def _build_da_schedule_info(da_row: Dict[str, Any]) -> Dict[str, Any]:
+            rules_local = [
+                rl
+                for rl in all_active_rules
+                if rl.get("doctor_assignment_id") == da_row["id"]
+            ]
+            # If this branch-speciality assignment has no dedicated schedule rules yet,
+            # fall back to the branch's primary assignment schedule rules on the SAME branch.
+            effective_da_id = da_row["id"]
+            if not rules_local and primary_da["id"] != da_row["id"]:
+                rules_local = [
+                    rl
+                    for rl in all_active_rules
+                    if rl.get("doctor_assignment_id") == primary_da["id"]
+                ]
+                if rules_local:
+                    effective_da_id = primary_da["id"]
+            rules_local.sort(
+                key=lambda rl: (
+                    int(rl["day_of_week"]) if rl.get("day_of_week") is not None else 99,
+                    str(rl.get("start_time") or ""),
+                )
+            )
+            wdays = sorted(list({int(r["day_of_week"]) for r in rules_local if r.get("day_of_week") is not None}))
+            wdays_text = [day_names.get(w, "Mon") for w in wdays]
+            s_dur = rules_local[0].get("slot_duration_minutes") if rules_local else None
+            nxt = _find_next_available_slot(
+                effective_da_id,
+                b["id"],
+                h["id"],
+                branch_tz,
+                all_rules=all_active_rules,
+                all_exceptions=all_exceptions,
+                all_appts=all_appts,
+            )
+            raw_f = da_row.get("consultation_fee") if da_row.get("consultation_fee") is not None else d.get("consultation_fee")
+            try:
+                clean_f = float(raw_f) if raw_f is not None and float(raw_f) > 0 else None
+            except (TypeError, ValueError):
+                clean_f = None
+            return {
+                "assignment_id": da_row["id"],
+                "consultation_fee": clean_f,
+                "designation": da_row.get("designation") or d.get("designation") or None,
+                "slot_duration_minutes": s_dur,
+                "working_days": wdays_text,
+                "next_available": nxt,
+                "rules": [dict(r) for r in rules_local],
             }
 
-        raw_fee = da.get("consultation_fee") if da.get("consultation_fee") is not None else d.get("consultation_fee")
-        try:
-            clean_fee = float(raw_fee) if raw_fee is not None and float(raw_fee) > 0 else None
-        except (TypeError, ValueError):
-            clean_fee = None
+        for da_row in branch_das:
+            da_spec_id = da_row.get("speciality_id")
+            hs = active_hs_by_spec.get(da_spec_id or "") if da_spec_id else None
+            sp = spec_by_id.get(da_spec_id or "") if hs else None
+            if hs and sp and sp["id"] not in seen_spec_ids_in_branch:
+                seen_spec_ids_in_branch.add(sp["id"])
+                sched_info = _build_da_schedule_info(da_row)
+                spec_entry = {
+                    "id": sp["id"],
+                    "name": (hs.get("name") or "").strip() or sp.get("name"),
+                    "slug": (hs.get("slug") or "").strip() or sp.get("slug"),
+                    "icon_name": hs.get("icon_name") or sp.get("icon_name") or "Stethoscope",
+                    **sched_info,
+                }
+                branch_specs_list.append(spec_entry)
+                valid_combinations.append(
+                    {
+                        "branch_id": b["id"],
+                        "branch_name": _branch_name(b),
+                        "branch_slug": b.get("slug"),
+                        "speciality_id": spec_entry["id"],
+                        "speciality_name": spec_entry["name"],
+                        "speciality_slug": spec_entry["slug"],
+                        "assignment_id": sched_info["assignment_id"],
+                        "consultation_fee": sched_info["consultation_fee"],
+                    }
+                )
+
+        primary_sched = _build_da_schedule_info(primary_da)
+        first_spec = branch_specs_list[0] if branch_specs_list else None
+        spec_obj = (
+            {
+                "id": first_spec["id"],
+                "name": first_spec["name"],
+                "slug": first_spec["slug"],
+                "icon_name": first_spec["icon_name"],
+            }
+            if first_spec
+            else None
+        )
 
         branches_data.append(
             {
-                "assignment_id": da["id"],
+                "assignment_id": primary_sched["assignment_id"],
                 "branch_id": b["id"],
                 "branch_name": _branch_name(b),
                 "branch_slug": b.get("slug"),
@@ -1179,13 +1267,14 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
                 "image_url": b.get("image_url"),
                 "map_url": b.get("map_url"),
                 "timezone": b.get("timezone"),
-                "consultation_fee": clean_fee,
-                "designation": da.get("designation") or d.get("designation") or None,
+                "consultation_fee": primary_sched["consultation_fee"],
+                "designation": primary_sched["designation"],
                 "speciality": spec_obj,
-                "slot_duration_minutes": slot_duration,
-                "working_days": working_days_text,
-                "next_available": next_available,
-                "rules": [dict(r) for r in rules],
+                "specialities": branch_specs_list,
+                "slot_duration_minutes": primary_sched["slot_duration_minutes"],
+                "working_days": primary_sched["working_days"],
+                "next_available": primary_sched["next_available"],
+                "rules": primary_sched["rules"],
             }
         )
 
@@ -1271,6 +1360,7 @@ def get_doctor_patient_booking_profile(hospital_slug: str, doctor_slug: str):
             "contact_phone": h.get("contact_phone") or h.get("phone"),
         },
         "branches": branches_data,
+        "valid_combinations": valid_combinations,
     }
 
 
@@ -1497,7 +1587,13 @@ def _find_next_available_slot(
 # ==============================================================================
 
 @router.get("/{hospital_slug}/doctors/{doctor_slug}/slots")
-def get_doctor_available_slots(hospital_slug: str, doctor_slug: str, branch_slug: str, date: str):
+def get_doctor_available_slots(
+    hospital_slug: str,
+    doctor_slug: str,
+    branch_slug: str,
+    date: str,
+    speciality_slug: Optional[str] = None,
+):
     """
     Generates real-time available slots server-side:
     schedule_rules minus existing appointments minus leaves in branch timezone.
@@ -1541,21 +1637,63 @@ def get_doctor_available_slots(hospital_slug: str, doctor_slug: str, branch_slug
         for bd in catalyst_store.select("branch_departments", where={"branch_id": b["id"]})
         if bd.get("id")
     }
-    da = next(
-        (
-            a
-            for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
-            if a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"]
-        ),
-        None,
-    )
-    if not da:
+    all_doc_das = [
+        a
+        for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
+        if str(a.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
+    branch_das = [
+        a
+        for a in all_doc_das
+        if a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"]
+    ]
+    if not branch_das:
         raise HTTPException(status_code=404, detail="Doctor is not assigned to this branch")
+
+    da = None
+    if speciality_slug and speciality_slug.strip():
+        spec_row = _find_active_hospital_speciality_by_slug(h["id"], speciality_slug.strip())
+        if not spec_row:
+            raise HTTPException(status_code=404, detail="Speciality not found or inactive for this hospital")
+        da = next((a for a in branch_das if a.get("speciality_id") == spec_row["id"]), None)
+        if not da:
+            other_branch_has_spec = any(
+                a.get("speciality_id") == spec_row["id"]
+                for a in all_doc_das
+                if a.get("branch_department_id") not in branch_bd_ids and a.get("branch_id") != b["id"]
+            )
+            has_doc_spec = any(
+                ds.get("hospital_id") in (h["id"], None, "")
+                for ds in catalyst_store.select(
+                    "doctor_specialities",
+                    where={"doctor_id": doctor_id, "speciality_id": spec_row["id"], "is_active": True},
+                )
+            )
+            if has_doc_spec and not other_branch_has_spec:
+                da = branch_das[0]
+        if not da:
+            raise HTTPException(
+                status_code=404,
+                detail="Doctor is not assigned to this speciality at this branch",
+            )
+    else:
+        da = branch_das[0]
+
+    # If the specific (branch, speciality) assignment has no dedicated rules yet, fall back to branch's primary assignment rules
+    effective_da_id = da["id"]
+    if not catalyst_store.select("schedule_rules", where={"doctor_assignment_id": effective_da_id, "is_active": True}):
+        for alt in branch_das:
+            if alt["id"] != effective_da_id and catalyst_store.select(
+                "schedule_rules", where={"doctor_assignment_id": alt["id"], "is_active": True}
+            ):
+                effective_da_id = alt["id"]
+                break
 
     tz_name = b.get("timezone") or "Asia/Kolkata"
     branch_tz = get_timezone_obj(tz_name)
-    slot_result = _compute_slots_for_date(da["id"], b["id"], h["id"], req_date, branch_tz)
+    slot_result = _compute_slots_for_date(effective_da_id, b["id"], h["id"], req_date, branch_tz)
     slot_result["branch_timezone"] = tz_name
+    slot_result["assignment_id"] = da["id"]
     return slot_result
 
 
@@ -1798,17 +1936,30 @@ def book_appointment_flow(req: PatientBookingRequest, request: Request):
             where={"doctor_id": doctor_id, "speciality_id": s["id"], "is_active": True},
         )
     )
-    da = next(
-        (
-            a
-            for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
-            if (a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"])
-            and (a.get("speciality_id") == s["id"] or has_doc_spec)
-        ),
-        None,
-    )
+    all_doc_das = [
+        a
+        for a in catalyst_store.select("doctor_assignments", where={"doctor_id": doctor_id, "is_active": True})
+        if str(a.get("status") or "active").strip().lower() not in ("inactive", "deleted", "archived", "disabled")
+    ]
+    branch_das = [
+        a
+        for a in all_doc_das
+        if a.get("branch_department_id") in branch_bd_ids or a.get("branch_id") == b["id"]
+    ]
+    da = next((a for a in branch_das if a.get("speciality_id") == s["id"]), None)
+    if not da and has_doc_spec and branch_das:
+        other_branch_has_spec = any(
+            a.get("speciality_id") == s["id"]
+            for a in all_doc_das
+            if a.get("branch_department_id") not in branch_bd_ids and a.get("branch_id") != b["id"]
+        )
+        if not other_branch_has_spec:
+            da = branch_das[0]
     if not da:
-        raise HTTPException(status_code=404, detail="Doctor assignment not found for this branch")
+        raise HTTPException(
+            status_code=404,
+            detail="Doctor is not assigned to this speciality at this branch",
+        )
 
     assignment_id = da["id"]
     raw_fee = da.get("consultation_fee")

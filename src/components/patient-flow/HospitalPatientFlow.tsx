@@ -550,17 +550,37 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         setDirectDoctorData(data);
         setIsLoadingDoctorProfile(false);
 
-        // If direct doctor link and doctor has 1 branch, auto-select branch if not in URL
-        if (data.branches && data.branches.length === 1 && !selectedBranchSlug) {
-          const autoBranch = data.branches[0].branch_slug;
-          const autoSpec = data.branches[0].speciality?.slug || '';
-          const docBase = directBookMode
-            ? `/${hospitalSlug}/${selectedDoctorSlug}/book`
-            : `/${hospitalSlug}/${selectedDoctorSlug}`;
-          navigate(
-            `${docBase}?branch=${autoBranch}${autoSpec ? `&speciality=${autoSpec}` : ''}`,
-            { replace: true }
-          );
+        // Validate branch & branch-specific speciality combination on direct doctor URLs
+        if (data.branches && data.branches.length > 0) {
+          const matchedBranch =
+            data.branches.find((b: any) => b.branch_slug === selectedBranchSlug) ||
+            data.branches[0];
+          const branchSpecs: any[] = Array.isArray(matchedBranch?.specialities) && matchedBranch.specialities.length > 0
+            ? matchedBranch.specialities
+            : matchedBranch?.speciality
+            ? [matchedBranch.speciality]
+            : [];
+          const matchedSpec =
+            branchSpecs.find((sp: any) => sp.slug === selectedSpecSlug) ||
+            branchSpecs[0] ||
+            null;
+          const nextBranchSlug = matchedBranch?.branch_slug || '';
+          const nextSpecSlug = matchedSpec?.slug || '';
+          const needsBranchFix = nextBranchSlug && selectedBranchSlug !== nextBranchSlug;
+          const needsSpecFix = nextSpecSlug && selectedSpecSlug !== nextSpecSlug;
+          if (directDoctorSlug && (needsBranchFix || needsSpecFix)) {
+            const docBase = directBookMode
+              ? `/${hospitalSlug}/${selectedDoctorSlug}/book`
+              : `/${hospitalSlug}/${selectedDoctorSlug}`;
+            const qs = new URLSearchParams();
+            if (nextBranchSlug) qs.set('branch', nextBranchSlug);
+            if (nextSpecSlug) qs.set('speciality', nextSpecSlug);
+            if (dateParam) qs.set('date', dateParam);
+            if (slotParam) qs.set('slot', slotParam);
+            if (endParam) qs.set('end', endParam);
+            if (wantsDetailsStep) qs.set('step', 'details');
+            navigate(`${docBase}?${qs.toString()}`, { replace: true });
+          }
         }
       })
       .catch(() => {
@@ -575,24 +595,61 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     };
   }, [hospitalSlug, selectedDoctorSlug, resolveStatus, selectedBranchSlug, directBookMode, navigate, retryCount]);
 
-  // Active chosen doctor details
+  // Active chosen doctor details (branch + branch-specific speciality aware)
+  const activeBranchInfo = useMemo(() => {
+    if (!directDoctorData?.branches || directDoctorData.branches.length === 0) return null;
+    return (
+      directDoctorData.branches.find((b: any) => b.branch_slug === selectedBranchSlug) ||
+      directDoctorData.branches[0] ||
+      null
+    );
+  }, [directDoctorData, selectedBranchSlug]);
+
+  const activeBranchSpecialities: any[] = useMemo(() => {
+    if (!activeBranchInfo) return [];
+    if (Array.isArray(activeBranchInfo.specialities) && activeBranchInfo.specialities.length > 0) {
+      return activeBranchInfo.specialities;
+    }
+    return activeBranchInfo.speciality ? [activeBranchInfo.speciality] : [];
+  }, [activeBranchInfo]);
+
+  const activeBranchSpecEntry = useMemo(() => {
+    if (activeBranchSpecialities.length === 0) return null;
+    return (
+      activeBranchSpecialities.find((sp: any) => sp.slug === selectedSpecSlug) ||
+      activeBranchSpecialities[0] ||
+      null
+    );
+  }, [activeBranchSpecialities, selectedSpecSlug]);
+
+  const effectiveSpecSlug = activeBranchSpecEntry?.slug || selectedSpecSlug || '';
+
   const activeDoctor: DoctorItem | null = useMemo(() => {
     const d = directDoctorData?.doctor;
-    const activeBranchInfo =
-      directDoctorData?.branches?.find((b: any) => b.branch_slug === selectedBranchSlug) ||
-      directDoctorData?.branches?.[0];
+    const effFeeRaw =
+      activeBranchSpecEntry?.consultation_fee ?? activeBranchInfo?.consultation_fee ?? null;
+    const effFee = effFeeRaw != null && Number(effFeeRaw) > 0 ? Number(effFeeRaw) : null;
+    const effWorkingDays =
+      Array.isArray(activeBranchSpecEntry?.working_days) && activeBranchSpecEntry.working_days.length > 0
+        ? activeBranchSpecEntry.working_days
+        : activeBranchInfo?.working_days || [];
 
     if (doctors.length > 0 && selectedDoctorSlug) {
       const match = doctors.find((item) => item.doctor_slug === selectedDoctorSlug);
       if (match) {
         return {
           ...match,
+          assignment_id: activeBranchSpecEntry?.assignment_id || activeBranchInfo?.assignment_id || match.assignment_id,
+          speciality_name: activeBranchSpecEntry?.name || activeBranchInfo?.speciality?.name || match.speciality_name,
+          consultation_fee: effFee ?? match.consultation_fee,
+          slot_duration_minutes: activeBranchSpecEntry?.slot_duration_minutes ?? activeBranchInfo?.slot_duration_minutes ?? match.slot_duration_minutes,
+          working_days: effWorkingDays.length > 0 ? effWorkingDays : match.working_days,
           is_verified: d?.is_verified,
           registration_verified: Boolean(d?.registration_verified),
           medical_license_number: d?.medical_license_number || null,
           registration_council: d?.registration_council || null,
           registration_year: d?.registration_year || null,
-          designation: activeBranchInfo?.designation || d?.designation || match.designation || null,
+          designation: activeBranchSpecEntry?.designation || activeBranchInfo?.designation || d?.designation || match.designation || null,
           languages: Array.isArray(d?.languages) ? d.languages : [],
           expertise_areas: Array.isArray(d?.expertise_areas)
             ? d.expertise_areas
@@ -628,7 +685,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       return {
         id: d.id,
         doctor_slug: d.doctor_slug,
-        assignment_id: activeBranchInfo?.assignment_id || '',
+        assignment_id: activeBranchSpecEntry?.assignment_id || activeBranchInfo?.assignment_id || '',
         name: d.name,
         first_name: d.first_name,
         last_name: d.last_name,
@@ -636,17 +693,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
         qualification: d.qualification,
         experience_years: d.experience_years,
         bio: d.bio,
-        designation: activeBranchInfo?.designation || d.designation || null,
-        speciality_name: activeBranchInfo?.speciality?.name || d.specialities?.[0]?.name,
+        designation: activeBranchSpecEntry?.designation || activeBranchInfo?.designation || d.designation || null,
+        speciality_name: activeBranchSpecEntry?.name || activeBranchInfo?.speciality?.name || d.specialities?.[0]?.name,
         branch_name: activeBranchInfo?.branch_name,
         branch_address: activeBranchInfo?.full_address || activeBranchInfo?.address || null,
-        consultation_fee:
-          activeBranchInfo?.consultation_fee != null && Number(activeBranchInfo.consultation_fee) > 0
-            ? Number(activeBranchInfo.consultation_fee)
-            : null,
-        slot_duration_minutes: activeBranchInfo?.slot_duration_minutes ?? null,
-        working_days: activeBranchInfo?.working_days || [],
-        next_available: activeBranchInfo?.next_available || null,
+        consultation_fee: effFee,
+        slot_duration_minutes: activeBranchSpecEntry?.slot_duration_minutes ?? activeBranchInfo?.slot_duration_minutes ?? null,
+        working_days: effWorkingDays,
+        next_available: activeBranchSpecEntry?.next_available || activeBranchInfo?.next_available || null,
         is_verified: d.is_verified,
         registration_verified: Boolean(d.registration_verified),
         medical_license_number: d.medical_license_number || null,
@@ -725,6 +779,9 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
   }, [directDoctorData, selectedBranchSlug]);
 
   const knownWorkingDays: string[] | null = useMemo(() => {
+    if (activeBranchSpecEntry && Array.isArray(activeBranchSpecEntry.working_days)) {
+      return activeBranchSpecEntry.working_days;
+    }
     if (activeBranchSchedule && Array.isArray(activeBranchSchedule.working_days)) {
       return activeBranchSchedule.working_days;
     }
@@ -732,7 +789,7 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
       return activeDoctor.working_days;
     }
     return null;
-  }, [activeBranchSchedule, activeDoctor, isLoadingDoctorProfile]);
+  }, [activeBranchSpecEntry, activeBranchSchedule, activeDoctor, isLoadingDoctorProfile]);
 
   const dateOptions = useMemo(() => {
     const scheduledSet = knownWorkingDays ? new Set(knownWorkingDays) : null;
@@ -801,9 +858,10 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     setSlotEmptyReason('');
     setSlotsError('');
 
+    const specQuery = effectiveSpecSlug ? `&speciality_slug=${encodeURIComponent(effectiveSpecSlug)}` : '';
     fetch(
       apiUrl(
-        `/api/catalyst/public/flow/${hospitalSlug}/doctors/${selectedDoctorSlug}/slots?branch_slug=${selectedBranchSlug}&date=${selectedDate}`
+        `/api/catalyst/public/flow/${hospitalSlug}/doctors/${selectedDoctorSlug}/slots?branch_slug=${encodeURIComponent(selectedBranchSlug)}&date=${encodeURIComponent(selectedDate)}${specQuery}`
       )
     )
       .then(async (res) => {
@@ -834,17 +892,36 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [hospitalSlug, selectedDoctorSlug, selectedBranchSlug, selectedDate, resolveStatus, retryCount]);
+  }, [hospitalSlug, selectedDoctorSlug, selectedBranchSlug, effectiveSpecSlug, selectedDate, resolveStatus, retryCount]);
 
   const doctorRouteBase = `/${hospitalSlug}/${selectedDoctorSlug}${directBookMode ? '/book' : ''}`;
 
   // Navigation handlers
   const handleSelectBranch = (bSlug: string) => {
     if (directDoctorSlug) {
-      navigate(`/${hospitalSlug}/${directDoctorSlug}${directBookMode ? '/book' : ''}?branch=${bSlug}`);
+      const targetBranch = directDoctorData?.branches?.find((b: any) => b.branch_slug === bSlug);
+      const targetSpecs: any[] =
+        Array.isArray(targetBranch?.specialities) && targetBranch.specialities.length > 0
+          ? targetBranch.specialities
+          : targetBranch?.speciality
+          ? [targetBranch.speciality]
+          : [];
+      const preservedSpec =
+        targetSpecs.find((sp: any) => sp.slug === selectedSpecSlug)?.slug || targetSpecs[0]?.slug || '';
+      const qs = new URLSearchParams({ branch: bSlug });
+      if (preservedSpec) qs.set('speciality', preservedSpec);
+      navigate(`/${hospitalSlug}/${directDoctorSlug}${directBookMode ? '/book' : ''}?${qs.toString()}`);
     } else {
       navigate(`/${hospitalSlug}/book?branch=${bSlug}`);
     }
+  };
+
+  const handleSelectDoctorSpeciality = (sSlug: string) => {
+    if (!directDoctorSlug) return;
+    const qs = new URLSearchParams();
+    if (selectedBranchSlug) qs.set('branch', selectedBranchSlug);
+    if (sSlug) qs.set('speciality', sSlug);
+    navigate(`/${hospitalSlug}/${directDoctorSlug}${directBookMode ? '/book' : ''}?${qs.toString()}`);
   };
 
   const handleSelectSpeciality = (sSlug: string) => {
@@ -2133,6 +2210,36 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           </span>
                         );
                       })()}
+
+                      {activeBranchSpecialities.length >= 2 ? (
+                        <div className="relative inline-flex items-center">
+                          <Stethoscope
+                            className="w-4 h-4 text-accent pointer-events-none absolute left-3.5"
+                            aria-hidden="true"
+                          />
+                          <select
+                            aria-label="Select speciality for this branch"
+                            value={effectiveSpecSlug}
+                            onChange={(e) => handleSelectDoctorSpeciality(e.target.value)}
+                            className="appearance-none rounded-full border border-ink-divider bg-white hover:border-accent pl-10 pr-9 py-2.5 text-sm font-semibold text-ink focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer"
+                          >
+                            {activeBranchSpecialities.map((sp: any) => (
+                              <option key={sp.id || sp.slug} value={sp.slug}>
+                                {sp.name}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown
+                            className="w-4 h-4 text-ink-muted pointer-events-none absolute right-3"
+                            aria-hidden="true"
+                          />
+                        </div>
+                      ) : activeBranchSpecialities.length === 1 ? (
+                        <span className="inline-flex items-center gap-2 rounded-full border border-ink-divider bg-white px-4 py-2.5 text-sm font-semibold text-ink">
+                          <Stethoscope className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                          <span>{activeBranchSpecialities[0].name}</span>
+                        </span>
+                      ) : null}
 
                       <span className="inline-flex items-center gap-2 rounded-full border border-accent-border/60 bg-accent-soft/50 px-4 py-2.5 text-sm font-medium text-ink">
                         <Users className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />

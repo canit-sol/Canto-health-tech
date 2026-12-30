@@ -98,6 +98,13 @@ class SpecialityData(BaseModel):
     icon_name: str
 
 
+class BranchSpecialityAssignmentInput(BaseModel):
+    branch_id: str
+    speciality_ids: List[str] = []
+    consultation_fee: Optional[float] = Field(None, ge=0)
+    designation: Optional[str] = None
+
+
 class AssignmentSummary(BaseModel):
     id: str
     hospital_id: str
@@ -106,6 +113,9 @@ class AssignmentSummary(BaseModel):
     branch_id: str
     branch_name: str
     department_name: str
+    speciality_id: Optional[str] = None
+    speciality_name: Optional[str] = None
+    speciality_slug: Optional[str] = None
     consultation_fee: Optional[float] = None
     consultation_mode: str
     is_active: bool
@@ -791,6 +801,11 @@ def get_doctor_by_id(
             if da.get("consultation_fee") is not None
             else (float(doc["consultation_fee"]) if doc.get("consultation_fee") is not None else None)
         )
+        da_sid = da.get("speciality_id")
+        da_hs = hs_by_hosp_spec.get((h["id"], da_sid)) if da_sid else None
+        da_sp = spec_by_id.get(da_sid) if da_sid else None
+        da_spec_name = ((da_hs.get("name") or "").strip() if da_hs else "") or (da_sp.get("name") if da_sp else None)
+        da_spec_slug = ((da_hs.get("slug") or "").strip() if da_hs else "") or (da_sp.get("slug") if da_sp else None)
         active_assign_ids.add(da["id"])
         assign_summaries.append(
             AssignmentSummary(
@@ -801,6 +816,9 @@ def get_doctor_by_id(
                 branch_id=b["id"],
                 branch_name=b.get("name") or b.get("branch_name") or "",
                 department_name=(dept.get("name") if dept else None) or "General OPD",
+                speciality_id=da_sid,
+                speciality_name=da_spec_name,
+                speciality_slug=da_spec_slug,
                 consultation_fee=fee_val,
                 consultation_mode=da.get("consultation_mode") or "in_person",
                 is_active=bool(da.get("is_active", True)),
@@ -1077,6 +1095,7 @@ class CreateDoctorRequest(BaseModel):
     hospital_id: Optional[str] = None
     branch_id: Optional[str] = None
     branch_ids: Optional[List[str]] = None
+    branch_assignments: Optional[List[BranchSpecialityAssignmentInput]] = None
     primary_speciality_id: Optional[str] = None
     speciality_ids: Optional[List[str]] = None
     custom_slug: Optional[str] = None
@@ -1156,6 +1175,8 @@ def create_doctor(
         raise HTTPException(status_code=404, detail="Hospital not found.")
 
     target_branch_ids: List[str] = []
+    validated_spec_ids: List[str] = []
+    primary_spec_id: Optional[str] = None
     if req.branch_ids is not None:
         target_branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
     if req.branch_id and req.branch_id.strip() not in target_branch_ids:
@@ -1171,9 +1192,45 @@ def create_doctor(
                 detail="Selected branch does not belong to the specified hospital.",
             )
 
+    # Validate branch_assignments (per-branch specialities & optional branch fee) if provided
+    validated_branch_assignments: Optional[List[Dict[str, Any]]] = None
+    if req.branch_assignments is not None:
+        validated_branch_assignments = []
+        all_ba_spec_ids: List[str] = []
+        for ba in req.branch_assignments:
+            bid = str(ba.branch_id or "").strip()
+            if not bid:
+                raise HTTPException(status_code=422, detail="Each branch assignment must specify a branch_id.")
+            br = catalyst_store.find_one("branches", id=bid) or catalyst_store.find_one("branches", ROWID=bid)
+            if not br or br.get("is_active") is False:
+                raise HTTPException(status_code=404, detail="Branch not found.")
+            if br.get("hospital_id") != req.hospital_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Selected branch does not belong to the specified hospital.",
+                )
+            ba_specs: List[str] = []
+            if ba.speciality_ids:
+                ba_specs, _ = validate_doctor_specialities_for_hospital(
+                    None, req.hospital_id, ba.speciality_ids, None, allow_empty=True
+                )
+            all_ba_spec_ids.extend(ba_specs)
+            validated_branch_assignments.append(
+                {
+                    "branch_id": br["id"],
+                    "speciality_ids": ba_specs,
+                    "consultation_fee": ba.consultation_fee if ba.consultation_fee is not None else req.consultation_fee,
+                    "designation": (ba.designation or "").strip() or None,
+                }
+            )
+            if br["id"] not in target_branch_ids:
+                target_branch_ids.append(br["id"])
+        if all_ba_spec_ids and req.speciality_ids is None and req.primary_speciality_id is None:
+            validated_spec_ids, primary_spec_id = validate_doctor_specialities_for_hospital(
+                None, req.hospital_id, list(dict.fromkeys(all_ba_spec_ids)), all_ba_spec_ids[0], allow_empty=True
+            )
+
     # Validate specialities strictly belong to this hospital BEFORE creating any rows (Rule 2)
-    validated_spec_ids: List[str] = []
-    primary_spec_id: Optional[str] = None
     if req.speciality_ids is not None or req.primary_speciality_id is not None:
         validated_spec_ids, primary_spec_id = validate_doctor_specialities_for_hospital(
             None,
@@ -1341,34 +1398,70 @@ def create_doctor(
         },
     )
 
-    # 5. Branch Assignment(s) if provided
+    # 5. Branch Assignment(s) if provided (branch-specific specialities supported)
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    for bid in target_branch_ids:
-        bd_id = _ensure_branch_department_id(req.hospital_id, bid, hosp.get("name") or "Hospital")
-        assign_id = f"assign-{secrets.token_hex(4)}"
-        catalyst_store.insert(
-            "doctor_assignments",
-            {
-                "id": assign_id,
-                "doctor_id": doc_id,
-                "branch_department_id": bd_id,
-                "branch_id": bid,
-                "speciality_id": primary_spec_id,
-                "consultation_fee": req.consultation_fee,
-                "follow_up_days": req.follow_up_days,
-                "follow_up_fee": req.follow_up_fee,
-                "consultation_mode": "both",
-                "start_date": today_str,
-                "status": "active",
-                "is_active": True,
-                "created_at": now_iso,
-            },
-        )
+    if validated_branch_assignments:
+        seen_pairs: Set[Tuple[str, Optional[str]]] = set()
+        for ba in validated_branch_assignments:
+            bid = ba["branch_id"]
+            bd_id = _ensure_branch_department_id(req.hospital_id, bid, hosp.get("name") or "Hospital")
+            specs_for_branch: List[Optional[str]] = list(ba["speciality_ids"]) if ba["speciality_ids"] else [primary_spec_id]
+            for sid in specs_for_branch:
+                pair_key = (bid, sid)
+                if pair_key in seen_pairs:
+                    continue
+                seen_pairs.add(pair_key)
+                catalyst_store.insert(
+                    "doctor_assignments",
+                    {
+                        "id": f"assign-{secrets.token_hex(4)}",
+                        "doctor_id": doc_id,
+                        "branch_department_id": bd_id,
+                        "branch_id": bid,
+                        "speciality_id": sid,
+                        "consultation_fee": ba["consultation_fee"],
+                        "designation": ba["designation"],
+                        "follow_up_days": req.follow_up_days,
+                        "follow_up_fee": req.follow_up_fee,
+                        "consultation_mode": "both",
+                        "start_date": today_str,
+                        "status": "active",
+                        "is_active": True,
+                        "created_at": now_iso,
+                    },
+                )
+    else:
+        for bid in target_branch_ids:
+            bd_id = _ensure_branch_department_id(req.hospital_id, bid, hosp.get("name") or "Hospital")
+            assign_id = f"assign-{secrets.token_hex(4)}"
+            catalyst_store.insert(
+                "doctor_assignments",
+                {
+                    "id": assign_id,
+                    "doctor_id": doc_id,
+                    "branch_department_id": bd_id,
+                    "branch_id": bid,
+                    "speciality_id": primary_spec_id,
+                    "consultation_fee": req.consultation_fee,
+                    "follow_up_days": req.follow_up_days,
+                    "follow_up_fee": req.follow_up_fee,
+                    "consultation_mode": "both",
+                    "start_date": today_str,
+                    "status": "active",
+                    "is_active": True,
+                    "created_at": now_iso,
+                },
+            )
 
-    # 6. Specialities (via two-way sync helper so doctor_specialities & assignments stay aligned)
+    # 6. Specialities (via two-way sync helper; preserve branch-specific specialities when configured)
     if validated_spec_ids and primary_spec_id:
         sync_doctor_specialities_from_doctor(
-            None, doc_id, req.hospital_id, validated_spec_ids, primary_spec_id
+            None,
+            doc_id,
+            req.hospital_id,
+            validated_spec_ids,
+            primary_spec_id,
+            preserve_branch_specialities=bool(validated_branch_assignments),
         )
 
     # 7. Generate 48h single-use set-password token (stored hashed) & send account_invite email
@@ -1634,6 +1727,7 @@ class UpdateDoctorRequest(BaseModel):
     primary_speciality_id: Optional[str] = None
     speciality_ids: Optional[List[str]] = None
     branch_ids: Optional[List[str]] = None
+    branch_assignments: Optional[List[BranchSpecialityAssignmentInput]] = None
     hospital_id: Optional[str] = None
     linkedin_url: Optional[str] = None
     instagram_url: Optional[str] = None
@@ -1942,8 +2036,170 @@ def update_doctor_profile(
                 None, id, target_hospital_id, resolved_spec_ids, resolved_primary_spec_id
             )
 
-    # Multi-branch assignment sync within target_hospital_id
-    if req.branch_ids is not None:
+    # Branch-specific speciality assignments sync (multi-branch + multi-speciality per branch)
+    if req.branch_assignments is not None:
+        if not req.branch_assignments:
+            raise HTTPException(
+                status_code=422,
+                detail="Doctor must have at least one active branch assignment.",
+            )
+        all_branches = catalyst_store.list_all("branches")
+        branch_map = {b["id"]: b for b in all_branches}
+        desired_specs_by_branch: Dict[str, List[Optional[str]]] = {}
+        fee_by_branch: Dict[str, Optional[float]] = {}
+        desig_by_branch: Dict[str, Optional[str]] = {}
+        branch_hosp_ids: Set[str] = set()
+        union_spec_ids: List[str] = []
+
+        for ba in req.branch_assignments:
+            bid = str(ba.branch_id or "").strip()
+            b_row = branch_map.get(bid)
+            if not b_row or not bool(b_row.get("is_active", True)):
+                raise HTTPException(
+                    status_code=422,
+                    detail="One or more selected branches do not exist or are inactive.",
+                )
+            branch_hosp_ids.add(b_row["hospital_id"])
+
+        if not user.is_super_admin and not branch_hosp_ids.issubset(user.hospital_ids):
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: Cannot assign doctor to another hospital's branch.",
+            )
+        if doc_hosp_ids and not branch_hosp_ids.issubset(doc_hosp_ids):
+            raise HTTPException(
+                status_code=409,
+                detail="A doctor can belong to only one hospital and cannot be assigned to branches of another hospital.",
+            )
+        scoped_hosp_id = target_hospital_id or next(iter(branch_hosp_ids))
+        if len(branch_hosp_ids) > 1 or scoped_hosp_id not in branch_hosp_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="All selected branches must belong to the same hospital.",
+            )
+
+        for ba in req.branch_assignments:
+            bid = str(ba.branch_id).strip()
+            ba_specs: List[str] = []
+            if ba.speciality_ids:
+                ba_specs, _ = validate_doctor_specialities_for_hospital(
+                    None, scoped_hosp_id, ba.speciality_ids, None, allow_empty=True
+                )
+            desired_specs_by_branch[bid] = list(ba_specs) if ba_specs else [None]
+            fee_by_branch[bid] = ba.consultation_fee
+            desig_by_branch[bid] = (ba.designation or "").strip() or None
+            for s_id in ba_specs:
+                if s_id not in union_spec_ids:
+                    union_spec_ids.append(s_id)
+
+        if not doc.get("hospital_id"):
+            catalyst_store.update_by_rowid("doctors", str(doc["ROWID"]), {"hospital_id": scoped_hosp_id})
+
+        desired_pairs: Set[Tuple[str, Optional[str]]] = set()
+        for bid, sids in desired_specs_by_branch.items():
+            for sid in sids:
+                desired_pairs.add((bid, sid))
+
+        bd_by_id = {bd["id"]: bd for bd in catalyst_store.list_all("branch_departments")}
+        hosp_branch_ids = {b["id"] for b in all_branches if b.get("hospital_id") == scoped_hosp_id}
+        existing_assigns_ba: List[Tuple[Dict[str, Any], str, Optional[str]]] = []
+        for da in catalyst_store.select("doctor_assignments", where={"doctor_id": id}):
+            bd = bd_by_id.get(da.get("branch_department_id") or "")
+            bid = da.get("branch_id") or (bd.get("branch_id") if bd else None)
+            if bid in hosp_branch_ids:
+                existing_assigns_ba.append((da, bid, da.get("speciality_id") or None))
+
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        removed_assign_ids: Set[str] = set()
+        for ea, bid, sid in existing_assigns_ba:
+            if bool(ea.get("is_active", True)) and (bid, sid) not in desired_pairs:
+                removed_assign_ids.add(ea["id"])
+
+        if removed_assign_ids:
+            doc_appts = catalyst_store.select("appointments", where={"doctor_id": id, "hospital_id": scoped_hosp_id})
+            blocking_appts = [
+                a
+                for a in doc_appts
+                if str(a.get("appointment_date") or "") >= today_str
+                and (a.get("status") or "").lower() in ACTIVE_FUTURE_BOOKING_STATUSES
+                and a.get("doctor_assignment_id") in removed_assign_ids
+            ]
+            if blocking_appts:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "BRANCH_HAS_FUTURE_APPOINTMENTS",
+                        "message": f"Cannot remove branch/speciality assignment: {len(blocking_appts)} future booked appointment(s) exist.",
+                        "future_appointments_count": len(blocking_appts),
+                    },
+                )
+
+        matched_pairs: Set[Tuple[str, Optional[str]]] = set()
+        base_fee = req.consultation_fee if "consultation_fee" in req.model_fields_set else doc.get("consultation_fee")
+        eff_follow_days = req.follow_up_days if req.follow_up_days is not None else doc.get("follow_up_days")
+        eff_follow_fee = req.follow_up_fee if req.follow_up_fee is not None else doc.get("follow_up_fee")
+
+        for ea, bid, sid in existing_assigns_ba:
+            pair = (bid, sid)
+            if pair in desired_pairs and pair not in matched_pairs:
+                matched_pairs.add(pair)
+                upd: Dict[str, Any] = {"is_active": True, "status": "active", "branch_id": bid, "speciality_id": sid}
+                if fee_by_branch.get(bid) is not None:
+                    upd["consultation_fee"] = fee_by_branch[bid]
+                if desig_by_branch.get(bid) is not None:
+                    upd["designation"] = desig_by_branch[bid]
+                catalyst_store.update_by_rowid("doctor_assignments", str(ea["ROWID"]), upd)
+            else:
+                catalyst_store.update_by_rowid(
+                    "doctor_assignments",
+                    str(ea["ROWID"]),
+                    {"is_active": False, "status": "inactive"},
+                )
+
+        hosp_row = catalyst_store.find_one("hospitals", id=scoped_hosp_id)
+        hosp_dept_base = ((hosp_row.get("name") if hosp_row else None) or "Hospital").strip()
+        for bid, sids in desired_specs_by_branch.items():
+            for sid in sids:
+                if (bid, sid) in matched_pairs:
+                    continue
+                bd_id = _ensure_branch_department_id(scoped_hosp_id, bid, hosp_dept_base)
+                catalyst_store.insert(
+                    "doctor_assignments",
+                    {
+                        "id": f"da-{secrets.token_hex(5)}",
+                        "doctor_id": id,
+                        "branch_department_id": bd_id,
+                        "branch_id": bid,
+                        "speciality_id": sid,
+                        "consultation_fee": fee_by_branch.get(bid) if fee_by_branch.get(bid) is not None else base_fee,
+                        "designation": desig_by_branch.get(bid),
+                        "follow_up_days": eff_follow_days,
+                        "follow_up_fee": eff_follow_fee,
+                        "consultation_mode": "in_person",
+                        "start_date": today_str,
+                        "status": "active",
+                        "is_active": True,
+                        "created_at": now_iso,
+                    },
+                )
+
+        if union_spec_ids:
+            eff_primary = (
+                resolved_primary_spec_id
+                if resolved_primary_spec_id in union_spec_ids
+                else union_spec_ids[0]
+            )
+            sync_doctor_specialities_from_doctor(
+                None,
+                id,
+                scoped_hosp_id,
+                union_spec_ids,
+                eff_primary,
+                preserve_branch_specialities=True,
+            )
+
+    # Multi-branch assignment sync within target_hospital_id (backward-compatible)
+    elif req.branch_ids is not None:
         branch_ids = list(dict.fromkeys([str(b).strip() for b in req.branch_ids if str(b).strip()]))
         if not branch_ids:
             raise HTTPException(
