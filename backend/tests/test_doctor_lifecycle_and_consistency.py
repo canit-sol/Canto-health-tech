@@ -333,7 +333,19 @@ class TestDoctorLifecycleAndConsistency(unittest.TestCase):
             },
         )
 
-        # Unauthenticated -> 401
+        # CORS preflight for DELETE must succeed and allow DELETE (never 405)
+        preflight = self.client.options(
+            f"/api/doctors/{doc_id}",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "DELETE",
+                "Access-Control-Request-Headers": "authorization",
+            },
+        )
+        self.assertEqual(preflight.status_code, 200, preflight.text)
+        self.assertIn("DELETE", preflight.headers.get("access-control-allow-methods", ""))
+
+        # Unauthenticated -> 401 (never 405)
         self.assertEqual(self.client.delete(f"/api/doctors/{doc_id}").status_code, 401)
 
         # Cross-hospital admin -> 403
