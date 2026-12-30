@@ -2240,11 +2240,6 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                           <span>{activeBranchSpecialities[0].name}</span>
                         </span>
                       ) : null}
-
-                      <span className="inline-flex items-center gap-2 rounded-full border border-accent-border/60 bg-accent-soft/50 px-4 py-2.5 text-sm font-medium text-ink">
-                        <Users className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
-                        <span>In-Person Consultation</span>
-                      </span>
                     </div>
                   </div>
 
@@ -2506,6 +2501,22 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                         </div>
 
                         <div className="rounded-xl bg-white border border-ink-divider p-4 space-y-3">
+                          {(activeBranchInfo?.branch_name || activeBranch?.name) && (
+                            <div className="flex items-center gap-2.5 text-sm">
+                              <MapPin className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                              <span className="font-semibold text-ink truncate">
+                                {activeBranchInfo?.branch_name || activeBranch?.name}
+                              </span>
+                            </div>
+                          )}
+                          {(activeBranchSpecEntry?.name || activeDoctor?.speciality_name) && (
+                            <div className="flex items-center gap-2.5 text-sm">
+                              <Stethoscope className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                              <span className="font-semibold text-ink truncate">
+                                {activeBranchSpecEntry?.name || activeDoctor?.speciality_name}
+                              </span>
+                            </div>
+                          )}
                           <div className="flex items-center gap-2.5 text-sm">
                             <Calendar className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
                             <span className="font-semibold text-ink">
@@ -2524,6 +2535,14 @@ export const HospitalPatientFlow: React.FC<HospitalPatientFlowProps> = ({
                               {effectiveSlot ? formatTime12Hour(effectiveSlot.start_time) : 'Select a time'}
                             </span>
                           </div>
+                          {activeDoctor?.consultation_fee != null && Number(activeDoctor.consultation_fee) > 0 && (
+                            <div className="flex items-center gap-2.5 text-sm pt-2 border-t border-ink-divider">
+                              <CreditCard className="w-4 h-4 text-ink-muted shrink-0" aria-hidden="true" />
+                              <span className="font-semibold text-ink tabular-nums">
+                                ₹{Number(activeDoctor.consultation_fee).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
                         </div>
 
                         <button

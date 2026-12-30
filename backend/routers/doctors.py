@@ -102,6 +102,7 @@ class BranchSpecialityAssignmentInput(BaseModel):
     branch_id: str
     speciality_ids: List[str] = []
     consultation_fee: Optional[float] = Field(None, ge=0)
+    speciality_fees: Optional[Dict[str, Optional[float]]] = None
     designation: Optional[str] = None
 
 
@@ -1215,11 +1216,22 @@ def create_doctor(
                     None, req.hospital_id, ba.speciality_ids, None, allow_empty=True
                 )
             all_ba_spec_ids.extend(ba_specs)
+            clean_spec_fees: Dict[str, Optional[float]] = {}
+            if ba.speciality_fees:
+                for sf_k, sf_v in ba.speciality_fees.items():
+                    if sf_v is None:
+                        clean_spec_fees[str(sf_k)] = None
+                    else:
+                        fv = float(sf_v)
+                        if fv < 0 or fv > 100000:
+                            raise HTTPException(status_code=422, detail="Consultation fee must be between 0 and 100,000.")
+                        clean_spec_fees[str(sf_k)] = fv
             validated_branch_assignments.append(
                 {
                     "branch_id": br["id"],
                     "speciality_ids": ba_specs,
                     "consultation_fee": ba.consultation_fee if ba.consultation_fee is not None else req.consultation_fee,
+                    "speciality_fees": clean_spec_fees,
                     "designation": (ba.designation or "").strip() or None,
                 }
             )
@@ -1411,6 +1423,11 @@ def create_doctor(
                 if pair_key in seen_pairs:
                     continue
                 seen_pairs.add(pair_key)
+                pair_fee = (
+                    ba["speciality_fees"][sid]
+                    if (sid and sid in (ba.get("speciality_fees") or {}))
+                    else ba["consultation_fee"]
+                )
                 catalyst_store.insert(
                     "doctor_assignments",
                     {
@@ -1419,7 +1436,7 @@ def create_doctor(
                         "branch_department_id": bd_id,
                         "branch_id": bid,
                         "speciality_id": sid,
-                        "consultation_fee": ba["consultation_fee"],
+                        "consultation_fee": pair_fee,
                         "designation": ba["designation"],
                         "follow_up_days": req.follow_up_days,
                         "follow_up_fee": req.follow_up_fee,
@@ -1988,8 +2005,9 @@ def update_doctor_profile(
             )
 
     # Sync fee / follow-up rule changes onto active assignments in doctor's hospital
+    # (Skip global consultation_fee broadcast when branch_assignments specifies independent per-assignment fees)
     fee_follow_updates: Dict[str, Any] = {}
-    if "consultation_fee" in req.model_fields_set:
+    if "consultation_fee" in req.model_fields_set and req.branch_assignments is None:
         fee_follow_updates["consultation_fee"] = req.consultation_fee
     if req.follow_up_days is not None:
         fee_follow_updates["follow_up_days"] = req.follow_up_days
@@ -2047,6 +2065,7 @@ def update_doctor_profile(
         branch_map = {b["id"]: b for b in all_branches}
         desired_specs_by_branch: Dict[str, List[Optional[str]]] = {}
         fee_by_branch: Dict[str, Optional[float]] = {}
+        fee_by_pair: Dict[Tuple[str, Optional[str]], Optional[float]] = {}
         desig_by_branch: Dict[str, Optional[str]] = {}
         branch_hosp_ids: Set[str] = set()
         union_spec_ids: List[str] = []
@@ -2087,6 +2106,15 @@ def update_doctor_profile(
                 )
             desired_specs_by_branch[bid] = list(ba_specs) if ba_specs else [None]
             fee_by_branch[bid] = ba.consultation_fee
+            if ba.speciality_fees:
+                for sf_k, sf_v in ba.speciality_fees.items():
+                    if sf_v is None:
+                        fee_by_pair[(bid, str(sf_k))] = None
+                    else:
+                        fv = float(sf_v)
+                        if fv < 0 or fv > 100000:
+                            raise HTTPException(status_code=422, detail="Consultation fee must be between 0 and 100,000.")
+                        fee_by_pair[(bid, str(sf_k))] = fv
             desig_by_branch[bid] = (ba.designation or "").strip() or None
             for s_id in ba_specs:
                 if s_id not in union_spec_ids:
@@ -2144,7 +2172,9 @@ def update_doctor_profile(
             if pair in desired_pairs and pair not in matched_pairs:
                 matched_pairs.add(pair)
                 upd: Dict[str, Any] = {"is_active": True, "status": "active", "branch_id": bid, "speciality_id": sid}
-                if fee_by_branch.get(bid) is not None:
+                if pair in fee_by_pair:
+                    upd["consultation_fee"] = fee_by_pair[pair]
+                elif fee_by_branch.get(bid) is not None:
                     upd["consultation_fee"] = fee_by_branch[bid]
                 if desig_by_branch.get(bid) is not None:
                     upd["designation"] = desig_by_branch[bid]
@@ -2163,6 +2193,11 @@ def update_doctor_profile(
                 if (bid, sid) in matched_pairs:
                     continue
                 bd_id = _ensure_branch_department_id(scoped_hosp_id, bid, hosp_dept_base)
+                pair_fee_val = (
+                    fee_by_pair[(bid, sid)]
+                    if (bid, sid) in fee_by_pair
+                    else (fee_by_branch.get(bid) if fee_by_branch.get(bid) is not None else base_fee)
+                )
                 catalyst_store.insert(
                     "doctor_assignments",
                     {
@@ -2171,7 +2206,7 @@ def update_doctor_profile(
                         "branch_department_id": bd_id,
                         "branch_id": bid,
                         "speciality_id": sid,
-                        "consultation_fee": fee_by_branch.get(bid) if fee_by_branch.get(bid) is not None else base_fee,
+                        "consultation_fee": pair_fee_val,
                         "designation": desig_by_branch.get(bid),
                         "follow_up_days": eff_follow_days,
                         "follow_up_fee": eff_follow_fee,

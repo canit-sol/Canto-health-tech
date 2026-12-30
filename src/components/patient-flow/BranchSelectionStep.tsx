@@ -36,7 +36,7 @@ export const BranchSelectionStep: React.FC<BranchSelectionStepProps> = ({
       <DSPageHeader
         eyebrow="Step 1 of 4 · Branch"
         title="Select a Hospital Branch"
-        subtitle="Choose a branch to view available clinical specialities and book an in-person consultation."
+        subtitle="Choose a branch to view available clinical specialities and book an appointment."
       />
 
       {branches.length === 0 ? (

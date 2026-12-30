@@ -494,18 +494,16 @@ export const BookingConfirmationCard: React.FC<BookingConfirmationCardProps> = (
               </span>
             </div>
 
-            <div className="min-w-0">
-              <span className="text-xs font-medium text-ink-muted block">Visit &amp; Consultation Fee</span>
-              <span className="font-semibold text-ink inline-flex flex-wrap items-center gap-1.5">
-                <Building2 className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
-                <span>In-Person</span>
-                {receipt.consultation_fee != null && (
-                  <span className="text-ink-body font-medium">
-                    · ₹{receipt.consultation_fee} (Pay at hospital)
-                  </span>
-                )}
-              </span>
-            </div>
+            {receipt.consultation_fee != null && Number(receipt.consultation_fee) > 0 && (
+              <div className="min-w-0">
+                <span className="text-xs font-medium text-ink-muted block">Consultation Fee</span>
+                <span className="font-semibold text-ink inline-flex flex-wrap items-center gap-1.5 tabular-nums">
+                  <Building2 className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                  <span>₹{Number(receipt.consultation_fee).toLocaleString('en-IN')}</span>
+                  <span className="text-ink-body font-medium">(Pay at hospital)</span>
+                </span>
+              </div>
+            )}
 
             <div className="sm:col-span-2 pt-2.5 border-t border-ink-divider min-w-0">
               <span className="text-xs font-medium text-ink-muted block">Hospital &amp; Branch</span>

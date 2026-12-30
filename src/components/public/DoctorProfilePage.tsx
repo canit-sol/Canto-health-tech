@@ -1187,7 +1187,7 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
                     <label className="text-xs font-bold text-ink flex items-center justify-between mb-2">
                       <span className="flex items-center gap-1.5">
                         <Clock className="w-3.5 h-3.5 text-accent" />
-                        2. Select In-Person Time Slot
+                        2. Select Time Slot
                       </span>
                       {selectedSlot && (
                         <span className="text-[11px] font-bold text-accent">
@@ -1367,7 +1367,7 @@ export const DoctorProfilePage: React.FC<DoctorProfilePageProps> = ({ slug }) =>
                           </>
                         ) : selectedSlot ? (
                           <>
-                            <span>Confirm In-Person Appointment</span>
+                            <span>Confirm Appointment</span>
                             <ChevronRight className="w-4 h-4 text-accent" />
                           </>
                         ) : (

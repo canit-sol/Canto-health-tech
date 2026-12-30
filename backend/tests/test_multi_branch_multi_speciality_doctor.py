@@ -347,6 +347,87 @@ class TestMultiBranchMultiSpecialityDoctor(unittest.TestCase):
         self.assertEqual([s["slug"] for s in north_after["specialities"]], ["cardiology"])
         self.assertEqual(north_after["consultation_fee"], 950.0)
 
+    def test_02_independent_consultation_fees_per_speciality_within_same_branch(self):
+        res = self.client.post(
+            "/api/doctors",
+            headers=self.admin_headers,
+            json={
+                "first_name": "Arun",
+                "last_name": "Prakash",
+                "email": "arun@metro.test",
+                "hospital_id": "hosp-mb",
+                "qualification": "MBBS, MD",
+                "branch_assignments": [
+                    {
+                        "branch_id": "br-north",
+                        "speciality_ids": ["spec-cardio", "spec-internal"],
+                        "speciality_fees": {
+                            "spec-cardio": 950,
+                            "spec-internal": 600,
+                        },
+                    },
+                    {
+                        "branch_id": "br-south",
+                        "speciality_ids": ["spec-neuro"],
+                        "speciality_fees": {
+                            "spec-neuro": 1400,
+                        },
+                    },
+                ],
+            },
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        doc_id = res.json()["doctor"]["id"]
+        doc_slug = res.json()["doctor"]["slug"]
+
+        pub = self.client.get(f"/api/catalyst/public/flow/metro-care/doctors/{doc_slug}").json()
+        north = next(b for b in pub["branches"] if b["branch_slug"] == "north-campus")
+        north_fees = {s["slug"]: s["consultation_fee"] for s in north["specialities"]}
+        self.assertEqual(north_fees, {"cardiology": 950.0, "internal-medicine": 600.0})
+
+        south = next(b for b in pub["branches"] if b["branch_slug"] == "south-campus")
+        south_fees = {s["slug"]: s["consultation_fee"] for s in south["specialities"]}
+        self.assertEqual(south_fees, {"neurology": 1400.0})
+
+        # Update ONLY Internal Medicine fee at North Campus -> Cardiology & South Neurology stay untouched
+        upd = self.client.put(
+            f"/api/doctors/{doc_id}",
+            headers=self.admin_headers,
+            json={
+                "hospital_id": "hosp-mb",
+                "consultation_fee": 500,
+                "branch_assignments": [
+                    {
+                        "branch_id": "br-north",
+                        "speciality_ids": ["spec-cardio", "spec-internal"],
+                        "speciality_fees": {
+                            "spec-cardio": 950,
+                            "spec-internal": 700,
+                        },
+                    },
+                    {
+                        "branch_id": "br-south",
+                        "speciality_ids": ["spec-neuro"],
+                        "speciality_fees": {
+                            "spec-neuro": 1400,
+                        },
+                    },
+                ],
+            },
+        )
+        self.assertEqual(upd.status_code, 200, upd.text)
+        pub2 = self.client.get(f"/api/catalyst/public/flow/metro-care/doctors/{doc_slug}").json()
+        north2 = next(b for b in pub2["branches"] if b["branch_slug"] == "north-campus")
+        self.assertEqual(
+            {s["slug"]: s["consultation_fee"] for s in north2["specialities"]},
+            {"cardiology": 950.0, "internal-medicine": 700.0},
+        )
+        south2 = next(b for b in pub2["branches"] if b["branch_slug"] == "south-campus")
+        self.assertEqual(
+            {s["slug"]: s["consultation_fee"] for s in south2["specialities"]},
+            {"neurology": 1400.0},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

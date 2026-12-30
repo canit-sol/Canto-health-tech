@@ -930,7 +930,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
   const [editDocMultiSpecIds, setEditDocMultiSpecIds] = useState<string[]>([]);
   const [editDocBranchIds, setEditDocBranchIds] = useState<string[]>([]);
   const [editDocBranchSpecMap, setEditDocBranchSpecMap] = useState<Record<string, string[]>>({});
-  const [editDocBranchFeeMap, setEditDocBranchFeeMap] = useState<Record<string, string>>({});
+  const [editDocBranchSpecFeeMap, setEditDocBranchSpecFeeMap] = useState<Record<string, string>>({});
   const [editDocIsActive, setEditDocIsActive] = useState(true);
   const [editDocBio, setEditDocBio] = useState('');
   const [editDocLanguages, setEditDocLanguages] = useState('');
@@ -1252,7 +1252,7 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
     );
     setEditDocBranchIds(docBranchIds);
     const nextBranchSpecMap: Record<string, string[]> = {};
-    const nextBranchFeeMap: Record<string, string> = {};
+    const nextBranchSpecFeeMap: Record<string, string> = {};
     ((doc.assignments || []) as any[]).forEach((a) => {
       const rawBid = String(a.branch_id || '');
       if (!rawBid) return;
@@ -1263,13 +1263,13 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
       const sid = String(a.speciality_id || '').trim();
       if (sid && sid.toLowerCase() !== 'unassigned') {
         nextBranchSpecMap[bid] = Array.from(new Set([...(nextBranchSpecMap[bid] || []), sid]));
-      }
-      if (a.consultation_fee !== null && a.consultation_fee !== undefined && nextBranchFeeMap[bid] === undefined) {
-        nextBranchFeeMap[bid] = String(a.consultation_fee);
+        if (a.consultation_fee !== null && a.consultation_fee !== undefined) {
+          nextBranchSpecFeeMap[`${bid}::${sid}`] = String(a.consultation_fee);
+        }
       }
     });
     setEditDocBranchSpecMap(nextBranchSpecMap);
-    setEditDocBranchFeeMap(nextBranchFeeMap);
+    setEditDocBranchSpecFeeMap(nextBranchSpecFeeMap);
     const sl = doc.social_links || {};
     const nextSocial: Record<string, string> = {};
     DOCTOR_SOCIAL_FIELD_DEFS.forEach((def) => {
@@ -1407,16 +1407,17 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                   : editDocPrimarySpecId
                   ? [editDocPrimarySpecId]
                   : mergedSpecs.slice(0, 1);
-              const rawBFee = (editDocBranchFeeMap[bid] ?? '').trim();
+              const defaultFee = String(editDocFee).trim() === '' ? null : Number(editDocFee);
+              const specialityFees: Record<string, number | null> = {};
+              fallbackSpecs.forEach((sid) => {
+                const rawPairFee = (editDocBranchSpecFeeMap[`${bid}::${sid}`] ?? '').trim();
+                specialityFees[sid] = rawPairFee !== '' ? Number(rawPairFee) : defaultFee;
+              });
               return {
                 branch_id: bid,
                 speciality_ids: fallbackSpecs,
-                consultation_fee:
-                  rawBFee !== ''
-                    ? Number(rawBFee)
-                    : String(editDocFee).trim() === ''
-                    ? null
-                    : Number(editDocFee),
+                consultation_fee: defaultFee,
+                speciality_fees: specialityFees,
               };
             }),
             hospital_id: String(hospId),
@@ -4280,46 +4281,211 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                 helperText={`Only specialities configured for ${currentHospital.name} are listed here.`}
               />
 
-              <div>
-                <label className="text-sm font-semibold text-ink block mb-1.5">
-                  Assigned Hospital Branches (
-                  {branches.filter((b: any) => editDocBranchIds.includes(String(b.id || b.ROWID))).length} selected)
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2.5 bg-canvas border border-ink-border rounded-lg">
-                  {branches.map((b: any) => {
-                    const bid = String(b.id || b.ROWID);
-                    const isChecked = editDocBranchIds.includes(bid);
-                    return (
-                      <label
-                        key={bid}
-                        className={`flex items-center gap-2 p-2 rounded cursor-pointer text-sm transition-colors ${
-                          isChecked ? 'bg-accent-soft text-accent font-semibold' : 'text-ink hover:bg-white'
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setEditDocBranchIds((prev) => Array.from(new Set([...prev, bid])));
-                            } else {
-                              setEditDocBranchIds((prev) => prev.filter((id) => id !== bid));
-                            }
-                          }}
-                          className="rounded text-accent focus:ring-accent"
-                        />
-                        <span className="truncate">{b.branch_name || b.name}</span>
-                      </label>
+              {/* SECTION: BRANCH-WISE SPECIALITY ASSIGNMENTS & CONSULTATION FEES */}
+              <div className="space-y-3 pt-2 border-t border-ink-divider">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-ink">
+                      Branch-Wise Specialities &amp; Consultation Fees ({editDocBranchIds.length}{' '}
+                      {editDocBranchIds.length === 1 ? 'branch' : 'branches'})
+                    </h4>
+                    <p className="text-xs text-ink-muted mt-0.5">
+                      Assign one or more specialities and independent consultation fees per branch.
+                    </p>
+                  </div>
+                  {(() => {
+                    const unassignedBranches = branches.filter(
+                      (b: any) => !editDocBranchIds.includes(String(b.id || b.ROWID))
                     );
-                  })}
+                    if (unassignedBranches.length === 0) return null;
+                    return (
+                      <select
+                        aria-label="Add hospital branch"
+                        value=""
+                        onChange={(e) => {
+                          const nextBid = e.target.value;
+                          if (!nextBid) return;
+                          setEditDocBranchIds((prev) => Array.from(new Set([...prev, nextBid])));
+                          setEditDocBranchSpecMap((prev) =>
+                            prev[nextBid]?.length
+                              ? prev
+                              : {
+                                  ...prev,
+                                  [nextBid]: editDocPrimarySpecId ? [editDocPrimarySpecId] : [],
+                                }
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-accent-border bg-accent-soft text-accent text-xs font-semibold cursor-pointer focus:outline-none focus:ring-2 focus:ring-accent"
+                      >
+                        <option value="">+ Add Branch</option>
+                        {unassignedBranches.map((b: any) => {
+                          const bid = String(b.id || b.ROWID);
+                          return (
+                            <option key={bid} value={bid}>
+                              {b.branch_name || b.name}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    );
+                  })()}
                 </div>
-                <p className="text-sm text-ink-muted mt-1.5">
-                  Select every branch where this doctor consults. Configure branch timings under Manage Schedule.
-                </p>
+
+                {editDocBranchIds.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-status-warningBg border border-status-warningBorder text-sm text-status-warningInk">
+                    No branch assigned yet. Use <strong>+ Add Branch</strong> above so patients can book appointments.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {editDocBranchIds.map((bid) => {
+                      const bObj = branches.find((b: any) => String(b.id || b.ROWID) === bid);
+                      if (!bObj) return null;
+                      const selectedForBranch = editDocBranchSpecMap[bid] || [];
+                      const unassignedSpecs = specialitiesCatalog.filter(
+                        (sp: any) => !selectedForBranch.includes(String(sp.id))
+                      );
+                      const hasBranchRules = Array.isArray(editingDoctorProfile?.schedule_rules)
+                        ? editingDoctorProfile.schedule_rules.some((rl: any) =>
+                            (editingDoctorProfile.assignments || []).some(
+                              (a: any) =>
+                                String(a.branch_id || '') === bid &&
+                                String(a.id || '') === String(rl.doctor_assignment_id || '')
+                            )
+                          )
+                        : false;
+
+                      return (
+                        <div
+                          key={bid}
+                          className="p-4 rounded-xl bg-white border border-ink-divider shadow-subtle space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-ink-divider">
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="text-sm font-semibold text-ink">
+                                {bObj.branch_name || bObj.name}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
+                                  hasBranchRules
+                                    ? 'bg-status-successBg text-status-successInk border-status-successBorder'
+                                    : 'bg-status-warningBg text-status-warningInk border-status-warningBorder'
+                                }`}
+                              >
+                                {hasBranchRules ? 'Schedule published' : 'Schedule not published'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={editDocBranchIds.length <= 1}
+                              onClick={() => {
+                                setEditDocBranchIds((prev) => prev.filter((id) => id !== bid));
+                              }}
+                              title={
+                                editDocBranchIds.length <= 1
+                                  ? 'A doctor must have at least one assigned branch'
+                                  : 'Remove this branch assignment'
+                              }
+                              className="text-xs font-semibold text-status-dangerInk hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              Remove Branch
+                            </button>
+                          </div>
+
+                          {/* Selected specialities as removable chips with independent per-speciality fee inputs */}
+                          <div className="space-y-2">
+                            {selectedForBranch.length === 0 ? (
+                              <p className="text-xs text-ink-muted">
+                                No speciality selected for this branch yet. Add one below.
+                              </p>
+                            ) : (
+                              selectedForBranch.map((sid) => {
+                                const spObj = specialitiesCatalog.find((sp: any) => String(sp.id) === sid);
+                                const pairKey = `${bid}::${sid}`;
+                                return (
+                                  <div
+                                    key={sid}
+                                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-canvas border border-ink-divider"
+                                  >
+                                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+                                      <span>{spObj?.name || sid}</span>
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${spObj?.name || sid} from ${bObj.branch_name || bObj.name}`}
+                                        onClick={() => {
+                                          setEditDocBranchSpecMap((prev) => ({
+                                            ...prev,
+                                            [bid]: (prev[bid] || []).filter((x) => x !== sid),
+                                          }));
+                                        }}
+                                        className="w-5 h-5 rounded-full hover:bg-status-dangerBg text-ink-muted hover:text-status-dangerInk inline-flex items-center justify-center text-xs font-bold"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+
+                                    <div className="flex items-center gap-1.5">
+                                      <label
+                                        htmlFor={`fee-${pairKey}`}
+                                        className="text-xs font-medium text-ink-muted"
+                                      >
+                                        Fee (₹)
+                                      </label>
+                                      <input
+                                        id={`fee-${pairKey}`}
+                                        type="number"
+                                        min={0}
+                                        max={100000}
+                                        value={editDocBranchSpecFeeMap[pairKey] ?? ''}
+                                        onChange={(e) =>
+                                          setEditDocBranchSpecFeeMap((prev) => ({
+                                            ...prev,
+                                            [pairKey]: e.target.value,
+                                          }))
+                                        }
+                                        placeholder={editDocFee || 'Optional'}
+                                        className="w-24 px-2.5 py-1 rounded-md border border-ink-border bg-white text-sm text-ink tabular-nums focus:ring-1 focus:ring-accent focus:outline-none"
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          {unassignedSpecs.length > 0 && (
+                            <div className="pt-1">
+                              <select
+                                aria-label={`Add speciality for ${bObj.branch_name || bObj.name}`}
+                                value=""
+                                onChange={(e) => {
+                                  const nextSid = e.target.value;
+                                  if (!nextSid) return;
+                                  setEditDocBranchSpecMap((prev) => ({
+                                    ...prev,
+                                    [bid]: Array.from(new Set([...(prev[bid] || []), nextSid])),
+                                  }));
+                                }}
+                                className="px-3 py-1.5 rounded-lg border border-ink-border bg-canvas hover:border-accent text-xs font-semibold text-ink cursor-pointer focus:outline-none focus:ring-1 focus:ring-accent"
+                              >
+                                <option value="">+ Add Speciality to {bObj.branch_name || bObj.name}</option>
+                                {unassignedSpecs.map((sp: any) => (
+                                  <option key={String(sp.id)} value={String(sp.id)}>
+                                    {sp.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="space-y-3 pt-1">
-                <h4 className="text-sm font-semibold text-ink">Social &amp; Web Links</h4>
+              {/* SECTION: PUBLIC PROFILE & SOCIAL LINKS */}
+              <div className="space-y-3 pt-2 border-t border-ink-divider">
+                <h4 className="text-sm font-semibold text-ink">Public Profile &amp; Social Links</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   {DOCTOR_SOCIAL_FIELD_DEFS.map((def) => {
                     const val = editDocSocialUrls[def.key] || '';
@@ -4387,80 +4553,6 @@ export const HospitalAdminDashboard: React.FC<HospitalAdminDashboardProps> = ({
                   <div className="p-3 bg-canvas border border-ink-divider rounded-xl flex items-center justify-between gap-3">
                     <span className="text-sm text-ink-muted font-medium">Preview:</span>
                     <DoctorSocialLinks doctor={editDocSocialUrls as any} />
-                  </div>
-                )}
-                {editDocBranchIds.length > 0 && specialitiesCatalog.length > 0 && (
-                  <div className="mt-3 space-y-2.5">
-                    <p className="text-sm font-semibold text-ink">
-                      Branch-Specific Specialities &amp; Fees
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      Assign different specialities and consultation fees per branch when this doctor practices across multiple locations.
-                    </p>
-                    <div className="space-y-2.5">
-                      {editDocBranchIds.map((bid) => {
-                        const bObj = branches.find((b: any) => String(b.id || b.ROWID) === bid);
-                        if (!bObj) return null;
-                        const selectedForBranch = editDocBranchSpecMap[bid] || [];
-                        return (
-                          <div
-                            key={bid}
-                            className="p-3 rounded-xl bg-canvas border border-ink-divider space-y-2"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-sm font-semibold text-ink">
-                                {bObj.branch_name || bObj.name}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-xs text-ink-muted">Fee (₹)</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  value={editDocBranchFeeMap[bid] ?? ''}
-                                  onChange={(e) =>
-                                    setEditDocBranchFeeMap((prev) => ({ ...prev, [bid]: e.target.value }))
-                                  }
-                                  placeholder={editDocFee || 'Default'}
-                                  className="w-24 px-2 py-1 rounded-md border border-ink-border bg-white text-sm text-ink tabular-nums"
-                                />
-                              </div>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {specialitiesCatalog.map((sp: any) => {
-                                const sid = String(sp.id);
-                                const active = selectedForBranch.includes(sid);
-                                return (
-                                  <label
-                                    key={sid}
-                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium cursor-pointer transition-colors ${
-                                      active
-                                        ? 'bg-accent-soft border-accent-border text-accent'
-                                        : 'bg-white border-ink-divider text-ink-body hover:border-accent/40'
-                                    }`}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={active}
-                                      onChange={(e) => {
-                                        setEditDocBranchSpecMap((prev) => {
-                                          const curr = prev[bid] || [];
-                                          const next = e.target.checked
-                                            ? Array.from(new Set([...curr, sid]))
-                                            : curr.filter((x) => x !== sid);
-                                          return { ...prev, [bid]: next };
-                                        });
-                                      }}
-                                      className="rounded text-accent focus:ring-accent"
-                                    />
-                                    <span>{sp.name}</span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
                   </div>
                 )}
               </div>
